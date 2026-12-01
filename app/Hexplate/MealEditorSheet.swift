@@ -82,23 +82,26 @@ struct MealTypePicker: View {
     }
 }
 
-/// Sheet for adding or editing a manual (or photo-backed / AI-estimated) meal entry.
+/// Sheet for adding or editing a manual (or photo-backed / AI-estimated / reused) meal entry.
 struct MealEditorSheet: View {
     struct AIDraft: Equatable {
         let estimate: AIWire.MealEstimate
         let jpegData: Data?
         let mealType: Nutrition.MealType?
+        let note: String?
         let captured: MealImageProcessor.CaptureTimestamp?
 
         init(
             estimate: AIWire.MealEstimate,
             jpegData: Data?,
             mealType: Nutrition.MealType? = nil,
+            note: String? = nil,
             captured: MealImageProcessor.CaptureTimestamp? = nil
         ) {
             self.estimate = estimate
             self.jpegData = jpegData
             self.mealType = mealType
+            self.note = note
             self.captured = captured
         }
     }
@@ -107,30 +110,36 @@ struct MealEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let existing: Nutrition.Meal?
+    let reuseTemplate: Nutrition.Meal?
     let defaultDate: String
     let aiDraft: AIDraft?
     let pendingPhotoData: Data?
     let initialMealType: Nutrition.MealType?
     let hasExplicitMealType: Bool
+    let initialNote: String?
     let captured: MealImageProcessor.CaptureTimestamp?
     let onReestimate: ((Nutrition.MealType?) -> Void)?
 
     init(
         existing: Nutrition.Meal? = nil,
+        reuseTemplate: Nutrition.Meal? = nil,
         defaultDate: String,
         aiDraft: AIDraft? = nil,
         pendingPhotoData: Data? = nil,
         initialMealType: Nutrition.MealType? = nil,
         hasExplicitMealType: Bool = false,
+        initialNote: String? = nil,
         captured: MealImageProcessor.CaptureTimestamp? = nil,
         onReestimate: ((Nutrition.MealType?) -> Void)? = nil
     ) {
         self.existing = existing
+        self.reuseTemplate = reuseTemplate
         self.defaultDate = defaultDate
         self.aiDraft = aiDraft
         self.pendingPhotoData = pendingPhotoData
         self.initialMealType = initialMealType
         self.hasExplicitMealType = hasExplicitMealType
+        self.initialNote = initialNote
         self.captured = captured
         self.onReestimate = onReestimate
     }
@@ -144,8 +153,11 @@ struct MealEditorSheet: View {
     @State private var protein = ""
     @State private var carbs = ""
     @State private var fat = ""
+    @State private var note = ""
+    @State private var starred = false
     @State private var previewImage: UIImage?
-    @State private var includedItems: [Bool] = []
+    @State private var itemQuantities: [Double] = []
+    @State private var totalsManuallyEdited = false
     @State private var confirmDelete = false
     @State private var loaded = false
 
@@ -208,51 +220,78 @@ struct MealEditorSheet: View {
                     }
                 }
 
-                Section("Macros") {
-                    numberRow("Calories", unit: "kcal", text: $kcal)
-                    numberRow("Protein", unit: "g", text: $protein)
-                    numberRow("Carbs", unit: "g", text: $carbs)
-                    numberRow("Fat", unit: "g", text: $fat)
+                Section {
+                    numberRow("Calories", unit: "kcal", text: manualMacroBinding($kcal))
+                    numberRow("Protein", unit: "g", text: manualMacroBinding($protein))
+                    numberRow("Carbs", unit: "g", text: manualMacroBinding($carbs))
+                    numberRow("Fat", unit: "g", text: manualMacroBinding($fat))
+                    if totalsManuallyEdited, let estimate = aiDraft?.estimate, !estimate.items.isEmpty {
+                        Button("Recalculate from items", systemImage: "arrow.clockwise") {
+                            totalsManuallyEdited = false
+                            recalculateFromItemQuantities(estimate)
+                        }
+                    }
+                } header: {
+                    Text("Macros")
+                } footer: {
+                    if totalsManuallyEdited, let estimate = aiDraft?.estimate, !estimate.items.isEmpty {
+                        Text("Totals were edited manually. Tap Recalculate from items to re-sum from item quantities.")
+                    }
                 }
 
                 if let estimate = aiDraft?.estimate, !estimate.items.isEmpty {
                     Section {
                         ForEach(Array(estimate.items.enumerated()), id: \.offset) { idx, item in
-                            let isOnBinding = Binding<Bool>(
-                                get: { idx < includedItems.count ? includedItems[idx] : true },
-                                set: { newValue in
-                                    if idx < includedItems.count {
-                                        includedItems[idx] = newValue
-                                        recalculateFromIncludedItems(estimate)
+                            let baseQty = item.baseQuantity
+                            let step = item.quantityStep
+                            let qty = idx < itemQuantities.count ? itemQuantities[idx] : baseQty
+                            let isIncluded = qty > 0
+                            let scaled = item.scaledMacros(for: qty)
+                            let qtyBinding = Binding<Double>(
+                                get: { idx < itemQuantities.count ? itemQuantities[idx] : baseQty },
+                                set: { rawValue in
+                                    guard idx < itemQuantities.count else { return }
+                                    let snapped = rawValue < 0.05 ? 0.0 : min(AIWire.MealItemEstimate.maxQuantity, (rawValue * 100).rounded() / 100)
+                                    itemQuantities[idx] = snapped
+                                    if !totalsManuallyEdited {
+                                        recalculateFromItemQuantities(estimate)
                                     }
                                 }
                             )
-                            let isIncluded = idx < includedItems.count ? includedItems[idx] : true
-                            Toggle(isOn: isOnBinding) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(alignment: .firstTextBaseline) {
-                                        Text(item.name)
-                                            .font(.subheadline)
-                                            .strikethrough(!isIncluded)
-                                            .foregroundStyle(isIncluded ? .primary : .secondary)
-                                        Spacer(minLength: 8)
-                                        Text("\(Format.number(item.kcal, decimals: 0)) kcal")
-                                            .font(.subheadline)
-                                            .monospacedDigit()
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    if let portion = item.portion, !portion.isEmpty {
-                                        Text(portion)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Text("P \(Format.number(item.protein, decimals: 1)) g · C \(Format.number(item.carbs, decimals: 1)) g · F \(Format.number(item.fat, decimals: 1)) g")
-                                        .font(.caption)
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text(item.name)
+                                        .font(.subheadline)
+                                        .strikethrough(!isIncluded)
+                                        .foregroundStyle(isIncluded ? .primary : .secondary)
+                                    Spacer(minLength: 8)
+                                    Text("\(Format.number(scaled.kcal, decimals: 0)) kcal")
+                                        .font(.subheadline)
                                         .monospacedDigit()
                                         .foregroundStyle(.secondary)
                                 }
-                                .opacity(isIncluded ? 1.0 : 0.6)
+                                if let portion = item.portion, !portion.isEmpty {
+                                    Text(portion)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text("P \(Format.number(scaled.protein, decimals: 1)) g · C \(Format.number(scaled.carbs, decimals: 1)) g · F \(Format.number(scaled.fat, decimals: 1)) g")
+                                    .font(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                Stepper(
+                                    value: qtyBinding,
+                                    in: 0...AIWire.MealItemEstimate.maxQuantity,
+                                    step: step
+                                ) {
+                                    Text(verbatim: quantityLabel(qty, unit: item.unit))
+                                        .font(.subheadline.weight(.medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(isIncluded ? .primary : .secondary)
+                                }
                             }
+                            .padding(.vertical, 2)
+                            .opacity(isIncluded ? 1.0 : 0.6)
                         }
                     } header: {
                         Text("Detected items")
@@ -265,8 +304,24 @@ struct MealEditorSheet: View {
                             if let assumptions = estimate.assumptions, !assumptions.isEmpty {
                                 Text(assumptions)
                             }
-                            Text("Include or exclude items to recalculate totals.")
+                            Text("Adjust item quantities to recalculate totals. Set to 0 to exclude an item.")
                         }
+                    }
+                }
+
+                Section {
+                    TextField("Optional note", text: $note, axis: .vertical)
+                        .lineLimit(2...4)
+                        .onChange(of: note) { _, value in
+                            if value.count > Nutrition.maxNoteCharacters {
+                                note = String(value.prefix(Nutrition.maxNoteCharacters))
+                            }
+                        }
+                } header: {
+                    Text("Note")
+                } footer: {
+                    if starred {
+                        Text("Starred for quick reuse. Stars live on this logged meal, so deleting it removes the star.")
                     }
                 }
 
@@ -293,6 +348,15 @@ struct MealEditorSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        starred.toggle()
+                    } label: {
+                        Image(systemName: starred ? "star.fill" : "star")
+                            .foregroundStyle(starred ? .yellow : .secondary)
+                    }
+                    .accessibilityLabel(starred ? "Remove star" : "Star meal")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
                         .disabled(!canSave)
@@ -312,6 +376,31 @@ struct MealEditorSheet: View {
             }
             .onAppear(perform: loadInitial)
         }
+    }
+
+    private func manualMacroBinding(_ state: Binding<String>) -> Binding<String> {
+        Binding(
+            get: { state.wrappedValue },
+            set: { newValue in
+                if state.wrappedValue != newValue {
+                    state.wrappedValue = newValue
+                    if aiDraft != nil {
+                        totalsManuallyEdited = true
+                    }
+                }
+            }
+        )
+    }
+
+    private func quantityLabel(_ qty: Double, unit: String?) -> String {
+        if qty <= 0 {
+            return String(localized: "0 (Excluded)")
+        }
+        let num = Format.number(qty, decimals: 2)
+        if let unit, !unit.isEmpty {
+            return "\(num) \(unit)"
+        }
+        return "× \(num)"
     }
 
     private func numberRow(_ title: LocalizedStringKey, unit: String, text: Binding<String>) -> some View {
@@ -334,40 +423,29 @@ struct MealEditorSheet: View {
         return v
     }
 
-    private func recalculateFromIncludedItems(_ estimate: AIWire.MealEstimate) {
-        var sumKcal = 0.0
-        var sumProtein = 0.0
-        var sumCarbs = 0.0
-        var sumFat = 0.0
-        var anyIncluded = false
-        for (idx, item) in estimate.items.enumerated() where idx < includedItems.count && includedItems[idx] {
-            anyIncluded = true
-            sumKcal += item.kcal
-            sumProtein += item.protein
-            sumCarbs += item.carbs
-            sumFat += item.fat
-        }
-        guard anyIncluded else {
+    private func recalculateFromItemQuantities(_ estimate: AIWire.MealEstimate) {
+        let totals = AIWire.MealItemEstimate.scaledTotals(items: estimate.items, quantities: itemQuantities)
+        guard totals.isNonZero else {
             kcal = ""
             protein = ""
             carbs = ""
             fat = ""
             return
         }
-        kcal = sumKcal > 0 ? Format.number(sumKcal, decimals: 0) : ""
-        protein = sumProtein > 0 ? Format.number(sumProtein, decimals: 1) : ""
-        carbs = sumCarbs > 0 ? Format.number(sumCarbs, decimals: 1) : ""
-        fat = sumFat > 0 ? Format.number(sumFat, decimals: 1) : ""
+        kcal = totals.kcal > 0 ? Format.number(totals.kcal, decimals: 0) : ""
+        protein = totals.protein > 0 ? Format.number(totals.protein, decimals: 1) : ""
+        carbs = totals.carbs > 0 ? Format.number(totals.carbs, decimals: 1) : ""
+        fat = totals.fat > 0 ? Format.number(totals.fat, decimals: 1) : ""
     }
 
     private func loadInitial() {
         guard !loaded else { return }
         loaded = true
 
-        // Decode preview photo once so toggles and text edits never re-decode JPEG bytes (R18).
+        // Decode preview photo once so steppers and text edits never re-decode JPEG bytes (R18).
         if let raw = pendingPhotoData ?? aiDraft?.jpegData {
             previewImage = UIImage(data: raw)
-        } else if let photoId = existing?.photoId {
+        } else if let photoId = existing?.photoId ?? reuseTemplate?.photoId {
             previewImage = MealPhotos.image(for: photoId)
         }
 
@@ -388,6 +466,27 @@ struct MealEditorSheet: View {
             protein = existing.protein.map { Format.number($0) } ?? ""
             carbs = existing.carbs.map { Format.number($0) } ?? ""
             fat = existing.fat.map { Format.number($0) } ?? ""
+            starred = existing.starred
+            note = existing.note ?? ""
+        } else if let template = reuseTemplate {
+            name = template.name
+            mealType = template.mealType
+            date = Day.date(defaultDate) ?? .now
+            if defaultDate == model.today {
+                includeTime = true
+                time = .now
+            } else if let t = template.time, let parsed = dateFromTimeString(t) {
+                includeTime = true
+                time = parsed
+            } else {
+                includeTime = false
+            }
+            kcal = template.kcal.map { Format.number($0) } ?? ""
+            protein = template.protein.map { Format.number($0) } ?? ""
+            carbs = template.carbs.map { Format.number($0) } ?? ""
+            fat = template.fat.map { Format.number($0) } ?? ""
+            starred = false
+            note = template.note ?? ""
         } else {
             date = Day.date(defaultDate) ?? .now
             let effectiveCaptured = aiDraft?.captured ?? captured
@@ -409,14 +508,19 @@ struct MealEditorSheet: View {
                 protein = estimate.protein > 0 ? Format.number(estimate.protein, decimals: 1) : ""
                 carbs = estimate.carbs > 0 ? Format.number(estimate.carbs, decimals: 1) : ""
                 fat = estimate.fat > 0 ? Format.number(estimate.fat, decimals: 1) : ""
-                includedItems = Array(repeating: true, count: estimate.items.count)
+                itemQuantities = estimate.items.map(\.baseQuantity)
+                totalsManuallyEdited = false
+                note = draft.note ?? ""
             } else if hasExplicitMealType {
                 mealType = initialMealType
+                note = initialNote ?? ""
             } else if defaultDate == model.today {
                 let hour = Calendar.current.component(.hour, from: Date.now)
                 mealType = Nutrition.MealType.suggested(forHour: hour)
+                note = initialNote ?? ""
             } else {
                 mealType = nil
+                note = initialNote ?? ""
             }
         }
     }
@@ -437,16 +541,18 @@ struct MealEditorSheet: View {
             timeStr = nil
         }
 
-        // Persist the EXIF-stripped JPEG only on Save (never on Cancel).
-        var savedPhotoId = existing?.photoId
-        if existing == nil, let jpegData = pendingPhotoData ?? aiDraft?.jpegData {
+        // Persist the EXIF-stripped JPEG only on Save (never on Cancel). Reused meals share `photoId`.
+        var savedPhotoId = existing?.photoId ?? reuseTemplate?.photoId
+        if existing == nil, reuseTemplate == nil, let jpegData = pendingPhotoData ?? aiDraft?.jpegData {
             let candidateId = UUID().uuidString.lowercased()
             if (try? MealPhotos.save(jpegData, photoId: candidateId)) != nil {
                 savedPhotoId = candidateId
             }
         }
 
-        let mealSource: Nutrition.Source = existing?.source ?? ((aiDraft != nil || savedPhotoId != nil) ? .photo : .manual)
+        let mealSource: Nutrition.Source = existing?.source
+            ?? reuseTemplate?.source
+            ?? ((aiDraft != nil || savedPhotoId != nil) ? .photo : .manual)
         let meal = Nutrition.Meal(
             id: existing?.id ?? RoutineOps.newId(now: model.now),
             date: day,
@@ -459,10 +565,214 @@ struct MealEditorSheet: View {
             fat: parseNumber(fat),
             source: mealSource,
             photoId: savedPhotoId,
+            starred: starred,
+            note: Nutrition.cleanNote(note),
             ts: existing?.ts ?? 0
         )
         model.upsertMeal(meal)
         dismiss()
+    }
+}
+
+/// Sheet for 1-tap reuse of starred or recent logged meals without calling AI again.
+struct MealReuseSheet: View {
+    private enum Scope: String, CaseIterable, Identifiable {
+        case starred
+        case recent
+        var id: String { rawValue }
+    }
+
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    let defaultDate: String
+
+    @State private var scope: Scope = .starred
+    @State private var query = ""
+    @State private var initializedScope = false
+    @State private var editingTemplate: Nutrition.Meal?
+
+    var body: some View {
+        ZStack {
+            if let template = editingTemplate {
+                MealEditorSheet(reuseTemplate: template, defaultDate: defaultDate)
+            } else {
+                reuseNavigation
+            }
+        }
+        .onAppear {
+            if !initializedScope {
+                initializedScope = true
+                scope = Nutrition.starredMeals(model.root).isEmpty ? .recent : .starred
+            }
+        }
+    }
+
+    private var filteredMeals: [Nutrition.Meal] {
+        let base = scope == .starred
+            ? Nutrition.starredMeals(model.root)
+            : Nutrition.recentUniqueMeals(model.root, limit: 20)
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return base }
+        return base.filter { meal in
+            meal.name.lowercased().contains(q)
+                || (meal.note?.lowercased().contains(q) ?? false)
+                || (meal.mealType?.localizedTitle.lowercased().contains(q) ?? false)
+        }
+    }
+
+    private var reuseNavigation: some View {
+        let meals = filteredMeals
+        return NavigationStack {
+            List {
+                Section {
+                    Picker("Filter", selection: $scope) {
+                        Text("Starred").tag(Scope.starred)
+                        Text("Recent").tag(Scope.recent)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section {
+                    if meals.isEmpty {
+                        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            ContentUnavailableView.search(text: query)
+                        } else if scope == .starred {
+                            ContentUnavailableView(
+                                "No starred meals",
+                                systemImage: "star",
+                                description: Text("Star any logged meal to reuse it in one tap without AI.")
+                            )
+                        } else {
+                            ContentUnavailableView(
+                                "No recent meals",
+                                systemImage: "fork.knife",
+                                description: Text("Meals you log will appear here for quick reuse.")
+                            )
+                        }
+                    } else {
+                        ForEach(meals) { meal in
+                            HStack(spacing: 10) {
+                                Button {
+                                    quickReuse(meal)
+                                } label: {
+                                    reuseRow(meal)
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    editingTemplate = meal
+                                } label: {
+                                    Image(systemName: "square.and.pencil")
+                                        .font(.body)
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 36, height: 36)
+                                        .contentShape(.rect)
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Edit before saving")
+                            }
+                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                Button {
+                                    model.toggleMealStar(id: meal.id)
+                                } label: {
+                                    Label(meal.starred ? "Unstar" : "Star", systemImage: meal.starred ? "star.slash" : "star.fill")
+                                }
+                                .tint(.orange)
+                            }
+                        }
+                    }
+                } footer: {
+                    Text("Tap a meal to log it again without calling AI. Stars live on the logged meal.")
+                }
+            }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search meals")
+            .navigationTitle("Reuse meal")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func reuseRow(_ meal: Nutrition.Meal) -> some View {
+        let hasName = !meal.name.isEmpty
+        let title = hasName ? meal.name : (meal.mealType?.localizedTitle ?? String(localized: "Meal"))
+        let details = macroDetailLine(meal)
+        return HStack(spacing: 10) {
+            if let photoId = meal.photoId, let thumb = MealPhotos.image(for: photoId) {
+                Image(uiImage: thumb)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 44, height: 44)
+                    .clipShape(.rect(cornerRadius: 8))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    if meal.starred {
+                        Image(systemName: "star.fill")
+                            .font(.caption)
+                            .foregroundStyle(.yellow)
+                    }
+                    Text(title)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if hasName, let badge = meal.mealType?.localizedTitle {
+                        Text(verbatim: badge)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(.tertiarySystemFill), in: Capsule())
+                    }
+                }
+                if !details.isEmpty {
+                    Text(verbatim: details)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if let note = meal.note, !note.isEmpty {
+                    Text(note)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(.rect)
+    }
+
+    private func quickReuse(_ template: Nutrition.Meal) {
+        let timeStr: String?
+        if defaultDate == model.today {
+            let comps = Calendar.current.dateComponents([.hour, .minute], from: Date.now)
+            timeStr = String(format: "%02d:%02d", comps.hour ?? 12, comps.minute ?? 0)
+        } else {
+            timeStr = template.time
+        }
+        let copy = Nutrition.reusedMeal(
+            from: template,
+            newId: RoutineOps.newId(now: model.now),
+            date: defaultDate,
+            time: timeStr
+        )
+        model.upsertMeal(copy)
+        dismiss()
+    }
+
+    private func macroDetailLine(_ meal: Nutrition.Meal) -> String {
+        var parts: [String] = []
+        if let kcal = meal.kcal { parts.append("\(Format.number(kcal, decimals: 0)) kcal") }
+        if let protein = meal.protein { parts.append("P \(Format.number(protein, decimals: 0))g") }
+        if let carbs = meal.carbs { parts.append("C \(Format.number(carbs, decimals: 0))g") }
+        if let fat = meal.fat { parts.append("F \(Format.number(fat, decimals: 0))g") }
+        return parts.joined(separator: " · ")
     }
 }
 

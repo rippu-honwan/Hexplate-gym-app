@@ -340,4 +340,97 @@ final class NutritionTests: XCTestCase {
         XCTAssertEqual(Nutrition.meal(merged, id: "m-bf")?.mealType, .breakfast)
         XCTAssertEqual(Nutrition.meal(merged, id: "m-tea")?.mealType, .afternoonTea)
     }
+
+    func testStarredAndNotePersistenceHealthKitDiffAndReuse() throws {
+        var doc = try emptyDoc()
+        let baseMeal = Nutrition.Meal(
+            id: "m-star",
+            date: "2026-12-01",
+            time: "08:30",
+            mealType: .breakfast,
+            name: "Protein & Chicken",
+            kcal: 350,
+            protein: 55,
+            carbs: 24,
+            fat: 2,
+            source: .photo,
+            photoId: "photo-shared-1",
+            starred: false,
+            note: "   "
+        )
+        doc.change(at: 1_000) { s in
+            XCTAssertTrue(Nutrition.upsertMeal(&s, baseMeal))
+        }
+        // Unstarred and empty note must be omitted from JSON (zero churn).
+        let rawInitial = try XCTUnwrap(doc.root["meals"]?.object?["m-star"]?.object)
+        XCTAssertNil(rawInitial["starred"])
+        XCTAssertNil(rawInitial["note"])
+
+        // Backward-compatible Codable decode for queued health-outbox.json entries missing starred/note.
+        let legacyOutboxJSON = Data("""
+        {"id":"m-old","date":"2026-11-25","name":"Oats","kcal":300,"source":"manual","ts":1000}
+        """.utf8)
+        let decodedLegacy = try JSONDecoder().decode(Nutrition.Meal.self, from: legacyOutboxJSON)
+        XCTAssertFalse(decodedLegacy.starred)
+        XCTAssertNil(decodedLegacy.note)
+
+        // Toggling star or editing note alone must NOT trigger HealthKit rewrites (I3).
+        let loadedBefore = try XCTUnwrap(Nutrition.meal(doc.root, id: "m-star"))
+        var starAndNoteEdited = loadedBefore
+        starAndNoteEdited.starred = true
+        starAndNoteEdited.note = "  " + String(repeating: "n", count: 550) + "  "
+        XCTAssertFalse(starAndNoteEdited.differsForHealthKit(from: loadedBefore))
+
+        // Changing any other field (kcal, mealType, source, photoId) MUST trigger HealthKit rewrite.
+        var kcalEdited = loadedBefore; kcalEdited.kcal = 400
+        var typeEdited = loadedBefore; typeEdited.mealType = .lunch
+        var photoEdited = loadedBefore; photoEdited.photoId = "photo-other"
+        XCTAssertTrue(kcalEdited.differsForHealthKit(from: loadedBefore))
+        XCTAssertTrue(typeEdited.differsForHealthKit(from: loadedBefore))
+        XCTAssertTrue(photoEdited.differsForHealthKit(from: loadedBefore))
+
+        // Save starred + 500-char capped note, verify persistence and toggleMealStar.
+        doc.change(at: 2_000) { s in
+            XCTAssertTrue(Nutrition.upsertMeal(&s, starAndNoteEdited))
+        }
+        let saved = try XCTUnwrap(Nutrition.meal(doc.root, id: "m-star"))
+        XCTAssertTrue(saved.starred)
+        XCTAssertEqual(saved.note?.count, Nutrition.maxNoteCharacters)
+        XCTAssertEqual(Nutrition.starredMeals(doc.root).map(\.id), ["m-star"])
+
+        // Reuse creates a fresh meal ID sharing photoId and note, resetting starred to false.
+        let reused = Nutrition.reusedMeal(from: saved, newId: "m-reused", date: "2026-12-02", time: "08:45")
+        XCTAssertEqual(reused.id, "m-reused")
+        XCTAssertEqual(reused.date, "2026-12-02")
+        XCTAssertEqual(reused.time, "08:45")
+        XCTAssertEqual(reused.photoId, "photo-shared-1")
+        XCTAssertEqual(reused.note, saved.note)
+        XCTAssertFalse(reused.starred)
+
+        doc.change(at: 3_000) { s in
+            XCTAssertTrue(Nutrition.upsertMeal(&s, reused))
+        }
+        // recentUniqueMeals deduplicates identical meals and keeps the newest copy first.
+        let recent = Nutrition.recentUniqueMeals(doc.root, limit: 20)
+        XCTAssertEqual(recent.map(\.id), ["m-reused"])
+
+        // Toggle star off then back on via Nutrition.toggleMealStar.
+        doc.change(at: 4_000) { s in
+            XCTAssertTrue(Nutrition.toggleMealStar(&s, id: "m-star"))
+        }
+        XCTAssertTrue(Nutrition.starredMeals(doc.root).isEmpty)
+        XCTAssertNil(doc.root["meals"]?.object?["m-star"]?.object?["starred"])
+
+        // Photo retention invariant across original deletion + tombstone expiry (R5):
+        // Delete m-star at t=5_000, expire its tombstone past 90-day TTL via HexMerge, and verify
+        // shared photoId remains referenced by m-reused so MealPhotos.pruneOrphans keeps the JPEG.
+        doc.change(at: 5_000) { s in
+            XCTAssertTrue(Nutrition.deleteMeal(&s, id: "m-star"))
+        }
+        let afterTTL = 5_000.0 + HexMerge.mealTombstoneTTLMs + 10_000.0
+        let prunedDoc = try HexMerge.merge(doc.root, doc.root, now: afterTTL)
+        XCTAssertNil(prunedDoc["meals"]?.object?["m-star"], "Expired tombstone should be pruned")
+        XCTAssertNotNil(Nutrition.meal(prunedDoc, id: "m-reused"))
+        XCTAssertTrue(Nutrition.referencedPhotoIds(prunedDoc).contains("photo-shared-1"))
+    }
 }

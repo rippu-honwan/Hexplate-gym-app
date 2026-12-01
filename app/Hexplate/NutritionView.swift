@@ -11,6 +11,7 @@ struct NutritionView: View {
 
     private enum NutritionSheet: Identifiable {
         case scanMeal(date: String)
+        case reuseMeal(date: String)
         case addMeal(date: String)
         case editMeal(Nutrition.Meal)
         case goals
@@ -20,6 +21,7 @@ struct NutritionView: View {
         var id: String {
             switch self {
             case .scanMeal(let date): "scanMeal-\(date)"
+            case .reuseMeal(let date): "reuseMeal-\(date)"
             case .addMeal(let date): "addMeal-\(date)"
             case .editMeal(let meal): "editMeal-\(meal.id)"
             case .goals: "goals"
@@ -124,6 +126,14 @@ struct NutritionView: View {
                                 mealRow(meal)
                             }
                             .buttonStyle(.plain)
+                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                Button {
+                                    model.toggleMealStar(id: meal.id)
+                                } label: {
+                                    Label(meal.starred ? "Unstar" : "Star", systemImage: meal.starred ? "star.slash" : "star.fill")
+                                }
+                                .tint(.orange)
+                            }
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 Button("Delete", role: .destructive) {
                                     model.deleteMeal(id: meal.id)
@@ -138,6 +148,10 @@ struct NutritionView: View {
 
                     Button("Scan meal", systemImage: "camera.viewfinder") {
                         present(.scanMeal(date: selectedDay))
+                    }
+
+                    Button("Reuse meal", systemImage: "star.square.on.square") {
+                        present(.reuseMeal(date: selectedDay))
                     }
 
                     Button("Log meal", systemImage: "plus") {
@@ -295,6 +309,8 @@ struct NutritionView: View {
                 switch active {
                 case .scanMeal(let date):
                     AIMealCaptureSheet(defaultDate: date, deferWeighIn: $deferWeighIn)
+                case .reuseMeal(let date):
+                    MealReuseSheet(defaultDate: date)
                 case .addMeal(let date):
                     MealEditorSheet(existing: nil, defaultDate: date)
                 case .editMeal(let meal):
@@ -447,6 +463,12 @@ struct NutritionView: View {
             VStack(alignment: .leading, spacing: 2) {
                 if !typeSize.isAccessibilitySize, let badgeTitle {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if meal.starred {
+                            Image(systemName: "star.fill")
+                                .font(.caption)
+                                .foregroundStyle(.yellow)
+                                .accessibilityLabel("Starred")
+                        }
                         Text(title)
                             .font(.body)
                             .foregroundStyle(.primary)
@@ -458,9 +480,17 @@ struct NutritionView: View {
                             .background(Color(.tertiarySystemFill), in: Capsule())
                     }
                 } else {
-                    Text(title)
-                        .font(.body)
-                        .foregroundStyle(.primary)
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        if meal.starred {
+                            Image(systemName: "star.fill")
+                                .font(.caption)
+                                .foregroundStyle(.yellow)
+                                .accessibilityLabel("Starred")
+                        }
+                        Text(title)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                    }
                     if let badgeTitle {
                         Text(verbatim: badgeTitle)
                             .font(.caption.weight(.medium))
@@ -472,6 +502,12 @@ struct NutritionView: View {
                         .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
+                }
+                if let note = meal.note, !note.isEmpty {
+                    Text(note)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
             if !typeSize.isAccessibilitySize {

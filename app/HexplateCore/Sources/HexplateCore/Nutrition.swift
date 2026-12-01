@@ -10,6 +10,7 @@ public enum Nutrition {
 
     public static let defaultProteinPerKg: Double = 2.0
     public static let kgPerLb: Double = 0.45359237
+    public static let maxNoteCharacters: Int = 500
 
     public enum Source: String, Codable, Equatable, Sendable {
         case manual
@@ -77,6 +78,8 @@ public enum Nutrition {
         public var fat: Double?
         public var source: Source
         public var photoId: String?
+        public var starred: Bool
+        public var note: String?
         public var ts: Double
 
         public init(
@@ -91,6 +94,8 @@ public enum Nutrition {
             fat: Double? = nil,
             source: Source = .manual,
             photoId: String? = nil,
+            starred: Bool = false,
+            note: String? = nil,
             ts: Double = 0
         ) {
             self.id = id
@@ -104,7 +109,47 @@ public enum Nutrition {
             self.fat = fat
             self.source = source
             self.photoId = photoId
+            self.starred = starred
+            self.note = note
             self.ts = ts
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, date, time, mealType, name, kcal, protein, carbs, fat, source, photoId, starred, note, ts
+        }
+
+        /// Explicit decoder keeps `starred` and `note` backward-compatible with queued
+        /// `health-outbox.json` entries persisted by earlier builds.
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.id = try c.decode(String.self, forKey: .id)
+            self.date = try c.decode(String.self, forKey: .date)
+            self.time = try c.decodeIfPresent(String.self, forKey: .time)
+            self.mealType = try c.decodeIfPresent(MealType.self, forKey: .mealType)
+            self.name = try c.decode(String.self, forKey: .name)
+            self.kcal = try c.decodeIfPresent(Double.self, forKey: .kcal)
+            self.protein = try c.decodeIfPresent(Double.self, forKey: .protein)
+            self.carbs = try c.decodeIfPresent(Double.self, forKey: .carbs)
+            self.fat = try c.decodeIfPresent(Double.self, forKey: .fat)
+            self.source = try c.decodeIfPresent(Source.self, forKey: .source) ?? .manual
+            self.photoId = try c.decodeIfPresent(String.self, forKey: .photoId)
+            self.starred = try c.decodeIfPresent(Bool.self, forKey: .starred) ?? false
+            self.note = try c.decodeIfPresent(String.self, forKey: .note)
+            self.ts = try c.decodeIfPresent(Double.self, forKey: .ts) ?? 0
+        }
+
+        /// Returns `true` when any field other than `starred`, `note`, or `ts` changed, so starring
+        /// or editing notes alone never triggers redundant Apple Health sample rewrites.
+        public func differsForHealthKit(from other: Meal) -> Bool {
+            var a = self
+            var b = other
+            a.starred = false
+            b.starred = false
+            a.note = nil
+            b.note = nil
+            a.ts = 0
+            b.ts = 0
+            return a != b
         }
     }
 
@@ -315,6 +360,15 @@ public enum Nutrition {
         return String(format: "%02d:%02d", hour, minute)
     }
 
+    /// Trims whitespace/newlines and caps a meal note at `maxNoteCharacters`; returns `nil` when empty.
+    public static func cleanNote(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.count <= maxNoteCharacters { return trimmed }
+        return String(trimmed.prefix(maxNoteCharacters)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     // MARK: - Meal CRUD
 
     /// Reads one live meal by ID, or `nil` if absent, tombstoned, or malformed.
@@ -384,6 +438,12 @@ public enum Nutrition {
         if let photoId = meal.photoId?.trimmingCharacters(in: .whitespacesAndNewlines), !photoId.isEmpty {
             obj["photoId"] = .string(photoId)
         }
+        if meal.starred {
+            obj["starred"] = .bool(true)
+        }
+        if let note = cleanNote(meal.note) {
+            obj["note"] = .string(note)
+        }
 
         var map = s["meals"]?.object ?? [:]
         if let existingTs = map[id]?.object?["_ts"], existingTs != .null {
@@ -394,6 +454,76 @@ public enum Nutrition {
         map[id] = .object(obj)
         s["meals"] = .object(map)
         return true
+    }
+
+    /// Toggles `starred` on an existing live meal. Returns `false` if absent or tombstoned.
+    @discardableResult
+    public static func toggleMealStar(_ s: inout Object, id: String) -> Bool {
+        guard var existing = meal(s, id: id) else { return false }
+        existing.starred.toggle()
+        return upsertMeal(&s, existing)
+    }
+
+    /// Starred live meals sorted newest first (`date`, `time`, `ts`, `id`).
+    public static func starredMeals(_ s: Object) -> [Meal] {
+        meals(s).filter(\.starred).reversed()
+    }
+
+    /// Up to `limit` distinct recent meals (newest first), deduplicated by normalized name,
+    /// meal type, and rounded macros so repeated daily staples appear once.
+    public static func recentUniqueMeals(_ s: Object, limit: Int = 20) -> [Meal] {
+        guard limit > 0 else { return [] }
+        struct Key: Hashable {
+            let name: String
+            let mealType: String
+            let kcal: Int
+            let protein: Int
+            let carbs: Int
+            let fat: Int
+        }
+        var seen = Set<Key>()
+        var out: [Meal] = []
+        for m in meals(s).reversed() {
+            let key = Key(
+                name: m.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                mealType: m.mealType?.rawValue ?? "",
+                kcal: Int((m.kcal ?? 0).rounded()),
+                protein: Int(((m.protein ?? 0) * 10).rounded()),
+                carbs: Int(((m.carbs ?? 0) * 10).rounded()),
+                fat: Int(((m.fat ?? 0) * 10).rounded())
+            )
+            if seen.insert(key).inserted {
+                out.append(m)
+                if out.count >= limit { break }
+            }
+        }
+        return out
+    }
+
+    /// Creates a fresh meal entry from an existing template meal on `date`/`time`, sharing `photoId`
+    /// without invoking AI estimation (`starred` resets to `false` on the new copy).
+    public static func reusedMeal(
+        from template: Meal,
+        newId: String,
+        date: String,
+        time: String?
+    ) -> Meal {
+        Meal(
+            id: newId,
+            date: date,
+            time: cleanTime(time),
+            mealType: template.mealType,
+            name: template.name,
+            kcal: template.kcal,
+            protein: template.protein,
+            carbs: template.carbs,
+            fat: template.fat,
+            source: template.source,
+            photoId: template.photoId,
+            starred: false,
+            note: cleanNote(template.note),
+            ts: 0
+        )
     }
 
     /// Marks a live meal deleted via an inline tombstone (preserving `photoId` so local photo files
@@ -585,6 +715,8 @@ public enum Nutrition {
             fat: positive(obj["fat"]?.numberValue),
             source: source,
             photoId: obj["photoId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 },
+            starred: obj["starred"] == .bool(true),
+            note: cleanNote(obj["note"]?.stringValue),
             ts: obj["_ts"]?.num ?? 0
         )
     }

@@ -84,7 +84,7 @@ final class AIWireTests: XCTestCase {
         XCTAssertTrue(estimate.plausibilityWarning)
         XCTAssertEqual(estimate.warnings, ["macro-kcal-mismatch"])
 
-        // Extended payload with portion + assumptions decodes cleanly (N1 Codable check).
+        // Extended payload with portion + quantity + unit + assumptions decodes cleanly (N1 / Phase 2 Codable check).
         let extendedJSON = Data("""
         {
           "name": "Morning Combo",
@@ -93,8 +93,9 @@ final class AIWireTests: XCTestCase {
           "carbs": 24.0,
           "fat": 2.0,
           "items": [
-            {"name": "Protein drink", "portion": "430 ml (1 bottle)", "kcal": 220, "protein": 30.0, "carbs": 22.0, "fat": 0.0},
-            {"name": "Salad chicken", "portion": "110 g (1 pack)", "kcal": 130, "protein": 25.0, "carbs": 2.0, "fat": 2.0}
+            {"name": "Protein drink", "portion": "430 ml (1 bottle)", "quantity": 1, "unit": "bottle", "kcal": 220, "protein": 30.0, "carbs": 22.0, "fat": 0.0},
+            {"name": "Boiled eggs", "portion": "2 large", "quantity": 2, "unit": "pcs", "kcal": 140, "protein": 12.0, "carbs": 1.0, "fat": 10.0},
+            {"name": "Salad chicken", "portion": "110 g (1 pack)", "quantity": null, "unit": null, "kcal": 130, "protein": 25.0, "carbs": 2.0, "fat": 2.0}
           ],
           "confidence": "high",
           "assumptions": "Scaled per-100g nutrition label by 110 g net pack weight.",
@@ -104,7 +105,28 @@ final class AIWireTests: XCTestCase {
         """.utf8)
         let ext = try AIWire.decodeMealEstimate(from: extendedJSON)
         XCTAssertEqual(ext.items[0].portion, "430 ml (1 bottle)")
-        XCTAssertEqual(ext.items[1].portion, "110 g (1 pack)")
+        XCTAssertEqual(ext.items[0].quantity, 1.0)
+        XCTAssertEqual(ext.items[0].unit, "bottle")
+        XCTAssertEqual(ext.items[0].baseQuantity, 1.0)
+        XCTAssertEqual(ext.items[0].quantityStep, 0.5)
+
+        XCTAssertEqual(ext.items[1].quantity, 2.0)
+        XCTAssertEqual(ext.items[1].unit, "pcs")
+        XCTAssertEqual(ext.items[1].baseQuantity, 2.0)
+        XCTAssertEqual(ext.items[1].quantityStep, 1.0)
+
+        XCTAssertNil(ext.items[2].quantity)
+        XCTAssertNil(ext.items[2].unit)
+        XCTAssertEqual(ext.items[2].baseQuantity, 1.0)
+        XCTAssertEqual(ext.items[2].quantityStep, 0.5)
+
+        // Linear scaling: 1.5x drink + 3 eggs (1.5x) + 0x salad chicken (excluded).
+        let scaled = AIWire.MealItemEstimate.scaledTotals(items: ext.items, quantities: [1.5, 3.0, 0.0])
+        XCTAssertEqual(scaled.kcal, 330.0 + 210.0, accuracy: 1e-6)
+        XCTAssertEqual(scaled.protein, 45.0 + 18.0, accuracy: 1e-6)
+        XCTAssertEqual(scaled.carbs, 33.0 + 1.5, accuracy: 1e-6)
+        XCTAssertEqual(scaled.fat, 0.0 + 15.0, accuracy: 1e-6)
+
         XCTAssertEqual(ext.assumptions, "Scaled per-100g nutrition label by 110 g net pack weight.")
         XCTAssertFalse(AIWire.ErrorKind.invalidResponse.isRetryable)
     }

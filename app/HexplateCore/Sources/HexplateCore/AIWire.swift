@@ -31,14 +31,21 @@ public enum AIWire {
     public struct MealItemEstimate: Codable, Equatable, Sendable {
         public let name: String
         public let portion: String?
+        public let quantity: Double?
+        public let unit: String?
         public let kcal: Double
         public let protein: Double
         public let carbs: Double
         public let fat: Double
 
+        public static let minQuantity: Double = 0.1
+        public static let maxQuantity: Double = 50.0
+
         public init(
             name: String,
             portion: String? = nil,
+            quantity: Double? = nil,
+            unit: String? = nil,
             kcal: Double,
             protein: Double,
             carbs: Double,
@@ -46,10 +53,48 @@ public enum AIWire {
         ) {
             self.name = name
             self.portion = portion
+            self.quantity = quantity
+            self.unit = unit
             self.kcal = kcal
             self.protein = protein
             self.carbs = carbs
             self.fat = fat
+        }
+
+        /// Baseline countable quantity for scaling (defaults to `1.0` when `quantity` is absent or out of range).
+        public var baseQuantity: Double {
+            guard let q = quantity, q.isFinite, q >= Self.minQuantity, q <= Self.maxQuantity else {
+                return 1.0
+            }
+            return q
+        }
+
+        /// Step increment: `1` for countable integer items `>= 2`, otherwise `0.5`.
+        public var quantityStep: Double {
+            let base = baseQuantity
+            return (base >= 2.0 && abs(base - base.rounded()) < 1e-6) ? 1.0 : 0.5
+        }
+
+        /// Linearly scales this item's macros for `adjustedQuantity` (`<= 0` means excluded).
+        public func scaledMacros(for adjustedQuantity: Double) -> Nutrition.Macros {
+            guard adjustedQuantity.isFinite, adjustedQuantity > 0 else { return .zero }
+            let ratio = adjustedQuantity / baseQuantity
+            return Nutrition.Macros(
+                kcal: kcal * ratio,
+                protein: protein * ratio,
+                carbs: carbs * ratio,
+                fat: fat * ratio
+            )
+        }
+
+        /// Sums linearly scaled macros across `items` using parallel `quantities` (`0` excludes an item).
+        public static func scaledTotals(items: [MealItemEstimate], quantities: [Double]) -> Nutrition.Macros {
+            var total = Nutrition.Macros.zero
+            for (idx, item) in items.enumerated() {
+                let qty = idx < quantities.count ? quantities[idx] : item.baseQuantity
+                total = total + item.scaledMacros(for: qty)
+            }
+            return total
         }
     }
 
