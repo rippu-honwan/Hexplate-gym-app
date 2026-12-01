@@ -14,10 +14,11 @@ extension AppModel {
     func startWorkout(routineIds: [String]) {
         guard active == nil else { return }
         let bw = history?.weighIns.last?.weight
-        let session = Session.begin(root, routineIds: routineIds, bodyweight: bw, id: RoutineOps.newId(now: now), now: now, day: today, catalog: catalog)
+        let sessionId = RoutineOps.newId(now: now)
+        let session = Session.begin(root, routineIds: routineIds, bodyweight: bw, id: sessionId, now: now, day: today, catalog: catalog)
         change { $0["active"] = .object(session) }
         WatchBridge.shared.send()
-        WatchBridge.shared.openOnWatch()
+        WatchBridge.shared.openOnWatch(workoutId: sessionId)
     }
 
     /// "Repeat today": a saved workout's exercises as a new freestyle session, each seeded from
@@ -29,11 +30,12 @@ extension AppModel {
         let entries = SessionCopy.repeatEntries(root, w, catalog: c) { c[$0] != nil }.entries
         guard !entries.isEmpty else { errorMessage = "Nothing to repeat. Its exercises no longer exist."; return false }
         let name = w["name"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? "Freestyle"
-        let session: Object = ["id": .string(RoutineOps.newId(now: now)), "d": .string(today), "start": .number(now), "routineIds": .array([]),
+        let sessionId = RoutineOps.newId(now: now)
+        let session: Object = ["id": .string(sessionId), "d": .string(today), "start": .number(now), "routineIds": .array([]),
                                "name": .string(name), "bw": history?.weighIns.last.map { .number($0.weight) } ?? .null, "cur": .number(0), "entries": .array(entries)]
         change { $0["active"] = .object(session) }
         WatchBridge.shared.send()
-        WatchBridge.shared.openOnWatch()
+        WatchBridge.shared.openOnWatch(workoutId: sessionId)
         return true
     }
 
@@ -103,14 +105,14 @@ extension AppModel {
     }
 
     func addExercise(_ id: String) {
-        let cfg = RoutineOps.pickedConfig(id: id, catalog: catalog)
-        let entry = Session.freestyleEntry(root, cfg: cfg, catalog: catalog)
+        let entry = Session.pickedEntry(root, id: id, catalog: catalog)
         changeActive { a in a["entries"] = .array((a["entries"]?.arrayValue ?? []) + [entry]) }
     }
 
     /// Saves the session as a workout. Returns it for the summary.
     func finishWorkout() -> Object? {
         guard let a = active else { return nil }
+        WatchBridge.shared.cancelPendingWatchOpen(workoutId: a["id"]?.stringValue)
         if isBackfill {
             var filed: Object?
             let (c, day, at) = (catalog, today, now)
@@ -190,6 +192,7 @@ extension AppModel {
         // MyGym: named to the watch (the snapshot's "discarded"), so it ends without a summary
         // or the how-hard question.
         if let id = active?["id"]?.stringValue {
+            WatchBridge.shared.cancelPendingWatchOpen(workoutId: id)
             let d = UserDefaults.standard
             d.set(Array(((d.stringArray(forKey: "watchDiscarded") ?? []) + [id]).suffix(10)), forKey: "watchDiscarded")
         }
@@ -595,9 +598,7 @@ struct WorkoutView: View {
     /// The picked exercise takes the slot (sheets.jsx commitActiveSwap); with sets logged it asks first.
     private func swap(_ i: Int, to id: String) {
         guard let current = entry(i) else { return }
-        var cfg = RoutineOps.pickedConfig(id: id, catalog: model.catalog)
-        cfg["id"] = .string(id)
-        var replacement = Session.freestyleEntry(model.root, cfg: cfg, catalog: model.catalog).object ?? [:]
+        var replacement = Session.pickedEntry(model.root, id: id, catalog: model.catalog).object ?? [:]
         if let rid = current["rid"] { replacement["rid"] = rid }
         if current["noProg"] == .bool(true) { replacement["noProg"] = .bool(true) }
         if ActiveEdit.hasLoggedSet(current) { pendingSwap = (i, replacement) } else {

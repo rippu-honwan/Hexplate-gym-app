@@ -5,10 +5,60 @@ import Foundation
 /// snapshot is WatchCore/Model.swift.
 ///
 /// ponytail: not sent yet: each exercise's best set, the Health workout type, per-exercise units,
-/// streaks and exercise animations; `recording`, `watchStatus` and `healthDeleted` events are
-/// acknowledged and dropped.
+/// streaks and exercise animations; `recording` and `watchStatus` are handled by `WatchBridge`,
+/// and `healthDeleted` events are acknowledged and dropped.
 public enum WatchLink {
     public typealias Object = [String: JSONValue]
+
+    // MARK: Phone -> Watch auto-launch gating
+
+    public enum LaunchDecision: Equatable, Sendable {
+        case attempt(healthLabel: String)
+        case deferUntilActivated
+        case skipNotReady(reason: String)
+        case skipWatchHealthDisabled(status: String)
+    }
+
+    /// Evaluates whether the phone should call `HKHealthStore.startWatchApp(toHandle:)`.
+    /// Skips only on an explicit `"off"` or `"denied"` from the Watch's last `watchStatus`;
+    /// if `watchHealth` is `nil` (first run / never received), still attempts with `"unknown"`.
+    public static func launchDecision(
+        supported: Bool,
+        activated: Bool,
+        paired: Bool,
+        installed: Bool,
+        healthAvailable: Bool,
+        watchHealth: String?
+    ) -> LaunchDecision {
+        guard supported else { return .skipNotReady(reason: "unsupported") }
+        guard healthAvailable else { return .skipNotReady(reason: "healthUnavailable") }
+        if !activated { return .deferUntilActivated }
+        guard paired && installed else {
+            return .skipNotReady(reason: "paired=\(paired) installed=\(installed)")
+        }
+        if let h = watchHealth, h == "off" || h == "denied" {
+            return .skipWatchHealthDisabled(status: h)
+        }
+        return .attempt(healthLabel: watchHealth ?? "unknown")
+    }
+
+    /// Scoped single-fire retry when `openOnWatch` runs before `WCSession` finishes activating.
+    public struct PendingOpen: Equatable, Sendable {
+        public let workoutId: String
+        public let deadline: Double
+
+        public static let ttlSeconds: Double = 15
+
+        public init(workoutId: String, now: Double, ttl: Double = ttlSeconds) {
+            self.workoutId = workoutId
+            self.deadline = now + ttl
+        }
+
+        /// Returns `true` iff this retry has not expired and still targets the running workout.
+        public func shouldFire(now: Double, activeWorkoutId: String?) -> Bool {
+            now <= deadline && activeWorkoutId == workoutId
+        }
+    }
 
     static func num(_ v: JSONValue?) -> JSONValue {
         if case .number(let x)? = v, x.isFinite { return .number(x) }

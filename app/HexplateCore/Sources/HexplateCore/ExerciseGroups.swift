@@ -85,11 +85,14 @@ public enum ExerciseGroups {
     ]
     private static let rank = Dictionary(popular.enumerated().map { ($1, $0) }) { a, _ in a }
 
-    /// A filtered list split into the staples (by `tier`, then in `popular` order) and everything
-    /// else (as given). The pickers' tier puts a picked main muscle before a picked helper.
-    public static func split(_ list: [Exercise], tier: (Exercise) -> Int = { _ in 0 }) -> (popular: [Exercise], rest: [Exercise]) {
-        let top = list.filter { rank[$0.id] != nil }.map { ($0, tier($0)) }
+    /// A filtered list split into the user's custom exercises first, then the staples
+    /// (by `tier`, then in `popular` order), then everything else (as given).
+    /// The pickers' tier puts a picked main muscle before a picked helper.
+    public static func split(_ list: [Exercise], tier: (Exercise) -> Int = { _ in 0 }) -> (custom: [Exercise], popular: [Exercise], rest: [Exercise]) {
+        let custom = list.filter(\.isCustom)
+        let builtIn = list.filter { !$0.isCustom }
+        let top = builtIn.filter { rank[$0.id] != nil }.map { ($0, tier($0)) }
             .sorted { $0.1 != $1.1 ? $0.1 < $1.1 : rank[$0.0.id]! < rank[$1.0.id]! }.map(\.0)
-        return (top, list.filter { rank[$0.id] == nil })
+        return (custom, top, builtIn.filter { rank[$0.id] == nil })
     }
 }

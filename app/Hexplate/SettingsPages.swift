@@ -471,6 +471,83 @@ struct LookPage: View {
     }
 }
 
+/// Settings → Apple Watch: connection status, Watch Apple Health guidance, and log export.
+struct WatchSettingsPage: View {
+    @State private var logURL: URL?
+
+    private var status: WatchLinkStatus { WatchLinkStatus.shared }
+
+    private var watchHealthLabel: String {
+        switch status.watchHealth {
+        case "on": String(localized: "On")
+        case "off": String(localized: "Off")
+        case "denied": String(localized: "Denied")
+        default: String(localized: "Unknown")
+        }
+    }
+
+    private var needsWatchHealthNotice: Bool {
+        status.watchHealth == "off" || status.watchHealth == "denied"
+    }
+
+    var body: some View {
+        Form {
+            if needsWatchHealthNotice {
+                Section {
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Turn on Apple Health on the Watch to open it automatically")
+                                .font(.subheadline.weight(.semibold))
+                            Text("Enable Apple Health on iPhone, then open Hexplate on Apple Watch once to grant Health access.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+
+            Section("Status") {
+                LabeledContent("Paired", value: String(localized: status.isPaired ? "Yes" : "No"))
+                LabeledContent("Watch app installed", value: String(localized: status.isWatchAppInstalled ? "Yes" : "No"))
+                LabeledContent("Reachable", value: String(localized: status.isReachable ? "Yes" : "No"))
+                LabeledContent("Watch Apple Health", value: watchHealthLabel)
+                if let version = status.watchVersion {
+                    LabeledContent("Watch version", value: version)
+                }
+                if let at = status.watchStatusAt {
+                    LabeledContent("Last update") {
+                        Text(at, style: .relative)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Section {
+                if let logURL {
+                    ShareLink("Share Watch Link Log", item: logURL)
+                }
+            } header: {
+                Text("Diagnostics")
+            } footer: {
+                if status.logLineCount > 0 {
+                    Text("Records Watch connection and launch events for troubleshooting. (\(status.logLineCount) lines)")
+                } else {
+                    Text("Records Watch connection and launch events for troubleshooting.")
+                }
+            }
+        }
+        .navigationTitle("Apple Watch")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            logURL = WatchBridge.shared.prepareLogShareURL()
+        }
+    }
+}
+
 /// Settings → Reminders → Send test notification: one in five seconds, the app closed or not.
 func sendTestNotification() {
     Task {

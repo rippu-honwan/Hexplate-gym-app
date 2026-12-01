@@ -26,6 +26,11 @@ struct ExternalMealSummary: Identifiable, Equatable, Sendable {
     let macros: Nutrition.Macros
 }
 
+struct WatchLaunchResult: Equatable, Sendable {
+    let workoutAuthStatus: String
+    let requestAuthError: String?
+}
+
 /// Protocol abstracting Apple Health reads and writes behind Swift 6 actor isolation.
 protocol HealthReading: Sendable {
     var isAvailable: Bool { get }
@@ -35,7 +40,7 @@ protocol HealthReading: Sendable {
     func saveWeight(_ weight: Double, unit: String, at date: Date) async
     func saveWorkout(start: Date, end: Date) async
     func readWeights(unit: String, days: Int) async -> [(date: Date, weight: Double)]
-    func startWatchStrengthWorkout() async throws -> Bool
+    func startWatchStrengthWorkout() async throws -> WatchLaunchResult
     func readExternalNutritionSeries(from: String, to: String, excludedBundleIds: Set<String>) async -> [String: Nutrition.Macros]?
     func readExternalMeals(on day: String, excludedBundleIds: Set<String>) async -> [ExternalMealSummary]?
     func readReadinessSignals(today: String, now: Date) async -> Readiness.HealthSignals?
@@ -138,16 +143,31 @@ actor HealthClient: HealthReading {
     }
 
     /// Requests workout share permission, builds the `HKWorkoutConfiguration` inside the actor,
-    /// and asks watchOS to launch the companion workout app. Returns whether workout sharing was authorized.
-    func startWatchStrengthWorkout() async throws -> Bool {
-        guard isAvailable else { return false }
-        try? await store.requestAuthorization(toShare: [.workoutType()], read: [])
-        let allowed = store.authorizationStatus(for: .workoutType()) == .sharingAuthorized
+    /// and asks watchOS to launch the companion workout app. Returns authorization diagnostics.
+    func startWatchStrengthWorkout() async throws -> WatchLaunchResult {
+        guard isAvailable else {
+            return WatchLaunchResult(workoutAuthStatus: "unavailable", requestAuthError: nil)
+        }
+        var requestAuthError: String?
+        do {
+            try await store.requestAuthorization(toShare: [.workoutType()], read: [])
+        } catch {
+            let ns = error as NSError
+            requestAuthError = "\(ns.domain) \(ns.code) \(ns.localizedDescription)"
+        }
+        let status = store.authorizationStatus(for: .workoutType())
+        let statusLabel: String = switch status {
+        case .notDetermined: "notDetermined"
+        case .sharingDenied: "sharingDenied"
+        case .sharingAuthorized: "sharingAuthorized"
+        @unknown default: "unknown"
+        }
+        let authText = "\(status.rawValue) \(statusLabel)"
         let config = HKWorkoutConfiguration()
         config.activityType = .traditionalStrengthTraining
         config.locationType = .indoor
         try await store.startWatchApp(toHandle: config)
-        return allowed
+        return WatchLaunchResult(workoutAuthStatus: authText, requestAuthError: requestAuthError)
     }
 
     func nutritionSources() async -> [NutritionSource] {
@@ -503,7 +523,9 @@ actor FakeHealthClient: HealthReading {
     func saveWeight(_ weight: Double, unit: String, at date: Date) async {}
     func saveWorkout(start: Date, end: Date) async {}
     func readWeights(unit: String, days: Int) async -> [(date: Date, weight: Double)] { [] }
-    func startWatchStrengthWorkout() async throws -> Bool { isAvailable }
+    func startWatchStrengthWorkout() async throws -> WatchLaunchResult {
+        WatchLaunchResult(workoutAuthStatus: isAvailable ? "2 sharingAuthorized" : "unavailable", requestAuthError: nil)
+    }
     func nutritionSources() async -> [NutritionSource] { isAvailable ? sources : [] }
 
     func readExternalNutritionSeries(
@@ -772,7 +794,7 @@ final class HealthService {
         await client.readWeights(unit: unit, days: days)
     }
 
-    func startWatchStrengthWorkout() async throws -> Bool {
+    func startWatchStrengthWorkout() async throws -> WatchLaunchResult {
         try await client.startWatchStrengthWorkout()
     }
 

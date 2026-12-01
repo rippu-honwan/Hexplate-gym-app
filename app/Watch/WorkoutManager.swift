@@ -40,6 +40,34 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     /// A workout to measure (started here or picked up), even before the permission answer.
     private var wanted = false
 
+    /// Diagnostics for the watchlog and the debug screen (SessionStore wires it up).
+    var onLog: ((String) -> Void)?
+    private var lastLog: String?
+
+    /// One line per outcome; the same line again in a row is dropped (start() runs on every set).
+    private func trace(_ line: String) {
+        guard line != lastLog else { return }
+        lastLog = line
+        onLog?("health: \(line)")
+    }
+
+    private static func describe(_ error: Error) -> String {
+        let e = error as NSError
+        return "\(e.domain) \(e.code) \(e.localizedDescription)"
+    }
+
+    private var workoutAuthorization: String {
+        let s = store.authorizationStatus(for: HKObjectType.workoutType())
+        let label: String
+        switch s {
+        case .notDetermined: label = "notDetermined"
+        case .sharingDenied: label = "sharingDenied"
+        case .sharingAuthorized: label = "sharingAuthorized"
+        @unknown default: label = "unknown"
+        }
+        return "\(s.rawValue) \(label)"
+    }
+
     /// The day's mean resting heart rate (bpm) and HRV (SDNN, ms) for each of the last 35 days that
     /// has one: ["rhr": [["2026-11-13", 58], …], "hrv": […]]. Empty without permission.
     func daily(_ done: @escaping ([String: [[Any]]]) -> Void) {
@@ -137,6 +165,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         if on {
             requestAuthorization { ok in
                 self.enabled = ok
+                if !ok { self.trace("authorization request failed (workout auth \(self.workoutAuthorization))") }
                 if ok && self.wanted { self.start() }
                 self.onStatus?()
             }
@@ -195,7 +224,10 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         if let wid = wid { workoutId = wid }
         // Already running (opened by the phone before its workout arrived): only the id to add.
         if session != nil && !prepared { tag(); return }
-        guard session != nil || make(type: type, opened: opened), let s = session, let b = builder else { return }
+        guard session != nil || make(type: type, opened: opened), let s = session, let b = builder else {
+            trace("no session started (workout \(wid ?? workoutId ?? "-"))")
+            return
+        }
         prepared = false
         let now = Date()
         s.startActivity(with: now)
@@ -204,11 +236,20 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         tag()
         startQuery(from: now)
         running = true
+        trace("session started: activityType \(s.workoutConfiguration.activityType.rawValue) workout \(workoutId ?? "-")")
     }
 
     /// A new session of the planned type and its builder, when Apple Health is on.
     private func make(type: String?, opened: HKWorkoutActivityType?) -> Bool {
-        guard enabled, HKHealthStore.isHealthDataAvailable() else { return false }
+        // Privacy: never a session while Apple Health is off on this watch.
+        guard enabled else {
+            trace("disabled: Apple Health is off on this watch (workout auth \(workoutAuthorization))")
+            return false
+        }
+        guard HKHealthStore.isHealthDataAvailable() else {
+            trace("HealthKit unavailable")
+            return false
+        }
         let config = HKWorkoutConfiguration()
         config.activityType = type.flatMap { WorkoutManager.activityTypes[$0] } ?? opened ?? .traditionalStrengthTraining
         config.locationType = .indoor
@@ -228,6 +269,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         } catch {
             session = nil
             builder = nil
+            trace("session init failed: \(WorkoutManager.describe(error))")
             return false
         }
     }
@@ -428,7 +470,10 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from fromState: HKWorkoutSessionState, date: Date) {}
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
-        DispatchQueue.main.async { self.running = false }
+        DispatchQueue.main.async {
+            self.running = false
+            self.trace("session failed: \(WorkoutManager.describe(error))")
+        }
     }
 
     func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {}

@@ -31,7 +31,8 @@ struct ExerciseFilter: Equatable {
     }
 }
 
-/// A filtered list as two sections: the staples (ExerciseGroups.popular) first, then the rest.
+/// A filtered list as up to three sections: custom exercises first, then the staples
+/// (ExerciseGroups.popular), then the rest.
 struct ExerciseSections<Row: View>: View {
     let results: [Exercise]
     var tier: (Exercise) -> Int = { _ in 0 }
@@ -39,6 +40,9 @@ struct ExerciseSections<Row: View>: View {
 
     var body: some View {
         let split = ExerciseGroups.split(results, tier: tier)
+        if !split.custom.isEmpty {
+            Section("My exercises") { ForEach(split.custom, id: \.id) { row($0) } }
+        }
         if !split.popular.isEmpty {
             Section("Popular") { ForEach(split.popular, id: \.id) { row($0) } }
         }

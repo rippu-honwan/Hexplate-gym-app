@@ -714,6 +714,14 @@ public enum Session {
         return .object(["id": cfg["id"] ?? .null, "target": .object(cfg), "plan": .null, "sets": .array(rows), "planned": .object(plannedOf(cfg, c))])
     }
 
+    /// Builds a freestyle live-session entry from a picked exercise id, stamping `cfg["id"]`
+    /// before generating sets so the entry carries its exercise id and prefills prior logged loads.
+    public static func pickedEntry(_ s: Object, id: String, catalog c: ExerciseCatalog) -> JSONValue {
+        var cfg = RoutineOps.pickedConfig(id: id, catalog: c)
+        cfg["id"] = .string(id)
+        return freestyleEntry(s, cfg: cfg, catalog: c)
+    }
+
     /// Marks a row (or one side of a per-side row) done or not, stamping when (`at`, ms).
     public static func settingDone(_ row: JSONValue, _ isDone: Bool, side: String? = nil, at: Double) -> JSONValue {
         guard case .object(var o) = row else { return row }

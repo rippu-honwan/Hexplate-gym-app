@@ -45,9 +45,26 @@ final class ExerciseGroupsTests: XCTestCase {
     func testSplitPutsStaplesFirstInListOrder() {
         let list = ["0047", "9999", "0025"].compactMap { c[$0] } + [c["0662"]!]
         let s = ExerciseGroups.split(list)
+        XCTAssertTrue(s.custom.isEmpty)
         XCTAssertEqual(s.popular.map(\.id), ["0025", "0047", "0662"])
         XCTAssertTrue(s.rest.allSatisfy { !ExerciseGroups.popular.contains($0.id) })
         // A lower tier goes first whatever the staples' order: the curl (0031) before the bench press.
         XCTAssertEqual(ExerciseGroups.split([c["0025"]!, c["0031"]!], tier: { $0.id == "0031" ? 0 : 1 }).popular.map(\.id), ["0031", "0025"])
+    }
+
+    func testSplitPutsCustomExercisesInLeadingBucketWithoutDuplication() throws {
+        let customExercises = try JSONDecoder().decode(
+            [Exercise].self,
+            from: Data(#"[{"id":"cCustomA","custom":true,"n":"My Custom Press","eq":"dumbbell","tg":"chest"},{"id":"cCustomB","custom":true,"n":"My Custom Row","eq":"cable","tg":"lats"}]"#.utf8)
+        )
+        let catalog = c.adding(custom: customExercises)
+        let nonPopular = try XCTUnwrap(catalog.all.first { !$0.isCustom && !ExerciseGroups.popular.contains($0.id) })
+        let list = [catalog["0047"]!, nonPopular, catalog["cCustomA"]!, catalog["0025"]!, catalog["cCustomB"]!]
+        let s = ExerciseGroups.split(list)
+        XCTAssertEqual(s.custom.map(\.id), ["cCustomA", "cCustomB"])
+        XCTAssertEqual(s.popular.map(\.id), ["0025", "0047"])
+        XCTAssertEqual(s.rest.map(\.id), [nonPopular.id])
+        XCTAssertTrue(s.popular.allSatisfy { !$0.isCustom })
+        XCTAssertTrue(s.rest.allSatisfy { !$0.isCustom })
     }
 }

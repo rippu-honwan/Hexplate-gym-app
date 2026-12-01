@@ -1,8 +1,28 @@
 import HexplateCore
+import Observation
 import SwiftUI
 import HealthKit
 import OSLog
 import WatchConnectivity
+
+/// Observable `@MainActor` snapshot of the Apple Watch connection and last reported Watch status,
+/// displayed in Settings → Apple Watch and used by `WatchBridge.openOnWatch`.
+@MainActor
+@Observable
+final class WatchLinkStatus {
+    static let shared = WatchLinkStatus()
+
+    var isSupported = WCSession.isSupported()
+    var isActivated = false
+    var isPaired = false
+    var isWatchAppInstalled = false
+    var isReachable = false
+    var watchHealth: String?
+    var watchVersion: String?
+    var watchStatusAt: Date?
+    var lastLaunchIssue: String?
+    var logLineCount = 0
+}
 
 /// The phone's end of the Apple Watch link (was frontend/ios/App/App/WatchBridgePlugin.swift).
 ///
@@ -16,22 +36,87 @@ final class WatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
     static let shared = WatchBridge()
     private let log = Logger(subsystem: "com.rippuhonwan.mygym", category: "watch")
 
+    private struct WatchStatusRecord: Codable {
+        let health: String
+        let version: String
+        let at: Double
+    }
+
     private let queue = DispatchQueue(label: "hexplate.watch-events")
     private var lastSent: String?
     @MainActor private weak var model: AppModel?
     @MainActor private weak var timer: RestTimer?
+    @MainActor private var pendingWatchOpen: WatchLink.PendingOpen?
+    @MainActor private var lastWatchStatusMs: Double = 0
 
     private static var eventsFile: URL { URL.applicationSupportDirectory.appending(path: "Hexplate/watch-events.json") }
     private static let appliedKey = "watchApplied"
     private static let activeKey = "watchActiveId", activeAtKey = "watchActiveAt"
+    private static let statusKey = "watchLastStatus"
 
     @MainActor
     func start(model: AppModel, timer: RestTimer) {
         self.model = model
         self.timer = timer
+        loadPersistedWatchStatus()
+        refreshLinkState()
         guard WCSession.isSupported() else { return }
         WCSession.default.delegate = self
         WCSession.default.activate()
+    }
+
+    @MainActor
+    func refreshLinkState() {
+        let ui = WatchLinkStatus.shared
+        let supported = WCSession.isSupported()
+        ui.isSupported = supported
+        guard supported else {
+            ui.isActivated = false
+            ui.isPaired = false
+            ui.isWatchAppInstalled = false
+            ui.isReachable = false
+            return
+        }
+        let wc = WCSession.default
+        let activated = wc.activationState == .activated
+        ui.isActivated = activated
+        if activated {
+            ui.isPaired = wc.isPaired
+            ui.isWatchAppInstalled = wc.isWatchAppInstalled
+            ui.isReachable = wc.isReachable
+        } else {
+            ui.isPaired = false
+            ui.isWatchAppInstalled = false
+            ui.isReachable = false
+        }
+    }
+
+    @MainActor
+    private func loadPersistedWatchStatus() {
+        guard let data = UserDefaults.standard.data(forKey: Self.statusKey),
+              let saved = try? JSONDecoder().decode(WatchStatusRecord.self, from: data) else { return }
+        lastWatchStatusMs = saved.at
+        let ui = WatchLinkStatus.shared
+        ui.watchHealth = saved.health
+        ui.watchVersion = saved.version.isEmpty ? nil : saved.version
+        ui.watchStatusAt = saved.at > 0 ? Date(timeIntervalSince1970: saved.at / 1000) : nil
+    }
+
+    @MainActor
+    private func recordWatchStatus(health: String, version: String, at: Double) {
+        guard at >= lastWatchStatusMs else { return }
+        lastWatchStatusMs = at
+        let record = WatchStatusRecord(health: health, version: version, at: at)
+        if let data = try? JSONEncoder().encode(record) {
+            UserDefaults.standard.set(data, forKey: Self.statusKey)
+        }
+        let ui = WatchLinkStatus.shared
+        ui.watchHealth = health
+        ui.watchVersion = version.isEmpty ? nil : version
+        ui.watchStatusAt = at > 0 ? Date(timeIntervalSince1970: at / 1000) : nil
+        if health == "on" {
+            ui.lastLaunchIssue = nil
+        }
     }
 
     // MARK: Phone → watch
@@ -85,29 +170,82 @@ final class WatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
         let stamped = "\(f.string(from: Date())) \(line)"
         log.info("\(stamped, privacy: .public)")
         queue.async {
+            try? FileManager.default.createDirectory(at: Self.linkLog.deletingLastPathComponent(), withIntermediateDirectories: true)
             let old = (try? String(contentsOf: Self.linkLog, encoding: .utf8))?.split(separator: "\n").suffix(499).map(String.init) ?? []
             try? (old + [stamped]).joined(separator: "\n").appending("\n").write(to: Self.linkLog, atomically: true, encoding: .utf8)
         }
     }
 
-    /// A workout started on the phone opens the watch app (HealthKit launches it with a workout
-    /// configuration; Watch/OpenGymWatchApp.swift handle(_:)). Needs leave to share workouts with
-    /// Health, asked for here the first time.
+    /// Creates a consistent snapshot of `watch-link.log` in the temporary folder for `ShareLink`.
     @MainActor
-    func openOnWatch() {
-        let wc = WCSession.default
-        let healthAvailable = HealthService.shared.isAvailable
-        guard WCSession.isSupported(), wc.activationState == .activated, wc.isPaired, wc.isWatchAppInstalled, healthAvailable else {
-            note("watch app not opened: activated \(wc.activationState == .activated) paired \(wc.isPaired) installed \(wc.isWatchAppInstalled) health \(healthAvailable)")
+    func prepareLogShareURL() -> URL {
+        refreshLinkState()
+        let outURL = URL.temporaryDirectory.appending(path: "watch-link.log")
+        let snapshot: String = queue.sync {
+            let existing = (try? String(contentsOf: Self.linkLog, encoding: .utf8)) ?? ""
+            if !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return existing
+            }
+            return "# Hexplate Watch Link Log (no events recorded yet)\n"
+        }
+        try? snapshot.write(to: outURL, atomically: true, encoding: .utf8)
+        WatchLinkStatus.shared.logLineCount = snapshot.split(separator: "\n").filter { !$0.hasPrefix("#") }.count
+        return outURL
+    }
+
+    /// Cancels any deferred Watch launch retry when a workout ends, is discarded, or the Watch responds.
+    @MainActor
+    func cancelPendingWatchOpen(workoutId: String? = nil) {
+        guard let pending = pendingWatchOpen else { return }
+        guard workoutId == nil || pending.workoutId == workoutId else { return }
+        pendingWatchOpen = nil
+        note("watch app open retry cancelled (wid=\(pending.workoutId))")
+    }
+
+    /// A workout started on the phone opens the watch app (HealthKit launches it with a workout
+    /// configuration; Watch/OpenGymWatchApp.swift handle(_:)). Pre-checks the Watch's last reported
+    /// Apple Health status and logs full diagnostics to `watch-link.log`.
+    @MainActor
+    func openOnWatch(workoutId: String? = nil) {
+        refreshLinkState()
+        let wid = workoutId ?? model?.active?["id"]?.stringValue
+        let ui = WatchLinkStatus.shared
+        let decision = WatchLink.launchDecision(
+            supported: ui.isSupported,
+            activated: ui.isActivated,
+            paired: ui.isPaired,
+            installed: ui.isWatchAppInstalled,
+            healthAvailable: HealthService.shared.isAvailable,
+            watchHealth: ui.watchHealth
+        )
+        switch decision {
+        case .deferUntilActivated:
+            if let wid {
+                pendingWatchOpen = WatchLink.PendingOpen(workoutId: wid, now: Date().timeIntervalSince1970)
+                note("watch app open deferred: session not activated yet (wid=\(wid))")
+            } else {
+                note("watch app not opened: session not activated and no active workout")
+            }
             return
+        case .skipNotReady(let reason):
+            note("watch app not opened: \(reason) (wid=\(wid ?? "-"))")
+            return
+        case .skipWatchHealthDisabled(let status):
+            ui.lastLaunchIssue = status
+            note("watch app not opened: watch health=\(status) (wid=\(wid ?? "-"))")
+            return
+        case .attempt(let healthLabel):
+            ui.lastLaunchIssue = nil
+            note("open on watch: requesting startWatchApp (watchHealth=\(healthLabel) wid=\(wid ?? "-"))")
         }
         Task {
             do {
-                let allowed = try await HealthService.shared.startWatchStrengthWorkout()
-                note("open on watch: share workouts \(allowed ? "allowed" : "not allowed")")
-                note("open on watch: asked")
+                let result = try await HealthService.shared.startWatchStrengthWorkout()
+                let errPart = result.requestAuthError.map { " reqErr=\($0)" } ?? ""
+                note("open on watch: startWatchApp ok workoutAuth=\(result.workoutAuthStatus)\(errPart) (wid=\(wid ?? "-"))")
             } catch {
-                note("watch app not opened: \(error.localizedDescription)")
+                let ns = error as NSError
+                note("watch app not opened: domain=\(ns.domain) code=\(ns.code) \(ns.localizedDescription) (wid=\(wid ?? "-"))")
             }
         }
     }
@@ -133,7 +271,10 @@ final class WatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
     func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         // Live calories: a passing reading for the workout screen, not an event to keep.
         if let kcal = message["kcal"] as? Double, let wid = message["wid"] as? String {
-            Task { @MainActor in self.model?.watchKcal = (wid, kcal) }
+            Task { @MainActor in
+                self.model?.watchKcal = (wid, kcal)
+                self.cancelPendingWatchOpen(workoutId: wid)
+            }
             return
         }
         self.session(session, didReceiveUserInfo: message)
@@ -148,9 +289,19 @@ final class WatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
         var applied = UserDefaults.standard.stringArray(forKey: Self.appliedKey) ?? []
         for ev in events.compactMap(\.object) {
             guard let id = ev["id"]?.stringValue, !applied.contains(id) else { continue }
+            if ev["type"] == .string("watchStatus") {
+                let health = ev["health"]?.stringValue ?? "unknown"
+                let version = ev["version"]?.stringValue ?? ""
+                let at = ev["at"]?.numberValue ?? (Date().timeIntervalSince1970 * 1000)
+                recordWatchStatus(health: health, version: version, at: at)
+                note("watchStatus <- health=\(health) version=\(version.isEmpty ? "-" : version)")
+                applied.append(id)
+                continue
+            }
             let before = model.active?["id"]?.stringValue
             model.applyWatch(ev, timer: timer)
             let wid = ev["wid"]?.stringValue
+            if let wid { cancelPendingWatchOpen(workoutId: wid) }
             let after = model.active?["id"]?.stringValue
             // A set for a workout the phone does not run is the case that lost a whole workout once.
             note("applied \(ev["type"]?.stringValue ?? "?") w=\(wid ?? "-") phone=\(before ?? "none")\(after != before ? " -> \(after ?? "none")" : "")\(wid != nil && wid != before && wid != after ? " NOT OURS" : "")")
@@ -188,10 +339,30 @@ final class WatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
 
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         note("activated \(activationState == .activated)\(error.map { " error: \($0.localizedDescription)" } ?? "")")
-        Task { @MainActor in self.lastSent = nil; self.drain(); self.send() }
+        Task { @MainActor in
+            self.refreshLinkState()
+            self.lastSent = nil
+            self.drain()
+            self.send()
+            if activationState == .activated, let pending = self.pendingWatchOpen {
+                // Consume before firing so a retry fires at most once.
+                self.pendingWatchOpen = nil
+                if pending.shouldFire(now: Date().timeIntervalSince1970, activeWorkoutId: self.model?.active?["id"]?.stringValue) {
+                    self.note("retrying deferred open on watch (wid=\(pending.workoutId))")
+                    self.openOnWatch(workoutId: pending.workoutId)
+                }
+            }
+        }
     }
     func sessionWatchStateDidChange(_ session: WCSession) {
-        Task { @MainActor in self.lastSent = nil; self.send() }
+        Task { @MainActor in
+            self.refreshLinkState()
+            self.lastSent = nil
+            self.send()
+        }
+    }
+    func sessionReachabilityDidChange(_ session: WCSession) {
+        Task { @MainActor in self.refreshLinkState() }
     }
     func sessionDidBecomeInactive(_ session: WCSession) {}
     func sessionDidDeactivate(_ session: WCSession) { session.activate() }

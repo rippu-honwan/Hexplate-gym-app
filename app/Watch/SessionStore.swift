@@ -197,6 +197,10 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             }
         }
         health.onStatus = { [weak self] in self?.sendStatus() }
+        health.onLog = { [weak self] line in
+            self?.syncLog(line)
+            self?.log(line)
+        }
         health.onCalories = { [weak self] in self?.sendCalories($0) }
         health.motion.onCount = { [weak self] delta, t, source in
             guard let self = self else { return }
@@ -219,10 +223,10 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
 
     /// Something happened in the workout: a paused session resumes (or one starts, for a restored
     /// workout that was idle at launch), and the idle check moves out.
-    private func noteActivity() {
+    private func noteActivity(opened: HKWorkoutActivityType? = nil) {
         guard !isDemo, let w = workout else { return }
         activityAt = Date()
-        if health.paused { health.resume() } else { health.start(workoutId: w.id, type: w.healthType) }
+        if health.paused { health.resume() } else { health.start(workoutId: w.id, type: w.healthType, opened: opened) }
         armIdleCheck()
     }
 
@@ -555,138 +559,152 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     func openedForWorkout(_ opened: HKWorkoutActivityType? = nil) {
         DispatchQueue.main.async {
             self.log("opened by the phone for a workout")
-            if WCSession.isSupported(), let json = WCSession.default.receivedApplicationContext["snapshot"] as? String {
-                self.apply(json: json)
+            self.syncLog("opened by the phone for a workout")
+            // The phone's latest snapshot is applied now, before the session starts, so it starts
+            // with the workout's id and planned type (apply(json:) would only queue it for later).
+            if WCSession.isSupported(), let json = WCSession.default.receivedApplicationContext["snapshot"] as? String,
+               let snap = self.decodeSnapshot(json) {
+                self.applyOnMain(snap, opened: opened)
             }
             self.health.start(workoutId: self.state.workout?.id, type: self.state.workout?.healthType, opened: opened)
             // Nothing came after all (the phone's workout was discarded at once): no session left running.
             DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
                 if self.state.workout == nil { self.health.end(save: false) }
             }
+            self.sendStatus()
         }
     }
 
     /* ---------- snapshots from the phone ---------- */
 
     func apply(json: String) {
+        guard let snap = decodeSnapshot(json) else { return }
+        DispatchQueue.main.async { self.applyOnMain(snap) }
+    }
+
+    private func decodeSnapshot(_ json: String) -> Snapshot? {
         guard let data = json.data(using: .utf8),
               let snap = try? JSONDecoder().decode(Snapshot.self, from: data) else {
             // Shown on the hidden debug screen: a snapshot this build cannot read is otherwise silent.
             log("a snapshot from the phone could not be read")
-            return
+            return nil
         }
-        DispatchQueue.main.async {
-            if let a = snap.active {
-                let done = a.entries.enumerated().map { "\($0.offset):\($0.element.sets.filter { $0.done }.count)/\($0.element.sets.count)" }.joined(separator: " ")
-                let start = a.startSet.map { " start=e\($0.entryIdx)s\($0.setIdx)" } ?? ""
-                self.syncLog("snap <- w=\(a.id ?? "-") cur=\(a.cur) [\(done)] rest=\(a.rest == nil ? "off" : "on")\(start) | here: e\(self.entryIndex) rec=\(self.recordingSince == nil ? "no" : "yes") rest=\(self.restEndsAt == nil ? "off" : "on")")
-            } else {
-                self.syncLog("snap <- no workout")
-            }
-            if !self.heardFromPhone {
-                self.heardFromPhone = true
-                if !self.isDemo { UserDefaults.standard.set(true, forKey: SessionStore.heardKey) }
-            }
-            let before = self.state
-            let next = SessionCore.applySnapshot(before, snap)
-            self.state = next
-            // Discarded there (#776): nothing of it is saved, and there is nothing to sum up. Also
-            // when the phone already runs the next workout (no snapshot without one in between):
-            // the session ends unsaved instead of carrying on as the next one. Remembered as run
-            // here, so its sync id stays on the list of copies to take out of Apple Health should
-            // one turn up after all (the phone names discarded workouts in healthGone).
-            let droppedThere = before.workout.map { $0.id != next.workout?.id && SessionCore.discarded($0.id, in: snap) } ?? false
-            if droppedThere {
-                self.health.end(save: false)
-                self.ran(before.workout?.id)
-            }
-            if let ended = before.workout, next.workout == nil {
-                // Ended on the phone: the session here ends too. Finished there, it is saved to Apple
-                // Health and the watch says so instead of quietly going back to the start screen.
-                if !droppedThere {
-                    if !self.isDemo {
-                        self.summary = SessionCore.summary(ended, end: Date().timeIntervalSince1970 * 1000,
-                                                           startedAt: self.workoutSeenAt.map { $0.timeIntervalSince1970 * 1000 }, endedOnPhone: true)
-                    }
-                    self.ran(ended.id)
-                    if !self.isDemo { self.rateWorkout = ended.id }
-                    self.health.end(save: true) { totals in self.addTotals(totals) }
-                }
-                self.dropClips()
-                self.stopHold()
-                self.skipRest(tell: false)
-            } else if next.workout != nil && next.workout?.id != before.workout?.id {
-                // A workout this watch picks up (the app opened mid-workout, or the phone started one).
-                self.setStartedAt = Date()
-                self.workoutSeenAt = Date()
-                self.picked = [:]
-                self.summary = nil
-                self.health.start(workoutId: next.workout?.id, type: next.workout?.healthType)
-            }
-            if next.workout != nil && next.workout != before.workout { self.noteActivity() }
-            // Sets ticked on the phone: their heart rate from this watch's readings (Discord fuckdv).
-            let ticks = SessionCore.phoneTicks(before.workout, next.workout)
-            for tick in ticks {
-                self.phoneTicked(tick, wid: next.workout?.id ?? "", resting: snap.active?.rest != nil)
-            }
-            // MyGym: the set being recorded was ticked on the phone: its file, with the phone's reps.
-            if let rs = self.recordingSet, let since = self.recordingSince, let w = next.workout,
-               let tick = ticks.first(where: { $0.entryIdx == rs.0 && $0.setIdx == rs.1 }),
-               w.entries.indices.contains(rs.0), w.entries[rs.0].sets.indices.contains(rs.1) {
-                let row = w.entries[rs.0].sets[rs.1]
-                self.note("done phone")
-                var meta: [String: Any] = ["auto": self.autoReps]
-                if let r = row.r { meta["reps"] = r }
-                if let wt = row.w { meta["w"] = wt }
-                if let wid = w.id { meta["wid"] = wid }
-                if let goal = self.repGoal { meta["goal"] = goal }
-                if let v = SetSpeed.summary(self.health.motion.status().sizes) { meta["vel"] = v }
-                meta["helpers"] = ["fatigue": self.state.settings.fatigue ?? 0, "autoEnd": self.state.settings.autoEnd ?? false, "log": self.setLog]
-                for (k, v) in self.rawMeta(since: since) { meta[k] = v }
-                self.health.motion.send(entry: w.entries[rs.0], set: rs.1, from: since,
-                                        to: Date(timeIntervalSince1970: tick.at / 1000), meta: meta)
-            }
-            // A recording whose set was ticked on the phone, or whose workout ended or changed there.
-            if !ticks.isEmpty || next.workout?.id != before.workout?.id { self.stopRecording() }
-            // MyGym: Start set pressed on the phone (once, while fresh): the same as here.
-            if let req = snap.active?.startSet, next.workout?.id == snap.active?.id, req.at > self.lastPhoneStart {
-                self.lastPhoneStart = req.at
-                if Date().timeIntervalSince1970 * 1000 - req.at < 60_000, self.recordingSince == nil,
-                   let w = next.workout, w.entries.indices.contains(req.entryIdx) {
-                    self.open(entry: req.entryIdx)
-                    if self.setIndex != req.setIdx, w.entries[req.entryIdx].sets.indices.contains(req.setIdx) {
-                        self.pick(set: req.setIdx, in: req.entryIdx)
-                    }
-                    self.startSet()
-                }
-            }
-            // MyGym: Done pressed on the phone: Done here on that exercise's set, so the reps this
-            // watch counted (and the RIR asked next) are what the phone logs. The exercise only:
-            // when the two disagree on the set number, the watch's set (in its event) wins.
-            if let req = snap.active?.doneSet, next.workout?.id == snap.active?.id, req.at > self.lastPhoneDone {
-                self.lastPhoneDone = req.at
-                if Date().timeIntervalSince1970 * 1000 - req.at < 60_000, self.askRir == nil,
-                   let w = next.workout, w.entries.indices.contains(req.entryIdx) {
-                    self.open(entry: req.entryIdx)
-                    self.completeSet(auto: true)
-                }
-            }
-            if let rest = snap.active?.rest, next.workout?.id == snap.active?.id {
-                let end = Date(timeIntervalSince1970: rest.endsAt / 1000)
-                if end != self.restEndsAt { self.restAfterTick = nil; self.startRest(until: end, notify: true) }
-            } else if let a = snap.active, next.workout?.id == a.id, self.restEndsAt != nil {
-                // MyGym: the phone's rest is gone (skipped there): the watch's ends too. Not a rest
-                // after a set this watch ticked that the phone has not taken in yet (its snapshot
-                // shows that set not done): then the phone simply has not started its rest.
-                let heard = self.restAfterTick.map { t in
-                    a.entries.indices.contains(t.0) && a.entries[t.0].sets.indices.contains(t.1) && a.entries[t.0].sets[t.1].done
-                } ?? true
-                if heard { self.skipRest(tell: false) }
-            }
-            self.health.syncSetting(next.settings.health)
-            self.removeDeletedFromHealth(snap.healthGone)
-            self.loadTargets()
+        return snap
+    }
+
+    /// Takes in a snapshot from the phone; on the main thread. `opened`: the type HealthKit opened
+    /// the app with, for a session this snapshot starts (openedForWorkout).
+    private func applyOnMain(_ snap: Snapshot, opened: HKWorkoutActivityType? = nil) {
+        if let a = snap.active {
+            let done = a.entries.enumerated().map { "\($0.offset):\($0.element.sets.filter { $0.done }.count)/\($0.element.sets.count)" }.joined(separator: " ")
+            let start = a.startSet.map { " start=e\($0.entryIdx)s\($0.setIdx)" } ?? ""
+            self.syncLog("snap <- w=\(a.id ?? "-") cur=\(a.cur) [\(done)] rest=\(a.rest == nil ? "off" : "on")\(start) | here: e\(self.entryIndex) rec=\(self.recordingSince == nil ? "no" : "yes") rest=\(self.restEndsAt == nil ? "off" : "on")")
+        } else {
+            self.syncLog("snap <- no workout")
         }
+        if !self.heardFromPhone {
+            self.heardFromPhone = true
+            if !self.isDemo { UserDefaults.standard.set(true, forKey: SessionStore.heardKey) }
+        }
+        let before = self.state
+        let next = SessionCore.applySnapshot(before, snap)
+        self.state = next
+        // Discarded there (#776): nothing of it is saved, and there is nothing to sum up. Also
+        // when the phone already runs the next workout (no snapshot without one in between):
+        // the session ends unsaved instead of carrying on as the next one. Remembered as run
+        // here, so its sync id stays on the list of copies to take out of Apple Health should
+        // one turn up after all (the phone names discarded workouts in healthGone).
+        let droppedThere = before.workout.map { $0.id != next.workout?.id && SessionCore.discarded($0.id, in: snap) } ?? false
+        if droppedThere {
+            self.health.end(save: false)
+            self.ran(before.workout?.id)
+        }
+        if let ended = before.workout, next.workout == nil {
+            // Ended on the phone: the session here ends too. Finished there, it is saved to Apple
+            // Health and the watch says so instead of quietly going back to the start screen.
+            if !droppedThere {
+                if !self.isDemo {
+                    self.summary = SessionCore.summary(ended, end: Date().timeIntervalSince1970 * 1000,
+                                                       startedAt: self.workoutSeenAt.map { $0.timeIntervalSince1970 * 1000 }, endedOnPhone: true)
+                }
+                self.ran(ended.id)
+                if !self.isDemo { self.rateWorkout = ended.id }
+                self.health.end(save: true) { totals in self.addTotals(totals) }
+            }
+            self.dropClips()
+            self.stopHold()
+            self.skipRest(tell: false)
+        } else if next.workout != nil && next.workout?.id != before.workout?.id {
+            // A workout this watch picks up (the app opened mid-workout, or the phone started one).
+            self.setStartedAt = Date()
+            self.workoutSeenAt = Date()
+            self.picked = [:]
+            self.summary = nil
+            self.health.start(workoutId: next.workout?.id, type: next.workout?.healthType, opened: opened)
+        }
+        if next.workout != nil && next.workout != before.workout { self.noteActivity(opened: opened) }
+        // Sets ticked on the phone: their heart rate from this watch's readings (Discord fuckdv).
+        let ticks = SessionCore.phoneTicks(before.workout, next.workout)
+        for tick in ticks {
+            self.phoneTicked(tick, wid: next.workout?.id ?? "", resting: snap.active?.rest != nil)
+        }
+        // MyGym: the set being recorded was ticked on the phone: its file, with the phone's reps.
+        if let rs = self.recordingSet, let since = self.recordingSince, let w = next.workout,
+           let tick = ticks.first(where: { $0.entryIdx == rs.0 && $0.setIdx == rs.1 }),
+           w.entries.indices.contains(rs.0), w.entries[rs.0].sets.indices.contains(rs.1) {
+            let row = w.entries[rs.0].sets[rs.1]
+            self.note("done phone")
+            var meta: [String: Any] = ["auto": self.autoReps]
+            if let r = row.r { meta["reps"] = r }
+            if let wt = row.w { meta["w"] = wt }
+            if let wid = w.id { meta["wid"] = wid }
+            if let goal = self.repGoal { meta["goal"] = goal }
+            if let v = SetSpeed.summary(self.health.motion.status().sizes) { meta["vel"] = v }
+            meta["helpers"] = ["fatigue": self.state.settings.fatigue ?? 0, "autoEnd": self.state.settings.autoEnd ?? false, "log": self.setLog]
+            for (k, v) in self.rawMeta(since: since) { meta[k] = v }
+            self.health.motion.send(entry: w.entries[rs.0], set: rs.1, from: since,
+                                    to: Date(timeIntervalSince1970: tick.at / 1000), meta: meta)
+        }
+        // A recording whose set was ticked on the phone, or whose workout ended or changed there.
+        if !ticks.isEmpty || next.workout?.id != before.workout?.id { self.stopRecording() }
+        // MyGym: Start set pressed on the phone (once, while fresh): the same as here.
+        if let req = snap.active?.startSet, next.workout?.id == snap.active?.id, req.at > self.lastPhoneStart {
+            self.lastPhoneStart = req.at
+            if Date().timeIntervalSince1970 * 1000 - req.at < 60_000, self.recordingSince == nil,
+               let w = next.workout, w.entries.indices.contains(req.entryIdx) {
+                self.open(entry: req.entryIdx)
+                if self.setIndex != req.setIdx, w.entries[req.entryIdx].sets.indices.contains(req.setIdx) {
+                    self.pick(set: req.setIdx, in: req.entryIdx)
+                }
+                self.startSet()
+            }
+        }
+        // MyGym: Done pressed on the phone: Done here on that exercise's set, so the reps this
+        // watch counted (and the RIR asked next) are what the phone logs. The exercise only:
+        // when the two disagree on the set number, the watch's set (in its event) wins.
+        if let req = snap.active?.doneSet, next.workout?.id == snap.active?.id, req.at > self.lastPhoneDone {
+            self.lastPhoneDone = req.at
+            if Date().timeIntervalSince1970 * 1000 - req.at < 60_000, self.askRir == nil,
+               let w = next.workout, w.entries.indices.contains(req.entryIdx) {
+                self.open(entry: req.entryIdx)
+                self.completeSet(auto: true)
+            }
+        }
+        if let rest = snap.active?.rest, next.workout?.id == snap.active?.id {
+            let end = Date(timeIntervalSince1970: rest.endsAt / 1000)
+            if end != self.restEndsAt { self.restAfterTick = nil; self.startRest(until: end, notify: true) }
+        } else if let a = snap.active, next.workout?.id == a.id, self.restEndsAt != nil {
+            // MyGym: the phone's rest is gone (skipped there): the watch's ends too. Not a rest
+            // after a set this watch ticked that the phone has not taken in yet (its snapshot
+            // shows that set not done): then the phone simply has not started its rest.
+            let heard = self.restAfterTick.map { t in
+                a.entries.indices.contains(t.0) && a.entries[t.0].sets.indices.contains(t.1) && a.entries[t.0].sets[t.1].done
+            } ?? true
+            if heard { self.skipRest(tell: false) }
+        }
+        self.health.syncSetting(next.settings.health)
+        self.removeDeletedFromHealth(snap.healthGone)
+        self.loadTargets()
     }
 
     /// The set up next, as the effort remembers it (exercise, set, side).

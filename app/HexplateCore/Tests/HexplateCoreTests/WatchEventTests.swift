@@ -69,4 +69,51 @@ final class WatchEventTests: XCTestCase {
         let w = Session.completedWorkout(try XCTUnwrap(s["active"]?.object), end: 1, prs: [], catalog: .builtIn)
         XCTAssertEqual(w["sessionEffort"], .number(2))
     }
+
+    func testLaunchDecisionPreCheckAndUnknownFallback() {
+        XCTAssertEqual(
+            WatchLink.launchDecision(supported: false, activated: true, paired: true, installed: true, healthAvailable: true, watchHealth: "on"),
+            .skipNotReady(reason: "unsupported")
+        )
+        XCTAssertEqual(
+            WatchLink.launchDecision(supported: true, activated: true, paired: true, installed: true, healthAvailable: false, watchHealth: "on"),
+            .skipNotReady(reason: "healthUnavailable")
+        )
+        XCTAssertEqual(
+            WatchLink.launchDecision(supported: true, activated: false, paired: false, installed: false, healthAvailable: true, watchHealth: nil),
+            .deferUntilActivated
+        )
+        XCTAssertEqual(
+            WatchLink.launchDecision(supported: true, activated: true, paired: true, installed: false, healthAvailable: true, watchHealth: "on"),
+            .skipNotReady(reason: "paired=true installed=false")
+        )
+        XCTAssertEqual(
+            WatchLink.launchDecision(supported: true, activated: true, paired: true, installed: true, healthAvailable: true, watchHealth: "off"),
+            .skipWatchHealthDisabled(status: "off")
+        )
+        XCTAssertEqual(
+            WatchLink.launchDecision(supported: true, activated: true, paired: true, installed: true, healthAvailable: true, watchHealth: "denied"),
+            .skipWatchHealthDisabled(status: "denied")
+        )
+        // Unknown status on first run must still attempt launch and report "unknown".
+        XCTAssertEqual(
+            WatchLink.launchDecision(supported: true, activated: true, paired: true, installed: true, healthAvailable: true, watchHealth: nil),
+            .attempt(healthLabel: "unknown")
+        )
+        XCTAssertEqual(
+            WatchLink.launchDecision(supported: true, activated: true, paired: true, installed: true, healthAvailable: true, watchHealth: "on"),
+            .attempt(healthLabel: "on")
+        )
+    }
+
+    func testPendingOpenScopeAndExpiry() {
+        let pending = WatchLink.PendingOpen(workoutId: "w-123", now: 1000)
+        XCTAssertTrue(pending.shouldFire(now: 1000, activeWorkoutId: "w-123"))
+        XCTAssertTrue(pending.shouldFire(now: 1015, activeWorkoutId: "w-123"))
+        // Expired past 15 s TTL.
+        XCTAssertFalse(pending.shouldFire(now: 1015.01, activeWorkoutId: "w-123"))
+        // Workout finished/discarded or replaced by a different workout.
+        XCTAssertFalse(pending.shouldFire(now: 1005, activeWorkoutId: nil))
+        XCTAssertFalse(pending.shouldFire(now: 1005, activeWorkoutId: "w-456"))
+    }
 }

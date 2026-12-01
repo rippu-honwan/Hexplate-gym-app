@@ -126,7 +126,7 @@ private struct LibraryList: View {
                 let text = ([ex.name, ex.translatedName ?? ""] + (aliases[ex.id]?.arrayValue ?? []).compactMap(\.stringValue)).joined(separator: " ").lowercased()
                 if !words.allSatisfy({ text.contains($0) }) { return false }
             }
-            if let have, !catalog.isAvailable(ex, with: have) { return false }
+            if let have, !ex.isCustom, !catalog.isAvailable(ex, with: have) { return false }
             return true
         }, catalog)
     }
