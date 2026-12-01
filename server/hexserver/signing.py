@@ -24,6 +24,12 @@ BUILD_MAJOR = "2"  # Keep in sync with CURRENT_PROJECT_VERSION in app/Config.xcc
 SEVEN_DAYS = 7 * 86400
 SAFE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
 UNAVAILABLE_MSG = "Apple ID signing requires macOS with Xcode. Run signing refresh on your Mac."
+DEFAULT_PROFILE_DIRS = (
+    Path.home() / "Library/Developer/Xcode/UserData/Provisioning Profiles",
+    Path.home() / "Library/MobileDevice/Provisioning Profiles",
+)
+DEFAULT_IOS_BUNDLES = frozenset({"com.rippuhonwan.mygym", "com.rippuhonwan.mygym.widgets"})
+DEFAULT_WATCH_BUNDLES = frozenset({"com.rippuhonwan.mygym.watchkitapp", "com.rippuhonwan.mygym.watchkitapp.widgets"})
 
 
 def _env() -> dict[str, str]:
@@ -62,9 +68,7 @@ def _clean_error(text: str, device: str = "iPhone") -> str:
     return (picked[:240] + "…") if len(picked) > 240 else (picked or "Xcode signing refresh failed.")
 
 
-def profile_expiry(app_path: Path) -> float | None:
-    """Reads ExpirationDate from embedded.mobileprovision inside a built .app/.appex bundle."""
-    prof = app_path / "embedded.mobileprovision"
+def _parse_profile(prof: Path) -> dict | None:
     if not prof.is_file():
         return None
     try:
@@ -72,8 +76,102 @@ def profile_expiry(app_path: Path) -> float | None:
         a, b = raw.find(b"<?xml"), raw.find(b"</plist>")
         if a < 0 or b < 0:
             return None
-        pl = plistlib.loads(raw[a : b + len(b"</plist>")])
+        return plistlib.loads(raw[a : b + len(b"</plist>")])
     except (OSError, plistlib.InvalidFileException, ValueError):
+        return None
+
+
+def _profile_bundle_id(pl: dict) -> str:
+    appid = (pl.get("Entitlements") or {}).get("application-identifier") or ""
+    return appid.split(".", 1)[1] if "." in appid else appid
+
+
+def _bundle_ids(app_dir: Path) -> tuple[frozenset[str], frozenset[str]]:
+    """Reads iOS and watchOS bundle IDs from project.yml, falling back to Hexplate's defaults."""
+    yml = app_dir / "project.yml"
+    found: set[str] = set()
+    if yml.is_file():
+        try:
+            for m in re.finditer(r"^\s*PRODUCT_BUNDLE_IDENTIFIER:\s*([^\s#]+)", yml.read_text(encoding="utf-8"), re.M):
+                found.add(m.group(1).strip("'\""))
+        except OSError:
+            pass
+    if not found:
+        return DEFAULT_IOS_BUNDLES, DEFAULT_WATCH_BUNDLES
+    watch_ids = frozenset(b for b in found if ".watchkitapp" in b)
+    ios_ids = frozenset(b for b in found if ".watchkitapp" not in b)
+    return ios_ids or DEFAULT_IOS_BUNDLES, watch_ids or DEFAULT_WATCH_BUNDLES
+
+
+class _ProfileEviction:
+    """Temporarily moves cached Xcode-managed profiles aside so `-allowProvisioningUpdates` mints fresh 7-day ones."""
+
+    def __init__(self, profile_dirs: tuple[Path, ...], bundle_ids: frozenset[str]):
+        self._profile_dirs = profile_dirs
+        self._backup_dir: Path | None = None
+        self._moved: list[tuple[Path, Path, str]] = []
+        if not profile_dirs or not bundle_ids:
+            return
+        for d in profile_dirs:
+            if not d.is_dir():
+                continue
+            for p in sorted(d.glob("*.mobileprovision")):
+                pl = _parse_profile(p)
+                if not pl or pl.get("IsXcodeManaged") is not True:
+                    continue
+                bid = _profile_bundle_id(pl)
+                if bid not in bundle_ids:
+                    continue
+                if self._backup_dir is None:
+                    self._backup_dir = Path(tempfile.mkdtemp(prefix="hexplate-prof-"))
+                bak = self._backup_dir / f"{len(self._moved)}_{p.name}"
+                try:
+                    shutil.copy2(p, bak)
+                    p.unlink()
+                    self._moved.append((p, bak, bid))
+                except OSError:
+                    bak.unlink(missing_ok=True)
+
+    def restore(self) -> None:
+        """Restores all evicted profiles (used when a build fails so existing profiles are never lost)."""
+        for orig, bak, _ in self._moved:
+            if bak.is_file() and not orig.exists():
+                try:
+                    shutil.copy2(bak, orig)
+                except OSError:
+                    pass
+        self._cleanup()
+
+    def commit(self) -> None:
+        """Keeps newly minted profiles and restores any evicted bundle ID that Xcode did not regenerate."""
+        if self._moved:
+            present: set[str] = set()
+            for d in self._profile_dirs:
+                if not d.is_dir():
+                    continue
+                for p in d.glob("*.mobileprovision"):
+                    pl = _parse_profile(p)
+                    if pl:
+                        present.add(_profile_bundle_id(pl))
+            for orig, bak, bid in self._moved:
+                if bid not in present and bak.is_file() and not orig.exists():
+                    try:
+                        shutil.copy2(bak, orig)
+                    except OSError:
+                        pass
+        self._cleanup()
+
+    def _cleanup(self) -> None:
+        if self._backup_dir is not None:
+            shutil.rmtree(self._backup_dir, ignore_errors=True)
+            self._backup_dir = None
+        self._moved.clear()
+
+
+def profile_expiry(app_path: Path) -> float | None:
+    """Reads ExpirationDate from embedded.mobileprovision inside a built .app/.appex bundle."""
+    pl = _parse_profile(app_path / "embedded.mobileprovision")
+    if not pl:
         return None
     exp = pl.get("ExpirationDate")
     if isinstance(exp, dt.datetime):
@@ -83,9 +181,14 @@ def profile_expiry(app_path: Path) -> float | None:
     return None
 
 
-def all_profile_expiry(app_path: Path) -> float | None:
-    """Earliest ExpirationDate across a built .app and all embedded Watch / .appex bundles."""
-    expiries = [e for p in app_path.rglob("embedded.mobileprovision") if (e := profile_expiry(p.parent)) is not None]
+def all_profile_expiry(app_path: Path, *, include_watch: bool = True) -> float | None:
+    """Earliest ExpirationDate across a built .app and its embedded .appex / Watch bundles."""
+    expiries = []
+    for p in app_path.rglob("embedded.mobileprovision"):
+        if not include_watch and p.relative_to(app_path).parts[:1] == ("Watch",):
+            continue
+        if (e := profile_expiry(p.parent)) is not None:
+            expiries.append(e)
     return min(expiries) if expiries else None
 
 
@@ -140,6 +243,7 @@ class Signing:
         runner=subprocess.run,
         platform: str | None = None,
         which=shutil.which,
+        profile_dirs: tuple[Path, ...] | list[Path] | None = None,
     ):
         self.store = store
         self.app_dir = Path(app_dir or APP_DIR)
@@ -147,6 +251,10 @@ class Signing:
         self._run = runner
         self._which = which
         self.platform = platform or sys.platform
+        if profile_dirs is None:
+            self.profile_dirs = DEFAULT_PROFILE_DIRS if runner is subprocess.run else ()
+        else:
+            self.profile_dirs = tuple(Path(p) for p in profile_dirs)
         self._lock = threading.Lock()
         self._running = False
         self._stage = ""
@@ -226,9 +334,11 @@ class Signing:
             dev, watch = self._find_devices()
             self.derived_dir.mkdir(parents=True, exist_ok=True)
 
+            ios_ids, watch_ids = _bundle_ids(self.app_dir)
             watch_skip: str | None = None
             if watch is not None:
                 self._set_stage("Provisioning Apple Watch…")
+                watch_evict = _ProfileEviction(self.profile_dirs, watch_ids)
                 try:
                     wbuild = self._run(
                         [
@@ -251,24 +361,34 @@ class Signing:
                     watch_skip = _clean_error("timed out", device="Apple Watch")
                 except OSError as e:
                     watch_skip = _clean_error(str(e), device="Apple Watch")
+                if watch_skip is not None:
+                    watch_evict.restore()
+                else:
+                    watch_evict.commit()
 
             self._set_stage("Building and renewing Apple ID signing…")
-            build = self._run(
-                [
-                    "/usr/bin/xcodebuild",
-                    "-project", str(proj),
-                    "-scheme", "Hexplate",
-                    "-configuration", "Debug",
-                    "-destination", f"id={dev['udid']}",
-                    "-derivedDataPath", str(self.derived_dir),
-                    "-allowProvisioningUpdates",
-                    build_ver,
-                    "build",
-                ],
-                cwd=str(self.app_dir), capture_output=True, text=True, timeout=600, env=_env(),
-            )
-            if build.returncode != 0:
-                raise RuntimeError(_clean_error((build.stderr or "") + "\n" + (build.stdout or "")))
+            ios_evict = _ProfileEviction(self.profile_dirs, ios_ids)
+            try:
+                build = self._run(
+                    [
+                        "/usr/bin/xcodebuild",
+                        "-project", str(proj),
+                        "-scheme", "Hexplate",
+                        "-configuration", "Debug",
+                        "-destination", f"id={dev['udid']}",
+                        "-derivedDataPath", str(self.derived_dir),
+                        "-allowProvisioningUpdates",
+                        build_ver,
+                        "build",
+                    ],
+                    cwd=str(self.app_dir), capture_output=True, text=True, timeout=600, env=_env(),
+                )
+                if build.returncode != 0:
+                    raise RuntimeError(_clean_error((build.stderr or "") + "\n" + (build.stdout or "")))
+            except Exception:
+                ios_evict.restore()
+                raise
+            ios_evict.commit()
 
             app_path = self.derived_dir / "Build/Products/Debug-iphoneos/Hexplate.app"
             if not app_path.is_dir():
@@ -308,7 +428,8 @@ class Signing:
                     except OSError as e:
                         watch_skip = _clean_error(str(e), device="Apple Watch")
 
-            exp = all_profile_expiry(app_path) or (now + SEVEN_DAYS)
+            watch_refreshed = watch is not None and watch_skip is None
+            exp = all_profile_expiry(app_path, include_watch=watch_refreshed) or (now + SEVEN_DAYS)
             if watch is None:
                 device_summary = dev["name"]
                 err_summary = None

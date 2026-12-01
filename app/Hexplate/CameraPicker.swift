@@ -145,6 +145,8 @@ struct AIMealCaptureSheet: View {
     @State private var selectedMealType: Nutrition.MealType?
     @State private var note = ""
     @State private var photoItem: PhotosPickerItem?
+    @State private var showPhotoPicker = false
+    @State private var pendingPickedItem: PhotosPickerItem?
     @State private var showCamera = false
     @State private var showCameraDeniedAlert = false
     @State private var pendingCameraOutcome: CameraOutcome?
@@ -196,6 +198,7 @@ struct AIMealCaptureSheet: View {
                     pendingPhotoData: photo?.displayJPEG,
                     initialMealType: selectedMealType,
                     hasExplicitMealType: photo != nil,
+                    initialNote: Nutrition.cleanNote(note),
                     captured: photo?.captured
                 )
             default:
@@ -203,6 +206,25 @@ struct AIMealCaptureSheet: View {
             }
         }
         .interactiveDismissDisabled(shouldDeferWeighIn)
+        .photosPicker(
+            isPresented: $showPhotoPicker,
+            selection: $photoItem,
+            matching: .images,
+            preferredItemEncoding: .compatible
+        )
+        .onChange(of: photoItem) { _, item in
+            guard let item else { return }
+            photoItem = nil
+            pendingPickedItem = item
+            if !showPhotoPicker {
+                consumePendingPickedItem()
+            }
+        }
+        .onChange(of: showPhotoPicker) { _, isPresented in
+            if !isPresented {
+                consumePendingPickedItem()
+            }
+        }
         .task(id: activeToken) {
             guard let token = activeToken, let work = pendingWork else { return }
             // Atomically consume `pendingWork` before the first suspension point.
@@ -300,11 +322,6 @@ struct AIMealCaptureSheet: View {
         } message: {
             Text("Allow camera access in Settings to photograph meals, or choose a photo from your library.")
         }
-        .onChange(of: photoItem) { _, item in
-            guard let item else { return }
-            photoItem = nil
-            startPrepare(.library(item))
-        }
     }
 
     // MARK: - Consent Step
@@ -373,12 +390,8 @@ struct AIMealCaptureSheet: View {
                     .disabled(!ai.isAvailableForScan)
                 }
 
-                PhotosPicker(
-                    selection: $photoItem,
-                    matching: .images,
-                    preferredItemEncoding: .compatible
-                ) {
-                    Label("Choose from library", systemImage: "photo.on.rectangle")
+                Button("Choose from library", systemImage: "photo.on.rectangle") {
+                    showPhotoPicker = true
                 }
                 .disabled(!ai.isAvailableForScan)
 
@@ -611,9 +624,16 @@ struct AIMealCaptureSheet: View {
     private func resetActiveTasks() {
         activeToken = nil
         pendingWork = nil
+        pendingPickedItem = nil
         rotateToken = nil
         pendingRotate = nil
         isRotating = false
+    }
+
+    private func consumePendingPickedItem() {
+        guard let item = pendingPickedItem else { return }
+        pendingPickedItem = nil
+        startPrepare(.library(item))
     }
 
     private func startPrepare(_ input: WorkInput) {
@@ -805,6 +825,7 @@ struct AIMealCaptureSheet: View {
                     estimate: estimate,
                     jpegData: jpeg,
                     mealType: selectedMealType,
+                    note: Nutrition.cleanNote(note),
                     captured: photo.captured
                 )
                 phase = .review(draft, photo: photo)

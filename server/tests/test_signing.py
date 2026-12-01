@@ -376,3 +376,168 @@ def test_signing_cli_set_signing_and_sign_json(tmp_path, monkeypatch, capsys):
     assert exc.value.code == 1
     out4 = json.loads(capsys.readouterr().out)
     assert out4["ok"] is False and "locked" in out4["error"]
+
+    # Non-fatal Watch-skip warning stored in settings is preserved in `sign --json` when ok=True.
+    Store(tmp_path).set_setting("signing_device", "Owner's iPhone 16 (Watch skipped)")
+    Store(tmp_path).set_setting("signing_error", "iPhone refreshed; Watch skipped: Apple Watch is locked.")
+    monkeypatch.setattr(RealSigning, "refresh_sync", lambda self: (True, ""))
+    monkeypatch.setattr(sys, "argv", ["hexserver", "sign", "--json"])
+    cli.main()
+    out5 = json.loads(capsys.readouterr().out)
+    assert out5["ok"] is True and "Watch skipped" in (out5["error"] or "")
+
+
+def _write_profile(path: Path, bundle_id: str, expires: dt.datetime, *, managed: bool = True):
+    pl = {
+        "Name": f"iOS Team Provisioning Profile: {bundle_id}",
+        "ExpirationDate": expires,
+        "IsXcodeManaged": managed,
+        "Entitlements": {"application-identifier": f"TESTTEAM.{bundle_id}"},
+    }
+    path.write_bytes(b"\x30\x82DER" + plistlib.dumps(pl) + b"\x00\x01")
+
+
+def test_signing_evicts_cached_profiles_for_fresh_renewal_and_restores_on_failure(client, tmp_path):
+    store = client.app.state.store
+    app_dir = tmp_path / "app"
+    (app_dir / "Hexplate.xcodeproj").mkdir(parents=True)
+    (app_dir / "Local.xcconfig").write_text("DEVELOPMENT_TEAM = TESTTEAM\n")
+    prof_dir = tmp_path / "profiles"
+    prof_dir.mkdir()
+
+    old_exp = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)
+    fresh_exp = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=7)
+    _write_profile(prof_dir / "old-ios.mobileprovision", "com.rippuhonwan.mygym", old_exp, managed=True)
+    _write_profile(prof_dir / "old-wid.mobileprovision", "com.rippuhonwan.mygym.widgets", old_exp, managed=True)
+    _write_profile(prof_dir / "other-app.mobileprovision", "com.example.other", old_exp, managed=True)
+    _write_profile(prof_dir / "manual.mobileprovision", "com.rippuhonwan.mygym", old_exp, managed=False)
+
+    derived = tmp_path / "derived"
+    mode = {"fail_build": True}
+    seen_during_build = []
+
+    def fake_run(cmd, **kw):
+        if "devicectl" in cmd and "list" in cmd:
+            out_idx = cmd.index("--json-output") + 1
+            Path(cmd[out_idx]).write_text(json.dumps({"result": {"devices": [{
+                "identifier": "core-1",
+                "hardwareProperties": {"reality": "physical", "platform": "iOS", "deviceType": "iPhone", "udid": "UDID-1"},
+                "connectionProperties": {"pairingState": "paired", "transportType": "wired", "tunnelState": "connected"},
+                "deviceProperties": {"name": "Test iPhone", "developerModeStatus": "enabled"},
+            }]}}))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if "xcodebuild" in cmd[0]:
+            seen_during_build.append(sorted(p.name for p in prof_dir.glob("*.mobileprovision")))
+            if mode["fail_build"]:
+                return SimpleNamespace(returncode=1, stdout="", stderr="error: signing failed")
+            _write_profile(prof_dir / "fresh-ios.mobileprovision", "com.rippuhonwan.mygym", fresh_exp, managed=True)
+            _write_profile(prof_dir / "fresh-wid.mobileprovision", "com.rippuhonwan.mygym.widgets", fresh_exp, managed=True)
+            built = derived / "Build/Products/Debug-iphoneos/Hexplate.app"
+            built.mkdir(parents=True, exist_ok=True)
+            _write_profile(built / "embedded.mobileprovision", "com.rippuhonwan.mygym", fresh_exp, managed=True)
+            return SimpleNamespace(returncode=0, stdout="BUILD SUCCEEDED\n", stderr="")
+        if "install" in cmd:
+            return SimpleNamespace(returncode=0, stdout="Installed\n", stderr="")
+        raise AssertionError(cmd)
+
+    signing = Signing(
+        store,
+        app_dir=app_dir,
+        derived_dir=derived,
+        runner=fake_run,
+        platform="darwin",
+        which=lambda *a, **kw: None,
+        profile_dirs=(prof_dir,),
+    )
+
+    # Failed build restores the evicted Xcode-managed iPhone profiles while leaving unrelated/manual profiles untouched.
+    ok, err = signing.refresh_sync()
+    assert not ok and "signing failed" in err
+    assert seen_during_build[-1] == ["manual.mobileprovision", "other-app.mobileprovision"]
+    assert sorted(p.name for p in prof_dir.glob("*.mobileprovision")) == [
+        "manual.mobileprovision",
+        "old-ios.mobileprovision",
+        "old-wid.mobileprovision",
+        "other-app.mobileprovision",
+    ]
+
+    # Successful build evicts stale iPhone profiles and keeps the newly minted 7-day profiles.
+    mode["fail_build"] = False
+    ok2, err2 = signing.refresh_sync()
+    assert ok2 and err2 == ""
+    assert sorted(p.name for p in prof_dir.glob("*.mobileprovision")) == [
+        "fresh-ios.mobileprovision",
+        "fresh-wid.mobileprovision",
+        "manual.mobileprovision",
+        "other-app.mobileprovision",
+    ]
+    assert abs(signing.status()["expires"] - fresh_exp.timestamp()) < 2
+
+
+def test_signing_watch_skip_restores_watch_profiles_and_reports_renewed_iphone_expiry(client, tmp_path):
+    store = client.app.state.store
+    app_dir = tmp_path / "app"
+    (app_dir / "Hexplate.xcodeproj").mkdir(parents=True)
+    (app_dir / "Local.xcconfig").write_text("DEVELOPMENT_TEAM = TESTTEAM\n")
+    prof_dir = tmp_path / "profiles"
+    prof_dir.mkdir()
+
+    stale_watch_exp = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=2)
+    fresh_ios_exp = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=7)
+    _write_profile(prof_dir / "old-ios.mobileprovision", "com.rippuhonwan.mygym", stale_watch_exp, managed=True)
+    _write_profile(prof_dir / "old-watch.mobileprovision", "com.rippuhonwan.mygym.watchkitapp", stale_watch_exp, managed=True)
+
+    derived = tmp_path / "derived"
+    watch_profiles_seen_at_ios_build = []
+
+    def fake_run(cmd, **kw):
+        if "devicectl" in cmd and "list" in cmd:
+            out_idx = cmd.index("--json-output") + 1
+            Path(cmd[out_idx]).write_text(json.dumps({"result": {"devices": [
+                {
+                    "identifier": "iphone-core",
+                    "hardwareProperties": {"reality": "physical", "platform": "iOS", "deviceType": "iPhone", "udid": "UDID-P"},
+                    "connectionProperties": {"pairingState": "paired", "transportType": "wired", "tunnelState": "connected"},
+                    "deviceProperties": {"name": "Test iPhone", "developerModeStatus": "enabled"},
+                },
+                {
+                    "identifier": "watch-core",
+                    "hardwareProperties": {"reality": "physical", "platform": "watchOS", "deviceType": "appleWatch", "udid": "UDID-W"},
+                    "connectionProperties": {"pairingState": "paired", "transportType": "localNetwork", "tunnelState": "disconnected"},
+                    "deviceProperties": {"name": "Test Watch", "developerModeStatus": "enabled"},
+                },
+            ]}}))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if "xcodebuild" in cmd[0] and "HexplateWatch" in cmd:
+            assert not (prof_dir / "old-watch.mobileprovision").exists()
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=30)
+        if "xcodebuild" in cmd[0] and "Hexplate" in cmd:
+            # Watch profile must be restored before the iPhone build embeds HexplateWatch.app.
+            watch_profiles_seen_at_ios_build.append((prof_dir / "old-watch.mobileprovision").exists())
+            assert not (prof_dir / "old-ios.mobileprovision").exists()
+            _write_profile(prof_dir / "fresh-ios.mobileprovision", "com.rippuhonwan.mygym", fresh_ios_exp, managed=True)
+            built = derived / "Build/Products/Debug-iphoneos/Hexplate.app"
+            embedded_watch = built / "Watch/HexplateWatch.app"
+            embedded_watch.mkdir(parents=True, exist_ok=True)
+            _write_profile(built / "embedded.mobileprovision", "com.rippuhonwan.mygym", fresh_ios_exp, managed=True)
+            _write_profile(embedded_watch / "embedded.mobileprovision", "com.rippuhonwan.mygym.watchkitapp", stale_watch_exp, managed=True)
+            return SimpleNamespace(returncode=0, stdout="OK\n", stderr="")
+        if "install" in cmd:
+            return SimpleNamespace(returncode=0, stdout="Installed\n", stderr="")
+        raise AssertionError(cmd)
+
+    signing = Signing(
+        store,
+        app_dir=app_dir,
+        derived_dir=derived,
+        runner=fake_run,
+        platform="darwin",
+        which=lambda *a, **kw: None,
+        profile_dirs=(prof_dir,),
+    )
+    ok, err = signing.refresh_sync()
+    assert ok and err == ""
+    assert watch_profiles_seen_at_ios_build == [True]
+    st = signing.status()
+    assert st["device"] == "Test iPhone (Watch skipped)"
+    assert abs(st["expires"] - fresh_ios_exp.timestamp()) < 2

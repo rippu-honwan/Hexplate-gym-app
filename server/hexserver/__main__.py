@@ -54,7 +54,7 @@ def main():
         ok, err = app.state.signing.refresh_sync()
         st = app.state.signing.status()
         if a.as_json:
-            print(json.dumps({"ok": ok, "error": err or None, "at": st["at"], "expires": st["expires"], "device": st["device"]}))
+            print(json.dumps({"ok": ok, "error": err or st["error"], "at": st["at"], "expires": st["expires"], "device": st["device"]}))
         elif ok:
             print(f"Refreshed signing for {st['device'] or 'iPhone'} (expires={st['expires']})")
         else:
