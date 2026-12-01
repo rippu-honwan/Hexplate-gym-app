@@ -41,6 +41,9 @@ RECENT_WORKOUT_DAYS = 14
 MAX_CANDIDATE_EXERCISES = 30
 UNDO_FILE = "ai-undo.json"
 MAX_TODAY_SKEW_DAYS = 1
+NUTRITION_GOALS_DIGEST_KEY = "nutritionGoals"
+WEEK_DIGEST_KEY = "week"
+DEFAULT_PROTEIN_PER_KG = 2.0
 _SYNC_META = ("_ts", "_f", "_u")
 _WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 _ROTATION_NOTE = (
@@ -1125,6 +1128,79 @@ def day_digest(root: Object, date: str, today: str) -> str:
     return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()[:16]
 
 
+def _week_slot(v: Any) -> list[str]:
+    """One weekday value as `AIUndo.normalizedWeekSlot`: "" and missing read as [], "r1" as ["r1"]."""
+    if isinstance(v, str):
+        return [v] if v else []
+    return [x for x in v if isinstance(x, str) and x] if isinstance(v, list) else []
+
+
+def normalized_week_slots(root: Object) -> dict[str, list[str]]:
+    """CoachContext.normalizedWeekSlots: seven routine-id lists keyed "0" (Sunday) ... "6"."""
+    week = _obj(root.get("week")) or {}
+    return {str(wd): _week_slot(week.get(str(wd))) for wd in range(7)}
+
+
+def week_digest(root: Object) -> str:
+    """CoachContext.weekDigest: 16 hex chars over the normalized weekly template."""
+    return hashlib.sha256(_canonical_json(normalized_week_slots(root)).encode("utf-8")).hexdigest()[:16]
+
+
+def _valid_iso(v: Any) -> bool:
+    """CoachOps.isValidCalendarISO: `^[0-9]{4}-[0-9]{2}-[0-9]{2}$` and a real calendar date."""
+    if not isinstance(v, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", v):
+        return False
+    try:
+        dt.date.fromisoformat(v)
+    except ValueError:
+        return False
+    return True
+
+
+def _stored_nutrition_goals(state: Object) -> Object:
+    raw = _obj(state.get("nutritionGoals")) or {}
+    out: Object = {}
+    for k in ("kcal", "protein", "carbs", "fat", "proteinPerKg"):
+        v = raw.get(k)
+        if _is_num(v) and math.isfinite(v) and v > 0:
+            out[k] = _out(float(v))
+    return out
+
+
+def nutrition_goals_digest(root: Object) -> str:
+    """CoachContext.nutritionGoalsDigest: 16 hex chars over normalized `nutritionGoals`."""
+    g = _stored_nutrition_goals(root)
+    payload = {
+        "carbs": g.get("carbs"),
+        "fat": g.get("fat"),
+        "kcal": g.get("kcal"),
+        "protein": g.get("protein"),
+        "proteinPerKg": g.get("proteinPerKg"),
+    }
+    return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()[:16]
+
+
+def _nutrition_goals_summary(state: Object) -> Object:
+    stored = _stored_nutrition_goals(state)
+    per_kg = float(stored["proteinPerKg"]) if "proteinPerKg" in stored else DEFAULT_PROTEIN_PER_KG
+    weight_kg = latest_bodyweight_kg(state)
+    protein = stored.get("protein")
+    derived = False
+    if protein is None and weight_kg is not None:
+        protein = _out(_round(weight_kg * per_kg))
+        derived = True
+    return {
+        "kcal": stored.get("kcal"),
+        "protein": protein,
+        "proteinIsDerived": derived,
+        "carbs": stored.get("carbs"),
+        "fat": stored.get("fat"),
+        "proteinPerKg": _out(per_kg),
+        "weightKgUsed": _round(weight_kg, 1) if weight_kg is not None else None,
+        "stored": stored,
+    }
+
+
 def _lock_reason(root: Object, date: str, today: str) -> str | None:
     """CoachContext.lockReason (active > logged > multi > orphan), plus R3: today is always
     `active` on the web, since the server cannot see a live iPhone session."""
@@ -1265,7 +1341,11 @@ def _recent_workouts(state: Object, today: str) -> list[Object]:
 
 def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms: float) -> Object:
     mode = schedule.schedule_mode(state)
-    allowed = ["skip", "swap_exercise", "set_sets", "add"] if mode == "rotation" else ["move_day", "skip", "swap_exercise", "set_sets", "add"]
+    allowed = (
+        ["skip", "swap_exercise", "set_sets", "add", "set_nutrition_goals"]
+        if mode == "rotation"
+        else ["move_day", "skip", "swap_exercise", "set_sets", "add", "set_nutrition_goals", "set_week_schedule"]
+    )
     routines = [r for r in _arr(state.get("routines")) or [] if isinstance(r, dict)]
     by_id = _routines_by_id(state)
     catalog = _catalog()
@@ -1414,6 +1494,111 @@ def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms:
         ],
     })
 
+    # 9. Recurring weekly template (alias-only), 7-day nutrition averages (logged days only),
+    #    and numeric-only body profile (zero dates, notes, or photo IDs).
+    week_start = schedule.week_start(state)
+    norm_week = normalized_week_slots(state)
+    week_template = [
+        {
+            "weekday": wd,
+            "weekdayName": _WEEKDAYS[wd],
+            "routineAliases": [
+                alias_of_routine[canon]
+                for rid in norm_week[str(wd)]
+                if (canon := schedule._canonical(state, rid)) in alias_of_routine
+            ],
+        }
+        for wd in range(7)
+    ]
+
+    # 7-day nutrition history averaged strictly over logged days (>= 1 live meal).
+    nut_start = schedule.adding(-6, today)
+    nut_by_day: dict[str, dict[str, float]] = {}
+    for key, m in (_obj(state.get("meals")) or {}).items():
+        if not isinstance(m, dict) or m.get("deleted") is True:
+            continue
+        d = m.get("date")
+        if not isinstance(d, str) or not (nut_start <= d <= today):
+            continue
+        mid = (m.get("id") if isinstance(m.get("id"), str) else key).strip()
+        if not mid:
+            continue
+        bucket = nut_by_day.setdefault(d, {"kcal": 0.0, "protein": 0.0, "carbs": 0.0, "fat": 0.0})
+        for k in bucket:
+            v = m.get(k)
+            if _is_num(v) and math.isfinite(v) and v > 0:
+                bucket[k] += float(v)
+    nutrition_history_7d: Object | None = None
+    if nut_by_day:
+        n_days = len(nut_by_day)
+        nutrition_history_7d = {
+            "daysLogged": n_days,
+            "avgKcal": _out(_round(sum(b["kcal"] for b in nut_by_day.values()) / n_days, 0)),
+            "avgProtein": _out(_round(sum(b["protein"] for b in nut_by_day.values()) / n_days, 1)),
+            "avgCarbs": _out(_round(sum(b["carbs"] for b in nut_by_day.values()) / n_days, 1)),
+            "avgFat": _out(_round(sum(b["fat"] for b in nut_by_day.values()) / n_days, 1)),
+        }
+
+    # Numeric-only body profile.
+    is_lb = state.get("unit") == "lb"
+    to_kg = (lambda w: w * _LB_TO_KG) if is_lb else (lambda w: w)
+    bw_rows = sorted(
+        (
+            (e["d"], float(e["w"]))
+            for e in (_arr(state.get("bodyweight")) or [])
+            if isinstance(e, dict)
+            and isinstance(e.get("d"), str)
+            and _valid_iso(e["d"])
+            and e["d"] <= today
+            and _is_num(e.get("w"))
+            and math.isfinite(e["w"])
+            and e["w"] > 0
+        ),
+        key=lambda row: row[0],
+    )
+    latest_w_kg = _out(_round(to_kg(bw_rows[-1][1]), 1)) if bw_rows else None
+    bw_cutoff = schedule.adding(-30, today)
+    bw_30d = [row for row in bw_rows if row[0] >= bw_cutoff]
+    delta_30d = _out(_round(to_kg(bw_30d[-1][1]) - to_kg(bw_30d[0][1]), 1)) if len(bw_30d) >= 2 else None
+    raw_goal = state.get("bwGoal")
+    goal_kg = (
+        _out(_round(to_kg(float(raw_goal)), 1))
+        if _is_num(raw_goal) and math.isfinite(raw_goal) and raw_goal > 0
+        else None
+    )
+    meas_rows = sorted(
+        (
+            e
+            for e in (_arr(state.get("measurements")) or [])
+            if isinstance(e, dict) and isinstance(e.get("d"), str) and _valid_iso(e["d"]) and e["d"] <= today
+        ),
+        key=lambda e: e["d"],
+    )
+    latest_bf = None
+    latest_mm = None
+    for entry in meas_rows:
+        bf = entry.get("bodyFat")
+        if _is_num(bf) and math.isfinite(bf) and bf > 0:
+            latest_bf = _out(_round(float(bf), 1))
+        mm_map: dict[str, float] = {}
+        for o in _arr(entry.get("other")) or []:
+            if not isinstance(o, dict):
+                continue
+            oid, oval = o.get("id"), o.get("value")
+            if oid in ("scale-muscleMass", "scale-muscle") and _is_num(oval) and math.isfinite(oval) and oval > 0:
+                mm_map[oid] = float(oval)
+        mm_val = mm_map.get("scale-muscleMass") or mm_map.get("scale-muscle")
+        if mm_val is not None:
+            latest_mm = _out(_round(mm_val, 1))
+    body_profile_raw = _drop_none({
+        "latestWeightKg": latest_w_kg,
+        "weightDelta30dKg": delta_30d,
+        "weightGoalKg": goal_kg,
+        "latestBodyFatPct": latest_bf,
+        "latestMuscleMassKg": latest_mm,
+    })
+    body_profile = body_profile_raw or None
+
     # ponytail: programmes (`activeProgramme`) and HealthKit readiness are phone-only; both absent.
     return _drop_none({
         "today": today,
@@ -1421,11 +1606,17 @@ def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms:
         "unit": "lb" if state.get("unit") == "lb" else "kg",
         "scheduleMode": mode,
         "allowedOps": allowed,
+        "weekStart": week_start,
+        "weekTemplate": week_template,
         "rotationOnDate": rotation_on_date,
         "rotationNote": rotation_note,
         "recentWorkouts": _recent_workouts(state, today),
         "recovery": recovery,
         "todayNutrition": _nutrition(state, today),
+        "nutritionHistory7d": nutrition_history_7d,
+        "bodyProfile": body_profile,
+        "nutritionGoalsDigest": nutrition_goals_digest(state),
+        "weekDigest": week_digest(state),
         "plan": plan,
         "routineAliases": routine_aliases,
         "exerciseAliases": exercise_aliases,
@@ -1480,6 +1671,8 @@ def _validate_ops(ops: Any, snapshot: Object) -> list[Object]:
 
 
 def _touched(op: Object) -> list[str]:
+    if op["type"] in ("set_nutrition_goals", "set_week_schedule"):
+        return []
     return [op["from"], op["to"]] if op["type"] == "move_day" else [op["date"]]
 
 
@@ -1571,7 +1764,10 @@ def preview_coach_ops(state: Object, ops: list[Object], *, snapshot: Object, tod
     if snapshot.get("today") != today:
         raise CoachConflictError("The day changed since this preview; ask the Coach again.", code="stale-preview")
     ops = _validate_ops(ops, snapshot)
+    if ops and ops[0]["type"] == "set_week_schedule":  # solo batch, enforced by the validator
+        return _preview_week_schedule(state, ops[0], snapshot=snapshot, today=today)
     touched = sorted({d for op in ops for d in _touched(op)})
+    touches_nutrition = any(op["type"] == "set_nutrition_goals" for op in ops)
     snap_days = {p.get("date"): p for p in snapshot.get("plan") or [] if isinstance(p, dict)}
     expected_digests: dict[str, str] = {}
     stale = []
@@ -1581,14 +1777,43 @@ def preview_coach_ops(state: Object, ops: list[Object], *, snapshot: Object, tod
         expected_digests[date] = snap_days[date].get("digest")
         if day_digest(state, date, today) != expected_digests[date]:
             stale.append(date)
+    expected_nutrition_digest: str | None = None
+    if touches_nutrition:
+        live_ng = nutrition_goals_digest(state)
+        snap_ng = snapshot.get("nutritionGoalsDigest")
+        if isinstance(snap_ng, str) and snap_ng:
+            expected_nutrition_digest = snap_ng
+            if live_ng != snap_ng:
+                stale.append(NUTRITION_GOALS_DIGEST_KEY)
+        else:
+            expected_nutrition_digest = live_ng
     if stale:
         raise CoachConflictError(f"The plan changed on {', '.join(stale)}; ask the Coach again.", code="stale-preview")
 
     by_id = _routines_by_id(state)
     sim = {d: _sim_day(state, d, today, by_id) for d in _window(today)}
+    sim_nutrition = _stored_nutrition_goals(state)
+    nutrition_reasons: list[str] = []
 
     for op in ops:
         kind, reason = op["type"], op.get("reason")
+        if kind == "set_nutrition_goals":
+            for field in op.get("clear") or []:
+                sim_nutrition.pop(field, None)
+            for k in ("kcal", "protein", "carbs", "fat"):
+                if op.get(k) is not None:
+                    sim_nutrition[k] = _out(float(op[k]))
+            if op.get("proteinPerKg") is not None:
+                rounded = _round(float(op["proteinPerKg"]), 1)
+                if abs(rounded - DEFAULT_PROTEIN_PER_KG) < 0.001:
+                    sim_nutrition.pop("proteinPerKg", None)
+                else:
+                    sim_nutrition["proteinPerKg"] = _out(rounded)
+                # Setting automatic g/kg clears any custom gram override so the auto target takes effect.
+                sim_nutrition.pop("protein", None)
+            if reason:
+                nutrition_reasons.append(reason)
+            continue
         if kind == "move_day":
             src, dst = sim.get(op["from"]), sim.get(op["to"])
             if src is None or dst is None:
@@ -1722,15 +1947,176 @@ def preview_coach_ops(state: Object, ops: list[Object], *, snapshot: Object, tod
             "programmeWeekChanged": False,
         })
 
+    effective_expected = {d: v for d, v in expected_digests.items() if d in compiled}
+    compiled_nutrition_goals: Object | None = None
+    nutrition_goals_diff: Object | None = None
+    if touches_nutrition:
+        after_state = {**state, "nutritionGoals": dict(sim_nutrition)}
+        before_ng = _nutrition_goals_summary(state)
+        after_ng = _nutrition_goals_summary(after_state)
+        ng_changed = (
+            before_ng["kcal"] != after_ng["kcal"]
+            or before_ng["protein"] != after_ng["protein"]
+            or before_ng["proteinIsDerived"] != after_ng["proteinIsDerived"]
+            or before_ng["carbs"] != after_ng["carbs"]
+            or before_ng["fat"] != after_ng["fat"]
+            or abs(float(before_ng["proteinPerKg"]) - float(after_ng["proteinPerKg"])) >= 0.001
+            or before_ng["stored"].get("protein") != after_ng["stored"].get("protein")
+        )
+        if ng_changed:
+            compiled_nutrition_goals = dict(sim_nutrition)
+            nutrition_goals_diff = {
+                "before": before_ng,
+                "after": after_ng,
+                "reasons": nutrition_reasons,
+            }
+            if expected_nutrition_digest is not None:
+                effective_expected[NUTRITION_GOALS_DIGEST_KEY] = expected_nutrition_digest
+
     if compiled:
         _verify_post_compile(state, compiled, clones, expected_final, today)
     return {
-        "hasChanges": bool(compiled),
+        "hasChanges": bool(compiled or compiled_nutrition_goals is not None),
         "touchedDates": sorted(compiled),
-        "expectedDigests": {d: v for d, v in expected_digests.items() if d in compiled},
+        "expectedDigests": effective_expected,
         "dayDiffs": day_diffs,
         "compiledDayPlan": compiled,
         "createdClones": clones,
+        "nutritionGoalsDiff": nutrition_goals_diff,
+        "compiledNutritionGoals": compiled_nutrition_goals,
+        "weekScheduleDiff": None,
+        "compiledWeek": {},
+        "clearedOverrideDates": [],
+    }
+
+
+# MARK: - set_week_schedule (CoachOps.previewWeekSchedule / applyingWeekSchedule / verifyWeekCompile)
+
+def _applying_week_schedule(state: Object, compiled_week: dict[str, list[str]], cleared: list[str]) -> tuple[Object, Object, Object]:
+    """`state` with the compiled weekdays written (`[]` deletes the key: a weekday never holds an
+    empty list) and the cleared override dates removed, plus `weekDiff` / `dayPlanDiffs`
+    (`"after": None` records a deleted key)."""
+    out = dict(state)
+    week_diff: Object = {}
+    plan_diffs: Object = {}
+    if compiled_week:
+        week = dict(_obj(state.get("week")) or {})
+        for key in sorted(compiled_week):
+            ids = compiled_week[key]
+            week_diff[key] = {"before": copy.deepcopy(week.get(key)), "after": list(ids) if ids else None}
+            if ids:
+                week[key] = list(ids)
+            else:
+                week.pop(key, None)
+        out["week"] = week
+    if cleared:
+        plan = dict(_obj(state.get("dayPlan")) or {})
+        for date in cleared:
+            plan_diffs[date] = {"before": copy.deepcopy(plan.get(date)), "after": None}
+            plan.pop(date, None)
+        out["dayPlan"] = plan
+    return out, week_diff, plan_diffs
+
+
+def _verify_week_compile(state: Object, compiled_week: dict[str, list[str]], cleared: list[str], today: str) -> None:
+    test, _, _ = _applying_week_schedule(state, compiled_week, cleared)
+    bad: list[str] = []
+    before_slots, after_slots = normalized_week_slots(state), normalized_week_slots(test)
+    for wd in range(7):
+        key = str(wd)
+        if after_slots[key] != compiled_week.get(key, before_slots[key]):
+            bad.append(f"week.{key}")
+    if any(v == [] for v in (_obj(test.get("week")) or {}).values()):
+        bad.append(WEEK_DIGEST_KEY)
+    before_plan, after_plan = _obj(state.get("dayPlan")) or {}, _obj(test.get("dayPlan")) or {}
+    cleared_set = set(cleared)
+    for date, val in before_plan.items():
+        want = _MISSING if date in cleared_set else val
+        if not _eq(_g(after_plan, date), want):
+            bad.append(date)
+    existing = set(_routines_by_id(test))
+    for date in _window(today):
+        if date in after_plan:
+            continue
+        wd = schedule.weekday(date)
+        expected = [i for i in after_slots.get(str(wd), []) if i in existing]
+        if schedule.routine_ids(test, date, today) != expected:
+            bad.append(date)
+    if bad:
+        raise AIBadRequestError(f"The change would also alter {', '.join(bad)}.", code="unexpected_side_effect")
+
+
+def _routine_names(state: Object, ids: list[str]) -> list[str | None]:
+    by_id = _routines_by_id(state)
+    return [n if isinstance(n := (by_id.get(i) or {}).get("name"), str) else None for i in ids]
+
+
+def _preview_week_schedule(state: Object, op: Object, *, snapshot: Object, today: str) -> Object:
+    """CoachOps.previewWeekSchedule: per-weekday writes (no-op weekdays write nothing) and, with
+    `clearFutureOverrides`, every unlocked `dayPlan` date strictly after `today`."""
+    live_week = week_digest(state)
+    snap_week = snapshot.get("weekDigest")
+    stale: list[str] = []
+    if isinstance(snap_week, str) and snap_week and snap_week != live_week:
+        stale.append(WEEK_DIGEST_KEY)
+    expected: dict[str, str] = {WEEK_DIGEST_KEY: snap_week if isinstance(snap_week, str) and snap_week else live_week}
+
+    before_slots = normalized_week_slots(state)
+    compiled_week: dict[str, list[str]] = {}
+    day_diffs: list[Object] = []
+    for day in sorted(op["days"], key=lambda d: d["weekday"]):
+        key, after = str(day["weekday"]), list(day["routineIds"])
+        before = before_slots[key]
+        if before == after:
+            continue
+        compiled_week[key] = after
+        day_diffs.append({
+            "weekday": day["weekday"],
+            "weekdayName": _WEEKDAYS[day["weekday"]],
+            "beforeRoutineIds": before,
+            "afterRoutineIds": after,
+            "beforeRoutineNames": _routine_names(state, before),
+            "afterRoutineNames": _routine_names(state, after),
+        })
+
+    cleared: list[str] = []
+    if op.get("clearFutureOverrides") is True:
+        snap_days = {p.get("date"): p for p in snapshot.get("plan") or [] if isinstance(p, dict)}
+        for date in sorted(_obj(state.get("dayPlan")) or {}):
+            if not _valid_iso(date) or date <= today or _lock_reason(state, date, today) is not None:
+                continue
+            live = day_digest(state, date, today)
+            snap_day = snap_days.get(date)
+            if snap_day is not None:
+                expected[date] = snap_day.get("digest")
+                if snap_day.get("digest") != live:
+                    stale.append(date)
+            else:
+                expected[date] = live
+            cleared.append(date)
+    if stale:
+        raise CoachConflictError(f"The plan changed on {', '.join(stale)}; ask the Coach again.", code="stale-preview")
+
+    changed = bool(compiled_week or cleared)
+    if changed:
+        _verify_week_compile(state, compiled_week, cleared, today)
+    reason = op.get("reason")
+    return {
+        "hasChanges": changed,
+        "touchedDates": [],
+        "expectedDigests": expected if changed else {},
+        "dayDiffs": [],
+        "compiledDayPlan": {},
+        "createdClones": {},
+        "nutritionGoalsDiff": None,
+        "compiledNutritionGoals": None,
+        "weekScheduleDiff": {
+            "days": day_diffs,
+            "clearedOverrideDates": cleared,
+            "reasons": [reason] if isinstance(reason, str) and reason else [],
+        },
+        "compiledWeek": compiled_week,
+        "clearedOverrideDates": cleared,
     }
 
 
@@ -1759,7 +2145,14 @@ async def propose_coach_change(
     )
     changes = reply.get("changes") or []
     note = reply.get("note")
-    preview = {"hasChanges": False, "touchedDates": [], "expectedDigests": {}, "dayDiffs": []}
+    preview = {
+        "hasChanges": False,
+        "touchedDates": [],
+        "expectedDigests": {},
+        "dayDiffs": [],
+        "nutritionGoalsDiff": None,
+        "weekScheduleDiff": None,
+    }
     if changes:
         try:
             preview = preview_coach_ops(state, changes, snapshot=snapshot, today=today, lang=lang)
@@ -1770,6 +2163,8 @@ async def propose_coach_change(
         "note": note,
         "changes": changes,
         "dayDiffs": preview["dayDiffs"],
+        "nutritionGoalsDiff": preview.get("nutritionGoalsDiff"),
+        "weekScheduleDiff": preview.get("weekScheduleDiff"),
         "touchedDates": preview["touchedDates"],
         "expectedDigests": preview["expectedDigests"],
         "hasChanges": preview["hasChanges"],
@@ -1810,44 +2205,87 @@ def apply_coach_preview(
     if not isinstance(expected_digests, dict):
         raise AIBadRequestError("expectedDigests must be an object.")
     snapshot = _build_snapshot(state, today, timezone, lang, time.time() * 1000)
-    for date, digest in expected_digests.items():
-        if not isinstance(date, str) or day_digest(state, date, today) != digest:
+    for key, digest in expected_digests.items():
+        if not isinstance(key, str):
+            raise CoachConflictError("Your plan changed since this preview; ask the Coach again.", code="stale-preview")
+        if key == NUTRITION_GOALS_DIGEST_KEY:
+            if nutrition_goals_digest(state) != digest:
+                raise CoachConflictError("Your nutrition goals changed since this preview; ask the Coach again.", code="stale-preview")
+        elif key == WEEK_DIGEST_KEY:
+            if week_digest(state) != digest:
+                raise CoachConflictError("Your weekly plan changed since this preview; ask the Coach again.", code="stale-preview")
+        elif day_digest(state, key, today) != digest:
             raise CoachConflictError("Your plan changed since this preview; ask the Coach again.", code="stale-preview")
     preview = preview_coach_ops(state, ops, snapshot=snapshot, today=today, lang=lang)
     if preview["expectedDigests"] != expected_digests:
         raise CoachConflictError("This preview no longer matches the plan; ask the Coach again.", code="stale-preview")
     if not preview["hasChanges"]:
-        return {"ok": True, "rev": rev, "wid": state.get("_wid"), "dayDiffs": [], "undo": None}
+        return {
+            "ok": True,
+            "rev": rev,
+            "wid": state.get("_wid"),
+            "dayDiffs": [],
+            "nutritionGoalsDiff": None,
+            "weekScheduleDiff": None,
+            "undo": None,
+        }
 
     nxt = copy.deepcopy(state)
-    plan = dict(_obj(nxt.get("dayPlan")) or {})
     day_plan_diffs = {}
-    for date in preview["touchedDates"]:
-        day_plan_diffs[date] = {"before": plan.get(date), "after": preview["compiledDayPlan"][date]}
-        plan[date] = preview["compiledDayPlan"][date]
-    nxt["dayPlan"] = plan
+    week_undo_diff: Object = {}
+    if preview.get("weekScheduleDiff") is not None:
+        _verify_week_compile(state, preview["compiledWeek"], preview["clearedOverrideDates"], today)
+        nxt, week_undo_diff, day_plan_diffs = _applying_week_schedule(
+            nxt, preview["compiledWeek"], preview["clearedOverrideDates"]
+        )
+    if preview["touchedDates"]:
+        plan = dict(_obj(nxt.get("dayPlan")) or {})
+        for date in preview["touchedDates"]:
+            day_plan_diffs[date] = {"before": plan.get(date), "after": preview["compiledDayPlan"][date]}
+            plan[date] = preview["compiledDayPlan"][date]
+        nxt["dayPlan"] = plan
     clones = preview["createdClones"]
     if clones:
         nxt["routines"] = list(_arr(nxt.get("routines")) or []) + [copy.deepcopy(clones[k]) for k in sorted(clones)]
+    nutrition_goals_undo_diff = None
+    if preview["compiledNutritionGoals"] is not None:
+        before_raw = copy.deepcopy(state["nutritionGoals"]) if "nutritionGoals" in state else None
+        nxt["nutritionGoals"] = copy.deepcopy(preview["compiledNutritionGoals"])
+        nutrition_goals_undo_diff = {
+            "before": before_raw,
+            "after": copy.deepcopy(nxt["nutritionGoals"]),
+        }
     wall_ms = time.time() * 1000
     nxt["_ts"] = stamp_change(state, nxt, wall_ms)
     saved = _put(store, nxt, rev, state.get("_wid"))
     if backup is not None:
         backup.soon()
 
-    record = {
+    record: Object = {
         "tokenId": secrets.token_hex(16),
         "acceptedAt": _out(wall_ms // 1),
         "acceptedDay": today,
         "dayPlanDiffs": day_plan_diffs,
         "createdClones": {k: _strip_meta(v) for k, v in clones.items()},
     }
+    if nutrition_goals_undo_diff is not None:
+        record["nutritionGoalsDiff"] = nutrition_goals_undo_diff
+    if week_undo_diff:
+        record["weekDiff"] = week_undo_diff
     try:
         atomic_write_secret_json(Path(folder) / UNDO_FILE, record)
         undo = _undo_summary(record, "available")
     except OSError:
         undo = None  # the change is saved; only the one-tap undo is lost
-    return {"ok": True, "rev": saved["_rev"], "wid": saved["_wid"], "dayDiffs": preview["dayDiffs"], "undo": undo}
+    return {
+        "ok": True,
+        "rev": saved["_rev"],
+        "wid": saved["_wid"],
+        "dayDiffs": preview["dayDiffs"],
+        "nutritionGoalsDiff": preview["nutritionGoalsDiff"],
+        "weekScheduleDiff": preview.get("weekScheduleDiff"),
+        "undo": undo,
+    }
 
 
 def _load_undo(folder: Path) -> Object | None:
@@ -1870,6 +2308,12 @@ def _undo_status(rec: Object, state: Object | None, today: str) -> str:
     return "available"
 
 
+def _week_diff(rec: Object) -> Object:
+    """`weekDiff` of an undo record (absent in records written before Phase 4), weekday keys only."""
+    wd = rec.get("weekDiff")
+    return {k: v for k, v in wd.items() if k in {str(i) for i in range(7)} and isinstance(v, dict)} if isinstance(wd, dict) else {}
+
+
 def _undo_summary(rec: Object, status: str) -> Object:
     return {
         "tokenId": rec["tokenId"],
@@ -1877,6 +2321,9 @@ def _undo_summary(rec: Object, status: str) -> Object:
         "acceptedDay": rec["acceptedDay"],
         "touchedDates": sorted(rec["dayPlanDiffs"]),
         "createdCloneIds": sorted(rec["createdClones"]),
+        "touchedNutritionGoals": isinstance(rec.get("nutritionGoalsDiff"), dict),
+        "touchedWeek": bool(_week_diff(rec)),
+        "touchedWeekdays": sorted(int(k) for k in _week_diff(rec)),
         "status": status,
     }
 
@@ -1935,7 +2382,9 @@ def undo_coach_batch(store, backup, folder: Path, *, token_id: str, today: str, 
     restored, skipped = [], []
     for iso in sorted(rec["dayPlanDiffs"]):
         diff = rec["dayPlanDiffs"][iso] if isinstance(rec["dayPlanDiffs"][iso], dict) else {}
-        if _eq(_g(plan, iso), diff.get("after", _MISSING)):
+        # An `after` of None is a key the batch deleted (`clearFutureOverrides`), i.e. absent now.
+        want = diff.get("after", _MISSING)
+        if _eq(_g(plan, iso), _MISSING if want is None else want):
             if diff.get("before") is None:
                 plan.pop(iso, None)
             else:
@@ -1945,6 +2394,21 @@ def undo_coach_batch(store, backup, folder: Path, *, token_id: str, today: str, 
             skipped.append(iso)
     if restored:
         nxt["dayPlan"] = plan
+
+    # Restore touched weekdays before the clone scan, comparing normalized values (AIUndo Phase 1b).
+    week = dict(_obj(nxt.get("week")) or {})
+    restored_weekdays, skipped_weekdays = [], []
+    for key, diff in sorted(_week_diff(rec).items()):
+        if _week_slot(week.get(key)) == _week_slot(diff.get("after")):
+            if diff.get("before") is None:
+                week.pop(key, None)
+            else:
+                week[key] = copy.deepcopy(diff["before"])
+            restored_weekdays.append(int(key))
+        else:
+            skipped_weekdays.append(int(key))
+    if restored_weekdays:
+        nxt["week"] = week
 
     referenced = _referenced_routine_ids(nxt)
     routines = list(_arr(nxt.get("routines")) or [])
@@ -1961,8 +2425,19 @@ def undo_coach_batch(store, backup, folder: Path, *, token_id: str, today: str, 
     if len(routines) != len(_arr(nxt.get("routines")) or []):
         nxt["routines"] = routines
 
+    restored_nutrition_goals = False
+    skipped_nutrition_goals = False
+    ng_diff = rec.get("nutritionGoalsDiff")
+    if isinstance(ng_diff, dict):
+        if _eq(_g(nxt, "nutritionGoals"), ng_diff.get("after", _MISSING)):
+            # Write concrete `{}` when restoring an originally absent key so whole-key LWW propagates cleanly.
+            nxt["nutritionGoals"] = copy.deepcopy(ng_diff["before"]) if ng_diff.get("before") is not None else {}
+            restored_nutrition_goals = True
+        else:
+            skipped_nutrition_goals = True
+
     saved_rev = rev
-    if restored or len(routines) != len(_arr(state.get("routines")) or []):
+    if restored or restored_weekdays or len(routines) != len(_arr(state.get("routines")) or []) or restored_nutrition_goals:
         nxt["_ts"] = stamp_change(state, nxt, time.time() * 1000)
         saved_rev = _put(store, nxt, rev, state.get("_wid"))["_rev"]
         if backup is not None:
@@ -1971,5 +2446,15 @@ def undo_coach_batch(store, backup, folder: Path, *, token_id: str, today: str, 
         (Path(folder) / UNDO_FILE).unlink(missing_ok=True)
     except OSError:
         pass
-    return {"ok": True, "rev": saved_rev, "restoredDates": restored, "skippedDates": skipped,
-            "removedCloneIds": removed, "skippedCloneIds": kept}
+    return {
+        "ok": True,
+        "rev": saved_rev,
+        "restoredDates": restored,
+        "skippedDates": skipped,
+        "removedCloneIds": removed,
+        "skippedCloneIds": kept,
+        "restoredNutritionGoals": restored_nutrition_goals,
+        "skippedNutritionGoals": skipped_nutrition_goals,
+        "restoredWeekdays": restored_weekdays,
+        "skippedWeekdays": skipped_weekdays,
+    }

@@ -205,4 +205,107 @@ final class AIUndoTests: XCTestCase {
         root["workouts"] = .array([.object(["id": .string("w1"), "d": .string("2026-11-25"), "entries": .array([])])])
         XCTAssertEqual(AIUndo.status(of: record, in: root, today: "2026-11-25"), .blockedByLoggedWorkout)
     }
+
+    func testNutritionGoalsOnlyUndoAndManualEditSkip() {
+        let today = "2026-11-25"
+        let record = AIUndoRecord(
+            tokenId: "ng-tok",
+            acceptedAt: 10_000,
+            acceptedDay: today,
+            dayPlanDiffs: [:],
+            createdClones: [:],
+            nutritionGoalsDiff: NutritionGoalsUndoDiff(
+                before: .object(["kcal": .number(2500)]),
+                after: .object(["kcal": .number(2100), "protein": .number(160)])
+            )
+        )
+
+        // Active & logged workout on today do NOT block a nutrition-only Undo.
+        var root: Object = [
+            "active": .object(["d": .string(today)]),
+            "workouts": .array([.object(["id": .string("w1"), "d": .string(today), "entries": .array([])])]),
+            "nutritionGoals": .object(["kcal": .number(2100), "protein": .number(160)]),
+        ]
+        XCTAssertEqual(AIUndo.status(of: record, in: root, today: today), .available)
+
+        let restored = AIUndo.apply(record, to: &root, today: today)
+        XCTAssertEqual(restored.status, .available)
+        XCTAssertTrue(restored.restoredNutritionGoals)
+        XCTAssertFalse(restored.skippedNutritionGoals)
+        XCTAssertEqual(root["nutritionGoals"], .object(["kcal": .number(2500)]))
+
+        // Manual edit after AI apply causes Undo to skip nutritionGoals rather than clobbering user edit.
+        var editedRoot: Object = [
+            "nutritionGoals": .object(["kcal": .number(2250), "protein": .number(160)]),
+        ]
+        let skipped = AIUndo.apply(record, to: &editedRoot, today: today)
+        XCTAssertEqual(skipped.status, .available)
+        XCTAssertFalse(skipped.restoredNutritionGoals)
+        XCTAssertTrue(skipped.skippedNutritionGoals)
+        XCTAssertEqual(editedRoot["nutritionGoals"], .object(["kcal": .number(2250), "protein": .number(160)]))
+    }
+
+    func testAIUndoRecordBackwardCompatibleDecodeWithoutWeekDiff() throws {
+        // Legacy persisted record written before Phase 4 (no weekDiff / nutritionGoalsDiff keys).
+        let legacyJSON = """
+        {
+          "tokenId": "legacy-tok",
+          "acceptedAt": 123456,
+          "acceptedDay": "2026-11-25",
+          "dayPlanDiffs": {
+            "2026-11-26": { "before": null, "after": "rest" }
+          },
+          "createdClones": {}
+        }
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(AIUndoRecord.self, from: legacyJSON)
+        XCTAssertEqual(decoded.tokenId, "legacy-tok")
+        XCTAssertNil(decoded.weekDiff)
+        XCTAssertNil(decoded.nutritionGoalsDiff)
+        XCTAssertFalse(decoded.touchedWeek)
+        XCTAssertEqual(decoded.touchedWeekdays, [])
+    }
+
+    func testSetWeekScheduleUndoRestoresWeekdaysAndClearedOverridesWithoutBlockingUntouchedWorkouts() {
+        let today = "2026-11-25"
+        let record = AIUndoRecord(
+            tokenId: "week-tok",
+            acceptedAt: 20_000,
+            acceptedDay: today,
+            dayPlanDiffs: [
+                "2026-11-27": DayPlanDiff(before: .string("pull"), after: nil),
+            ],
+            createdClones: [:],
+            nutritionGoalsDiff: nil,
+            weekDiff: [
+                "1": DayPlanDiff(before: nil, after: .array([.string("push")])),
+                "3": DayPlanDiff(before: .array([.string("push")]), after: nil),
+                "4": DayPlanDiff(before: .array([.string("pull")]), after: .array([.string("legs")])),
+            ]
+        )
+
+        // Logged & active workouts on today (not in dayPlanDiffs) must NOT block weekly-schedule Undo.
+        var root: Object = [
+            "active": .object(["d": .string(today)]),
+            "workouts": .array([.object(["id": .string("w1"), "d": .string(today), "entries": .array([])])]),
+            "week": .object([
+                "1": .array([.string("push")]),
+                "4": .array([.string("custom-manual")]), // manually changed after AI edit -> must be skipped
+            ]),
+            "dayPlan": .object([:]),
+        ]
+
+        XCTAssertEqual(AIUndo.status(of: record, in: root, today: today), .available)
+        let outcome = AIUndo.apply(record, to: &root, today: today)
+        XCTAssertEqual(outcome.status, .available)
+        XCTAssertEqual(outcome.restoredDates, ["2026-11-27"])
+        XCTAssertEqual(outcome.restoredWeekdays, [1, 3])
+        XCTAssertEqual(outcome.skippedWeekdays, [4])
+
+        // Weekday 1 deleted (before was nil), weekday 3 restored, weekday 4 preserved manual edit, override restored.
+        XCTAssertNil(root["week"]?.object?["1"])
+        XCTAssertEqual(root["week"]?.object?["3"], .array([.string("push")]))
+        XCTAssertEqual(root["week"]?.object?["4"], .array([.string("custom-manual")]))
+        XCTAssertEqual(root["dayPlan"]?.object?["2026-11-27"], .string("pull"))
+    }
 }

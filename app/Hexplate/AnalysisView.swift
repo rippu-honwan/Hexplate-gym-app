@@ -191,13 +191,16 @@ struct AnalysisView: View {
     @ViewBuilder
     private func undoBanner(record: AIUndoRecord, status: AIUndo.Status) -> some View {
         let dayCount = record.touchedDates.count
+        let touchedNutrition = record.touchedNutritionGoals
+        let touchedWeek = record.touchedWeek
+        let weekCount = record.touchedWeekdays.count
         let depth = model.aiUndoStack.count
 
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: "arrow.uturn.backward.circle.fill")
                     .foregroundStyle(.tint)
-                Text("AI plan adjustment active")
+                Text(touchedNutrition && dayCount == 0 && !touchedWeek ? "AI nutrition adjustment active" : "AI plan adjustment active")
                     .font(.subheadline.weight(.semibold))
                 if depth > 1 {
                     Text("\(depth)")
@@ -213,11 +216,27 @@ struct AnalysisView: View {
 
             switch status {
             case .available:
-                Text(dayCount == 1
-                    ? String(localized: "1 day updated by AI Coach today.")
-                    : String(localized: "\(dayCount) days updated by AI Coach today."))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                Group {
+                    if touchedWeek && dayCount > 0 {
+                        Text(dayCount == 1
+                            ? "Weekly schedule and 1 day override updated by AI Coach today."
+                            : "Weekly schedule and \(dayCount) day overrides updated by AI Coach today.")
+                    } else if touchedWeek {
+                        Text(weekCount == 1
+                            ? "Weekly schedule (1 weekday) updated by AI Coach today."
+                            : "Weekly schedule (\(weekCount) weekdays) updated by AI Coach today.")
+                    } else if touchedNutrition && dayCount == 0 {
+                        Text("Daily nutrition goals updated by AI Coach today.")
+                    } else if touchedNutrition && dayCount > 0 {
+                        Text("Schedule and nutrition goals updated by AI Coach today.")
+                    } else if dayCount == 1 {
+                        Text("1 day updated by AI Coach today.")
+                    } else {
+                        Text("\(dayCount) days updated by AI Coach today.")
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
 
                 Button {
                     performUndo()
@@ -259,11 +278,18 @@ struct AnalysisView: View {
         do {
             guard let outcome = try model.undoLastAICoachChange() else { return }
             let skippedDays = outcome.skippedDates.count
+            let skippedWeekdays = outcome.skippedWeekdays.count
             let skippedClones = outcome.skippedCloneIds.count
-            if skippedDays > 0 {
+            if skippedWeekdays > 0 {
+                undoFeedback = skippedWeekdays == 1
+                    ? String(localized: "1 weekday was kept because it changed after the AI edit.")
+                    : String(localized: "\(skippedWeekdays) weekdays were kept because they changed after the AI edit.")
+            } else if skippedDays > 0 {
                 undoFeedback = skippedDays == 1
                     ? String(localized: "1 day was kept because it changed after the AI edit.")
                     : String(localized: "\(skippedDays) days were kept because they changed after the AI edit.")
+            } else if outcome.skippedNutritionGoals {
+                undoFeedback = String(localized: "Nutrition goals were kept because they changed after the AI edit.")
             } else if skippedClones > 0 {
                 undoFeedback = String(localized: "Restored your schedule; a modified AI workout copy was kept.")
             }

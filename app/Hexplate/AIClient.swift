@@ -54,6 +54,7 @@ final class AIClient {
 
     private let fakeCoachNoChange: Bool
     private let fakeCoachErrorOnce: Bool
+    private let fakeCoachWeekSchedule: Bool
     private var fakeCoachErrorConsumed = false
     #endif
 
@@ -85,9 +86,11 @@ final class AIClient {
         let fakeCoach = args.contains("-hexplate-fake-coach")
         let fakeCoachNoChg = args.contains("-hexplate-fake-coach-no-change")
         let fakeCoachErr = args.contains("-hexplate-fake-coach-error")
-        self.isFakeCoachMode = fakeCoach || fakeCoachNoChg || fakeCoachErr
+        let fakeCoachWeek = args.contains("-hexplate-fake-coach-week")
+        self.isFakeCoachMode = fakeCoach || fakeCoachNoChg || fakeCoachErr || fakeCoachWeek
         self.fakeCoachNoChange = fakeCoachNoChg
         self.fakeCoachErrorOnce = fakeCoachErr
+        self.fakeCoachWeekSchedule = fakeCoachWeek
         #endif
     }
 
@@ -231,7 +234,11 @@ final class AIClient {
                 fakeCoachErrorConsumed = true
                 throw AIWire.ErrorKind.networkLost
             }
-            let fakeData = try Self.fakeCoachResponseData(snapshot: snapshot, noChange: fakeCoachNoChange)
+            let fakeData = try Self.fakeCoachResponseData(
+                snapshot: snapshot,
+                noChange: fakeCoachNoChange,
+                weekSchedule: fakeCoachWeekSchedule
+            )
             return try AIWire.decodeCoachResponse(from: fakeData)
         }
         #endif
@@ -374,12 +381,53 @@ final class AIClient {
     }
 
     #if DEBUG
-    private static func fakeCoachResponseData(snapshot: CoachContext.Snapshot, noChange: Bool) throws -> Data {
+    private static func fakeCoachResponseData(
+        snapshot: CoachContext.Snapshot,
+        noChange: Bool,
+        weekSchedule: Bool = false
+    ) throws -> Data {
         if noChange {
             let payload: JSONValue = .object([
                 "answer": .string(String(localized: "Your current plan already balances fatigue well, so no safe schedule adjustment was applied.")),
                 "changes": .array([]),
                 "note": .string("no_valid_plan_change"),
+            ])
+            return try JSONEncoder().encode(payload)
+        }
+
+        if weekSchedule {
+            let routines = snapshot.routineAliases
+            guard snapshot.scheduleMode == "week", !routines.isEmpty else {
+                let payload: JSONValue = .object([
+                    "answer": .string(String(localized: "Switch to Fixed Week in Plan settings and add at least one routine before changing weekly training days.")),
+                    "changes": .array([]),
+                    "note": .null,
+                ])
+                return try JSONEncoder().encode(payload)
+            }
+            let r1 = routines[0].id
+            let r2 = routines.count > 1 ? routines[1].id : r1
+            let r3 = routines.count > 2 ? routines[2].id : r1
+            let r4 = routines.count > 3 ? routines[3].id : r2
+            let days: [JSONValue] = [
+                .object(["weekday": .number(1), "routineIds": .array([.string(r1)])]),
+                .object(["weekday": .number(2), "routineIds": .array([.string(r2)])]),
+                .object(["weekday": .number(3), "routineIds": .array([])]),
+                .object(["weekday": .number(4), "routineIds": .array([.string(r3)])]),
+                .object(["weekday": .number(5), "routineIds": .array([.string(r4)])]),
+                .object(["weekday": .number(6), "routineIds": .array([])]),
+                .object(["weekday": .number(0), "routineIds": .array([])]),
+            ]
+            let opObj: [String: JSONValue] = [
+                "type": .string("set_week_schedule"),
+                "days": .array(days),
+                "clearFutureOverrides": .bool(false),
+                "reason": .string(String(localized: "Moved training days to Monday, Tuesday, Thursday, and Friday.")),
+            ]
+            let payload: JSONValue = .object([
+                "answer": .string(String(localized: "I suggest updating your weekly schedule to train on Monday, Tuesday, Thursday, and Friday with rest days on Wednesday, Saturday, and Sunday.")),
+                "changes": .array([.object(opObj)]),
+                "note": .null,
             ])
             return try JSONEncoder().encode(payload)
         }
@@ -443,8 +491,8 @@ final class AIClient {
                 carbs: 62,
                 fat: 22,
                 items: [
-                    .init(name: "Grilled salmon", portion: "120 g fillet", kcal: 210, protein: 28, carbs: 2, fat: 12),
-                    .init(name: "Rice & sides", portion: "1 medium portion", kcal: 210, protein: 17, carbs: 60, fat: 10),
+                    .init(name: "Grilled salmon", portion: "120 g fillet", quantity: 1, unit: "fillet", kcal: 210, protein: 28, carbs: 2, fat: 12),
+                    .init(name: "Rice & sides", portion: "1 medium portion", quantity: nil, unit: nil, kcal: 210, protein: 17, carbs: 60, fat: 10),
                 ],
                 confidence: "low",
                 assumptions: "Sauce and cooking oil estimated visually; verify numbers before saving.",
@@ -459,12 +507,12 @@ final class AIClient {
             carbs: 68.5,
             fat: 19.1,
             items: [
-                .init(name: "Grilled chicken", portion: "150 g cooked", kcal: 280, protein: 38.0, carbs: 4.5, fat: 11.5),
-                .init(name: "Steamed rice", portion: "1 bowl (~200 g)", kcal: 290, protein: 5.7, carbs: 60.0, fat: 1.6),
-                .init(name: "Broccoli & sauce", portion: "80 g + 1 tbsp glaze", kcal: 70, protein: 2.5, carbs: 4.0, fat: 6.0),
+                .init(name: "Grilled chicken skewers", portion: "4 skewers (~150 g)", quantity: 4, unit: "pcs", kcal: 280, protein: 38.0, carbs: 4.5, fat: 11.5),
+                .init(name: "Steamed rice", portion: "1 bowl (~200 g)", quantity: 1, unit: "bowl", kcal: 290, protein: 5.7, carbs: 60.0, fat: 1.6),
+                .init(name: "Broccoli & sauce", portion: "80 g + 1 tbsp glaze", quantity: nil, unit: nil, kcal: 70, protein: 2.5, carbs: 4.0, fat: 6.0),
             ],
             confidence: "high",
-            assumptions: "Assumed standard medium rice bowl and light teriyaki glaze.",
+            assumptions: "Assumed 4 chicken skewers, standard medium rice bowl, and light teriyaki glaze.",
             plausibilityWarning: false,
             warnings: []
         )

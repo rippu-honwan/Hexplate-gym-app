@@ -86,7 +86,10 @@ final class CoachContextTests: XCTestCase {
         XCTAssertEqual(snap.today, today)
         XCTAssertEqual(snap.timezone, "Asia/Tokyo")
         XCTAssertEqual(snap.scheduleMode, "week")
-        XCTAssertEqual(snap.allowedOps, ["move_day", "skip", "swap_exercise", "set_sets", "add"])
+        XCTAssertEqual(snap.allowedOps, ["move_day", "skip", "swap_exercise", "set_sets", "add", "set_nutrition_goals", "set_week_schedule"])
+        XCTAssertEqual(snap.nutritionGoalsDigest, CoachContext.nutritionGoalsDigest(root))
+        XCTAssertEqual(CoachContext.nutritionGoalsDigest([:]), CoachContext.nutritionGoalsDigest(["nutritionGoals": .object([:])]))
+        XCTAssertNotEqual(CoachContext.nutritionGoalsDigest([:]), CoachContext.nutritionGoalsDigest(["nutritionGoals": .object(["kcal": .number(2200)])]))
         XCTAssertEqual(snap.plan.count, 15) // today ... today + 14d inclusive
         XCTAssertNil(snap.todayNutrition.external)
         XCTAssertEqual(snap.todayNutrition.hexplate.kcal, 600)
@@ -263,5 +266,91 @@ final class CoachContextTests: XCTestCase {
         root["active"] = .object(["d": .string(today)])
         let d2 = CoachContext.dayDigest(root, date: today, today: today)
         XCTAssertNotEqual(d0, d2)
+    }
+
+    func testExpandedContextWeekTemplateNutritionHistory7dBodyProfileAndBudget() throws {
+        let benchId = exerciseId { ($0.equipment == "barbell") && (catalog.primaryMuscle(of: $0) == "chest") }
+        let rowId = exerciseId { catalog.primaryMuscle(of: $0) == "upper-back" }
+        let today = "2026-11-26" // Thu
+        let root: Object = [
+            "unit": .string("kg"),
+            "weekStart": .number(1),
+            "bwGoal": .number(75.0),
+            "routines": .array([
+                .object(["id": .string("r-push"), "name": .string("Push"), "ex": .array([.object(["id": .string(benchId), "sets": .number(4), "reps": .number(8)])])]),
+                .object(["id": .string("r-pull"), "name": .string("Pull"), "ex": .array([.object(["id": .string(rowId), "sets": .number(4), "reps": .number(10)])])]),
+            ]),
+            "week": .object([
+                "1": .string("r-push"), // legacy single string
+                "2": .array([.string("r-pull")]),
+                "3": .array([]), // empty list normalizes identically to missing
+            ]),
+            "bodyweight": .array([
+                .object(["d": .string("2026-11-01"), "w": .number(79.5), "t": .number(1000)]),
+                .object(["d": .string("2026-11-25"), "w": .number(77.2), "t": .number(2000)]),
+            ]),
+            "measurements": .array([
+                .object([
+                    "d": .string("2026-11-20"),
+                    "bodyFat": .number(16.4),
+                    "other": .array([.object(["id": .string("scale-muscleMass"), "value": .number(61.3)])]),
+                    "note": .string("Private note must never leak"),
+                ]),
+            ]),
+            "meals": .object([
+                // Two logged days within last 7 days (2026-11-20..2026-11-26) + one deleted + one older
+                "m1": .object(["id": .string("m1"), "date": .string("2026-11-25"), "name": .string("Meal A"), "kcal": .number(1800), "protein": .number(140), "carbs": .number(180), "fat": .number(50), "_ts": .number(100)]),
+                "m2": .object(["id": .string("m2"), "date": .string("2026-11-26"), "name": .string("Meal B"), "kcal": .number(2200), "protein": .number(160), "carbs": .number(220), "fat": .number(70), "_ts": .number(200)]),
+                "m3": .object(["id": .string("m3"), "date": .string("2026-11-24"), "name": .string("Deleted"), "kcal": .number(5000), "deleted": .bool(true), "_ts": .number(300)]),
+                "m4": .object(["id": .string("m4"), "date": .string("2026-11-10"), "name": .string("Old"), "kcal": .number(4000), "_ts": .number(50)]),
+            ]),
+        ]
+
+        let snap = CoachContext.build(
+            root: root, today: today, timezone: "Asia/Tokyo",
+            readiness: nil, readinessSignals: nil, liveExternalNutrition: nil, catalog: catalog
+        )
+
+        // weekStart & 7 ordered weekTemplate entries with weekday names and aliases
+        XCTAssertEqual(snap.weekStart, 1)
+        let wt = try XCTUnwrap(snap.weekTemplate)
+        XCTAssertEqual(wt.count, 7)
+        XCTAssertEqual(wt.map(\.weekdayName), ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"])
+        XCTAssertEqual(wt[1].routineAliases, ["R1"])
+        XCTAssertEqual(wt[2].routineAliases, ["R2"])
+        XCTAssertEqual(wt[3].routineAliases, [])
+
+        // weekDigest normalizes missing key, [], legacy string, and 1-element array identically.
+        let normalizedEquiv: Object = [
+            "week": .object([
+                "1": .array([.string("r-push")]),
+                "2": .string("r-pull"),
+            ]),
+        ]
+        XCTAssertEqual(CoachContext.weekDigest(root), CoachContext.weekDigest(normalizedEquiv))
+        XCTAssertEqual(CoachContext.weekDigest(root), "be5f4ca681955243") // cross-language parity with Python coach_web.week_digest
+        XCTAssertEqual(snap.weekDigest, CoachContext.weekDigest(root))
+
+        // nutritionHistory7d averages strictly over the 2 logged days (NOT divided by 7).
+        let nh = try XCTUnwrap(snap.nutritionHistory7d)
+        XCTAssertEqual(nh.daysLogged, 2)
+        XCTAssertEqual(nh.avgKcal, 2000)
+        XCTAssertEqual(nh.avgProtein, 150)
+        XCTAssertEqual(nh.avgCarbs, 200)
+        XCTAssertEqual(nh.avgFat, 60)
+
+        // bodyProfile is numeric-only (zero dates, notes, or photo IDs).
+        let bp = try XCTUnwrap(snap.bodyProfile)
+        XCTAssertEqual(bp.latestWeightKg, 77.2)
+        XCTAssertEqual(bp.weightDelta30dKg, -2.3)
+        XCTAssertEqual(bp.weightGoalKg, 75.0)
+        XCTAssertEqual(bp.latestBodyFatPct, 16.4)
+        XCTAssertEqual(bp.latestMuscleMassKg, 61.3)
+
+        // N2: serialized JSON context stays comfortably bounded and leaks no measurement notes.
+        let encoded = try snap.encodedJSON()
+        let text = try XCTUnwrap(String(data: encoded, encoding: .utf8))
+        XCTAssertLessThan(encoded.count, 28_000)
+        XCTAssertFalse(text.contains("Private note must never leak"))
     }
 }

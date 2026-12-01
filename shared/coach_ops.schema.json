@@ -12,7 +12,9 @@
       { "$ref": "#/$defs/skip" },
       { "$ref": "#/$defs/swap_exercise" },
       { "$ref": "#/$defs/set_sets" },
-      { "$ref": "#/$defs/add" }
+      { "$ref": "#/$defs/add" },
+      { "$ref": "#/$defs/set_nutrition_goals" },
+      { "$ref": "#/$defs/set_week_schedule" }
     ]
   },
   "$defs": {
@@ -111,6 +113,62 @@
         "sets": { "$ref": "#/$defs/sets" },
         "reps": { "$ref": "#/$defs/reps" },
         "slotIndex": { "$ref": "#/$defs/slotIndex" },
+        "reason": { "$ref": "#/$defs/reason" }
+      }
+    },
+    "nutritionGoalField": {
+      "type": "string",
+      "enum": ["kcal", "protein", "carbs", "fat", "proteinPerKg"]
+    },
+    "set_nutrition_goals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "set_nutrition_goals" },
+        "kcal": { "type": "integer", "minimum": 800, "maximum": 10000 },
+        "protein": { "type": "integer", "minimum": 20, "maximum": 500 },
+        "carbs": { "type": "integer", "minimum": 10, "maximum": 1500 },
+        "fat": { "type": "integer", "minimum": 10, "maximum": 400 },
+        "proteinPerKg": { "type": "number", "minimum": 0.5, "maximum": 4.0 },
+        "clear": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/nutritionGoalField" }
+        },
+        "reason": { "$ref": "#/$defs/reason" }
+      }
+    },
+    "weekScheduleDay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["weekday", "routineIds"],
+      "properties": {
+        "weekday": { "type": "integer", "minimum": 0, "maximum": 6 },
+        "routineIds": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 2,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/entityId" }
+        }
+      }
+    },
+    "set_week_schedule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "days"],
+      "properties": {
+        "type": { "const": "set_week_schedule" },
+        "days": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 7,
+          "items": { "$ref": "#/$defs/weekScheduleDay" }
+        },
+        "clearFutureOverrides": { "type": "boolean" },
         "reason": { "$ref": "#/$defs/reason" }
       }
     }

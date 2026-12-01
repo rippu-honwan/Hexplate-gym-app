@@ -1332,3 +1332,77 @@
 "Re-estimate with note" = "補充說明並重新估算";
 "Try again in %lld s." = "請於 %lld 秒後再試。";
 "Include or exclude items to recalculate totals." = "勾選或取消項目可自動重新計算總量。";
+
+/* AI Coach daily nutrition goal adjustments */
+"Set my daily nutrition goals" = "設定我的每日營養目標";
+"Your schedule and nutrition goals are never changed automatically — every suggested adjustment is verified on this device and requires your approval." = "系統絕不會自動修改課表或營養目標——所有建議調整都會先在本機驗證，經你確認後才會套用。";
+"Proposed changes" = "建議調整";
+"Proposed nutrition goal changes" = "建議的營養目標調整";
+"Daily nutrition goals" = "每日營養目標";
+"%@ (Auto)" = "%@（自動）";
+"AI nutrition adjustment active" = "AI 營養目標調整生效中";
+"Daily nutrition goals updated by AI Coach today." = "AI 教練今日已更新每日營養目標。";
+"Schedule and nutrition goals updated by AI Coach today." = "AI 教練今日已更新課表與每日營養目標。";
+"Nutrition goals were kept because they changed after the AI edit." = "每日營養目標因在 AI 調整後被手動修改而予以保留。";
+
+/* Apple Watch link status & diagnostics */
+"Apple Watch" = "Apple Watch";
+"Not paired" = "未配對";
+"Not installed" = "未安裝";
+"Yes" = "是";
+"No" = "否";
+"Paired" = "已配對";
+"Watch app installed" = "已安裝 Watch App";
+"Reachable" = "可連線";
+"Watch Apple Health" = "Watch Apple 健康";
+"Watch version" = "Watch 版本";
+"Last update" = "最後更新";
+"Denied" = "已拒絕";
+"Unknown" = "未知";
+"Diagnostics" = "診斷紀錄";
+"Share Watch Link Log" = "分享手錶連線日誌";
+"Turn on Apple Health on the Watch to open it automatically" = "請在手錶上開啟 Apple 健康，才能自動打開手錶 App";
+"Enable Apple Health on iPhone, then open Hexplate on Apple Watch once to grant Health access." = "請先在 iPhone 上開啟 Apple 健康，再打開一次 Apple Watch 上的 Hexplate 以授予健康權限。";
+"Records Watch connection and launch events for troubleshooting." = "記錄手錶連線與啟動事件以協助排錯。";
+"Records Watch connection and launch events for troubleshooting. (%lld lines)" = "記錄手錶連線與啟動事件以協助排錯。（共 %lld 行）";
+
+/* Meal quantity adjustment, starring & history reuse */
+"Recalculate from items" = "依食材重新計算";
+"Totals were edited manually. Tap Recalculate from items to re-sum from item quantities." = "總營養已手動修改。點擊「依食材重新計算」可依各項食材數量重新加總。";
+"Adjust item quantities to recalculate totals. Set to 0 to exclude an item." = "調整食材數量會自動重新計算總量；設為 0 可排除該項目。";
+"0 (Excluded)" = "0（已排除）";
+"Optional note" = "備註（選填）";
+"Star meal" = "加星標記餐點";
+"Remove star" = "取消星號標記";
+"Star" = "加星";
+"Unstar" = "取消加星";
+"Starred" = "已加星";
+"Recent" = "最近";
+"Reuse meal" = "重用餐點";
+"Search meals" = "搜尋餐點";
+"Edit before saving" = "儲存前編輯";
+"No starred meals" = "尚無已加星餐點";
+"Star any logged meal to reuse it in one tap without AI." = "為已記錄的餐點加上星號，即可一鍵重用，無需再次呼叫 AI。";
+"No recent meals" = "尚無最近餐點";
+"Meals you log will appear here for quick reuse." = "你記錄過的餐點會顯示在這裡，方便快速重用。";
+"Tap a meal to log it again without calling AI. Stars live on the logged meal." = "點擊餐點即可直接重新記錄（無需呼叫 AI）。星號儲存在該筆餐點紀錄上。";
+"Starred for quick reuse. Stars live on this logged meal, so deleting it removes the star." = "已加星方便快速重用。星號儲存在這筆餐點紀錄上，刪除紀錄會一併移除星號。";
+
+/* Opt-in server meal photo sync */
+"Upload meal photos to server" = "將餐點照片同步至伺服器";
+"Off: a sync only works out what it would change and writes it to sync-log.txt. Watch motion files are sent either way. Meal photo sync is off by default; when enabled, saved meal photos are uploaded to your server and included in server backups for the web dashboard." = "關閉時僅試算同步差異並寫入 sync-log.txt（手錶動作檔仍會傳送）。餐點照片同步預設關閉；開啟後會將已儲存的餐點照片上傳至伺服器並納入備份，以供網頁儀表板檢視。";
+
+
+/* AI Coach weekly schedule adjustments */
+"Change my weekly training days" = "調整我的每週訓練日";
+"Proposed weekly schedule changes" = "建議的每週課表調整";
+"Weekly schedule" = "每週課表";
+"When you ask AI Coach, your question, earlier messages from this chat, weekly schedule, 15-day workout plan, 14-day workout summary, readiness signals, nutrition totals and 7-day average, numeric body metrics, and routine and exercise names in that context are sent to your Hexplate server and forwarded to its configured AI provider." = "當你向 AI 教練提問時，你的問題、本次對話先前訊息、每週課表、15 天訓練計畫、近 14 天訓練摘要、準備度訊號、營養攝取與近 7 天平均、體重與體組成數值，以及相關課表與動作名稱，會傳送至你的 Hexplate 伺服器並轉發給已設定的 AI 服務供應商。";
+"Clears 1 upcoming single-day override so the new weekly schedule applies." = "將清除 1 筆未來的單日覆寫，讓新的每週課表立即生效。";
+"Clears %lld upcoming single-day overrides so the new weekly schedule applies." = "將清除 %lld 筆未來的單日覆寫，讓新的每週課表立即生效。";
+"Weekly schedule and 1 day override updated by AI Coach today." = "AI 教練今日已更新每週課表與 1 筆單日覆寫。";
+"Weekly schedule and %lld day overrides updated by AI Coach today." = "AI 教練今日已更新每週課表與 %lld 筆單日覆寫。";
+"Weekly schedule (1 weekday) updated by AI Coach today." = "AI 教練今日已更新每週課表（1 個星期日序）。";
+"Weekly schedule (%lld weekdays) updated by AI Coach today." = "AI 教練今日已更新每週課表（%lld 個星期日序）。";
+"1 weekday was kept because it changed after the AI edit." = "有 1 個星期的排程在 AI 調整後被手動修改，已予以保留。";
+"%lld weekdays were kept because they changed after the AI edit." = "有 %lld 個星期的排程在 AI 調整後被手動修改，已予以保留。";

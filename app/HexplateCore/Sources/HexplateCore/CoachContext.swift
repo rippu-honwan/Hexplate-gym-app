@@ -9,6 +9,9 @@ public enum CoachContext {
     public static let planWindowDays = 14
     public static let recentWorkoutDays = 14
     public static let maxCandidateExercises = 30
+    public static let nutritionGoalsDigestKey = "nutritionGoals"
+    /// `expectedDigests` key guarding the recurring weekly template (`root["week"]`).
+    public static let weekDigestKey = "week"
 
     private static let syncMetaKeys: Set<String> = ["_ts", "_f", "_u"]
 
@@ -188,12 +191,65 @@ public enum CoachContext {
         public let paused: Bool
     }
 
+    public struct WeekTemplateDay: Codable, Equatable, Sendable {
+        public let weekday: Int
+        public let weekdayName: String
+        public let routineAliases: [String]
+
+        public init(weekday: Int, weekdayName: String, routineAliases: [String]) {
+            self.weekday = weekday
+            self.weekdayName = weekdayName
+            self.routineAliases = routineAliases
+        }
+    }
+
+    public struct NutritionHistory7d: Codable, Equatable, Sendable {
+        public let daysLogged: Int
+        public let avgKcal: Double
+        public let avgProtein: Double
+        public let avgCarbs: Double
+        public let avgFat: Double
+
+        public init(daysLogged: Int, avgKcal: Double, avgProtein: Double, avgCarbs: Double, avgFat: Double) {
+            self.daysLogged = daysLogged
+            self.avgKcal = avgKcal
+            self.avgProtein = avgProtein
+            self.avgCarbs = avgCarbs
+            self.avgFat = avgFat
+        }
+    }
+
+    /// Numeric-only body composition summary sent to AI Coach (never includes dates, notes, or photo IDs).
+    public struct BodyProfileSnapshot: Codable, Equatable, Sendable {
+        public let latestWeightKg: Double?
+        public let weightDelta30dKg: Double?
+        public let weightGoalKg: Double?
+        public let latestBodyFatPct: Double?
+        public let latestMuscleMassKg: Double?
+
+        public init(
+            latestWeightKg: Double?,
+            weightDelta30dKg: Double?,
+            weightGoalKg: Double?,
+            latestBodyFatPct: Double?,
+            latestMuscleMassKg: Double?
+        ) {
+            self.latestWeightKg = latestWeightKg
+            self.weightDelta30dKg = weightDelta30dKg
+            self.weightGoalKg = weightGoalKg
+            self.latestBodyFatPct = latestBodyFatPct
+            self.latestMuscleMassKg = latestMuscleMassKg
+        }
+    }
+
     public struct Snapshot: Codable, Equatable, Sendable {
         public let today: String
         public let timezone: String
         public let unit: String
         public let scheduleMode: String
         public let allowedOps: [String]
+        public let weekStart: Int?
+        public let weekTemplate: [WeekTemplateDay]?
         public let rotationOnDate: String?
         public let rotationNote: String?
         public let activeProgramme: ProgrammeSummary?
@@ -201,9 +257,60 @@ public enum CoachContext {
         public let recovery: RecoverySummary
         public let readiness: ReadinessSnapshot?
         public let todayNutrition: NutritionSnapshot
+        public let nutritionHistory7d: NutritionHistory7d?
+        public let bodyProfile: BodyProfileSnapshot?
+        public let nutritionGoalsDigest: String?
+        /// `weekDigest(root)` at build time; optional so snapshots encoded before Phase 4 still decode.
+        public let weekDigest: String?
         public let plan: [DayPlanEntry]
         public let routineAliases: [RoutineAlias]
         public let exerciseAliases: [ExerciseAlias]
+
+        public init(
+            today: String,
+            timezone: String,
+            unit: String,
+            scheduleMode: String,
+            allowedOps: [String],
+            rotationOnDate: String?,
+            rotationNote: String?,
+            activeProgramme: ProgrammeSummary?,
+            recentWorkouts: [WorkoutSummary],
+            recovery: RecoverySummary,
+            readiness: ReadinessSnapshot?,
+            todayNutrition: NutritionSnapshot,
+            plan: [DayPlanEntry],
+            routineAliases: [RoutineAlias],
+            exerciseAliases: [ExerciseAlias],
+            nutritionGoalsDigest: String? = nil,
+            weekDigest: String? = nil,
+            weekStart: Int? = nil,
+            weekTemplate: [WeekTemplateDay]? = nil,
+            nutritionHistory7d: NutritionHistory7d? = nil,
+            bodyProfile: BodyProfileSnapshot? = nil
+        ) {
+            self.today = today
+            self.timezone = timezone
+            self.unit = unit
+            self.scheduleMode = scheduleMode
+            self.allowedOps = allowedOps
+            self.weekStart = weekStart
+            self.weekTemplate = weekTemplate
+            self.rotationOnDate = rotationOnDate
+            self.rotationNote = rotationNote
+            self.activeProgramme = activeProgramme
+            self.recentWorkouts = recentWorkouts
+            self.recovery = recovery
+            self.readiness = readiness
+            self.todayNutrition = todayNutrition
+            self.nutritionHistory7d = nutritionHistory7d
+            self.bodyProfile = bodyProfile
+            self.nutritionGoalsDigest = nutritionGoalsDigest
+            self.weekDigest = weekDigest
+            self.plan = plan
+            self.routineAliases = routineAliases
+            self.exerciseAliases = exerciseAliases
+        }
 
         public var aliasToRoutineId: [String: String] {
             Dictionary(uniqueKeysWithValues: routineAliases.map { ($0.alias, $0.id) })
@@ -312,6 +419,47 @@ public enum CoachContext {
         return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Deterministic 16-hex-char SHA-256 digest of the stored `nutritionGoals` overrides.
+    /// Absent `nutritionGoals` and empty `{}` produce the same digest.
+    public nonisolated static func nutritionGoalsDigest(_ root: Object) -> String {
+        let g = Nutrition.goals(root)
+        let payload = JSONValue.object([
+            "carbs": g.carbs.map(JSONValue.number) ?? .null,
+            "fat": g.fat.map(JSONValue.number) ?? .null,
+            "kcal": g.kcal.map(JSONValue.number) ?? .null,
+            "protein": g.protein.map(JSONValue.number) ?? .null,
+            "proteinPerKg": g.proteinPerKg.map(JSONValue.number) ?? .null,
+        ])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let bytes = (try? encoder.encode(payload)) ?? Data()
+        let digest = SHA256.hash(data: bytes)
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The weekly template as seven normalized routine-id lists keyed `"0"` (Sunday) ... `"6"`.
+    /// A missing key, `[]`, and `""` all read as `[]`; a legacy single string `"r1"` reads as `["r1"]`.
+    /// Mirrors `coach_web.normalized_week_slots` exactly.
+    public nonisolated static func normalizedWeekSlots(_ root: Object) -> [String: [String]] {
+        let week = root["week"]?.object ?? [:]
+        var out: [String: [String]] = [:]
+        for wd in 0...6 {
+            out[String(wd)] = AIUndo.normalizedWeekSlot(week[String(wd)])
+        }
+        return out
+    }
+
+    /// Deterministic 16-hex-char SHA-256 digest of the normalized weekly template.
+    public nonisolated static func weekDigest(_ root: Object) -> String {
+        let slots = normalizedWeekSlots(root)
+        let payload = JSONValue.object(slots.mapValues { .array($0.map(JSONValue.string)) })
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let bytes = (try? encoder.encode(payload)) ?? Data()
+        let digest = SHA256.hash(data: bytes)
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
     /// Evaluates the lock status of `date` in `root` using strict precedence `active > logged > multi > orphan`.
     public nonisolated static func lockReason(_ root: Object, on date: String, today: String) -> LockReason? {
         if root["active"]?.object?["d"] == .string(date) { return .active }
@@ -350,8 +498,8 @@ public enum CoachContext {
         let settings = ProfileSettings(root)
         let scheduleMode = Schedule.scheduleMode(root)
         let allowedOps = scheduleMode == "rotation"
-            ? ["skip", "swap_exercise", "set_sets", "add"]
-            : ["move_day", "skip", "swap_exercise", "set_sets", "add"]
+            ? ["skip", "swap_exercise", "set_sets", "add", "set_nutrition_goals"]
+            : ["move_day", "skip", "swap_exercise", "set_sets", "add", "set_nutrition_goals", "set_week_schedule"]
 
         let allRoutines = (root["routines"]?.arrayValue ?? []).compactMap(\.object)
         let routinesById = Dictionary(allRoutines.compactMap { r in
@@ -685,6 +833,78 @@ public enum CoachContext {
             )
         )
 
+        // 11. Recurring weekly template (alias-only) and weekStart.
+        let weekStart = Schedule.weekStart(root)
+        let normalizedWeek = normalizedWeekSlots(root)
+        let weekTemplate: [WeekTemplateDay] = (0...6).map { wd in
+            let aliases = (normalizedWeek[String(wd)] ?? []).compactMap { rid -> String? in
+                let canonical = Schedule.canonical(root, rid)
+                return routineIdToAlias[canonical]
+            }
+            return WeekTemplateDay(weekday: wd, weekdayName: weekdayNames[wd], routineAliases: aliases)
+        }
+
+        // 12. 7-day nutrition history averaged strictly over logged days (>= 1 live meal).
+        let nutritionHistory7d: NutritionHistory7d? = {
+            let startDay = Day.adding(-6, to: today) ?? today
+            let recentMeals = Nutrition.meals(root, from: startDay, to: today)
+            var byDay: [String: Nutrition.Macros] = [:]
+            for meal in recentMeals {
+                let cur = byDay[meal.date] ?? .zero
+                byDay[meal.date] = cur + Nutrition.Macros(
+                    kcal: Nutrition.positive(meal.kcal) ?? 0,
+                    protein: Nutrition.positive(meal.protein) ?? 0,
+                    carbs: Nutrition.positive(meal.carbs) ?? 0,
+                    fat: Nutrition.positive(meal.fat) ?? 0
+                )
+            }
+            guard !byDay.isEmpty else { return nil }
+            let count = Double(byDay.count)
+            let sum = byDay.values.reduce(.zero, +)
+            return NutritionHistory7d(
+                daysLogged: byDay.count,
+                avgKcal: (sum.kcal / count).rounded(),
+                avgProtein: ((sum.protein / count) * 10).rounded() / 10,
+                avgCarbs: ((sum.carbs / count) * 10).rounded() / 10,
+                avgFat: ((sum.fat / count) * 10).rounded() / 10
+            )
+        }()
+
+        // 13. Numeric-only body profile (zero dates, notes, or photo IDs).
+        let bodyProfile: BodyProfileSnapshot? = {
+            let toKg: (Double) -> Double = settings.unit == "lb" ? { $0 * 0.45359237 } : { $0 }
+            let round1: (Double) -> Double = { ($0 * 10).rounded() / 10 }
+            let weights = BodyData.weights(root).filter { $0.day <= today && $0.weight > 0 }
+            let latestWeightKg = weights.last.map { round1(toKg($0.weight)) }
+            let weightDelta30dKg: Double? = {
+                let cutoff = Day.adding(-30, to: today) ?? today
+                let inWindow = weights.filter { $0.day >= cutoff }
+                guard inWindow.count >= 2, let first = inWindow.first, let last = inWindow.last else { return nil }
+                return round1(toKg(last.weight) - toKg(first.weight))
+            }()
+            let weightGoalKg: Double? = {
+                guard let rawGoal = root["bwGoal"]?.numberValue, rawGoal.isFinite, rawGoal > 0 else { return nil }
+                return round1(toKg(rawGoal))
+            }()
+            let scans = BodyData.scanHistory(root).filter { $0.day <= today }
+            let latestBodyFatPct = scans.last(where: { ($0.bodyFat ?? 0) > 0 })?.bodyFat.map(round1)
+            let latestMuscleMassKg = scans
+                .last(where: { ($0.muscleMass ?? $0.skeletalMuscle ?? 0) > 0 })
+                .flatMap { $0.muscleMass ?? $0.skeletalMuscle }
+                .map(round1)
+            guard latestWeightKg != nil || weightDelta30dKg != nil || weightGoalKg != nil
+                || latestBodyFatPct != nil || latestMuscleMassKg != nil else {
+                return nil
+            }
+            return BodyProfileSnapshot(
+                latestWeightKg: latestWeightKg,
+                weightDelta30dKg: weightDelta30dKg,
+                weightGoalKg: weightGoalKg,
+                latestBodyFatPct: latestBodyFatPct,
+                latestMuscleMassKg: latestMuscleMassKg
+            )
+        }()
+
         return Snapshot(
             today: today,
             timezone: timezone,
@@ -700,7 +920,13 @@ public enum CoachContext {
             todayNutrition: nutritionSnapshot,
             plan: plan,
             routineAliases: routineAliases,
-            exerciseAliases: exerciseAliases
+            exerciseAliases: exerciseAliases,
+            nutritionGoalsDigest: nutritionGoalsDigest(root),
+            weekDigest: weekDigest(root),
+            weekStart: weekStart,
+            weekTemplate: weekTemplate,
+            nutritionHistory7d: nutritionHistory7d,
+            bodyProfile: bodyProfile
         )
     }
 }

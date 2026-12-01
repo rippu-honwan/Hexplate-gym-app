@@ -94,8 +94,14 @@ final class CoachChatStore {
                 messages[idx].proposal = proposal
                 continue
             }
-            let drifted = proposal.preview.expectedDigests.contains { date, digest in
-                CoachContext.dayDigest(root, date: date, today: today) != digest
+            let drifted = proposal.preview.expectedDigests.contains { key, digest in
+                if key == CoachContext.nutritionGoalsDigestKey {
+                    return CoachContext.nutritionGoalsDigest(root) != digest
+                }
+                if key == CoachContext.weekDigestKey {
+                    return CoachContext.weekDigest(root) != digest
+                }
+                return CoachContext.dayDigest(root, date: key, today: today) != digest
             }
             if drifted {
                 proposal.status = .stale
@@ -440,11 +446,16 @@ struct CoachSheet: View {
     @FocusState private var composerFocused: Bool
 
     private var quickPrompts: [String] {
-        [
+        var prompts = [
             String(localized: "I skipped yesterday"),
             String(localized: "Arms are tired, no arms today"),
             String(localized: "Short on time"),
+            String(localized: "Set my daily nutrition goals"),
         ]
+        if Schedule.scheduleMode(model.root) == "week" {
+            prompts.append(String(localized: "Change my weekly training days"))
+        }
+        return prompts
     }
 
     var body: some View {
@@ -491,10 +502,10 @@ struct CoachSheet: View {
                 Label {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("AI Coach privacy").font(.headline)
-                        Text("When you ask AI Coach, your question, earlier messages from this chat, 15-day workout plan, 14-day workout summary, readiness signals, today’s nutrition totals, and routine and exercise names in that context are sent to your Hexplate server and forwarded to its configured AI provider.")
+                        Text("When you ask AI Coach, your question, earlier messages from this chat, weekly schedule, 15-day workout plan, 14-day workout summary, readiness signals, nutrition totals and 7-day average, numeric body metrics, and routine and exercise names in that context are sent to your Hexplate server and forwarded to its configured AI provider.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                        Text("Your schedule is never changed automatically — every suggested adjustment is verified on this device and requires your approval.")
+                        Text("Your schedule and nutrition goals are never changed automatically — every suggested adjustment is verified on this device and requires your approval.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -736,17 +747,39 @@ struct CoachSheet: View {
 
     @ViewBuilder
     private func proposalCard(messageId: UUID, proposal: CoachChatStore.ProposalState) -> some View {
+        let hasSchedule = !proposal.preview.dayDiffs.isEmpty
+        let hasNutrition = proposal.preview.nutritionGoalsDiff != nil
+        let weekDiff = proposal.preview.weekScheduleDiff
+        let hasWeek = weekDiff != nil && (!(weekDiff?.days.isEmpty ?? true) || !(weekDiff?.clearedOverrideDates.isEmpty ?? true))
+        let headerTitle: LocalizedStringKey = switch (hasWeek, hasSchedule, hasNutrition) {
+        case (true, _, _): "Proposed weekly schedule changes"
+        case (false, true, true): "Proposed changes"
+        case (false, false, true): "Proposed nutrition goal changes"
+        default: "Proposed schedule changes"
+        }
+
         VStack(alignment: .leading, spacing: 10) {
-            Text("Proposed schedule changes")
+            Text(headerTitle)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
 
-            ForEach(proposal.preview.dayDiffs) { diff in
-                CoachDayDiffCard(diff: diff, snapshot: proposal.snapshot)
-                if diff.id != proposal.preview.dayDiffs.last?.id {
+            if let weekDiff, hasWeek {
+                CoachWeekScheduleDiffCard(diff: weekDiff, snapshot: proposal.snapshot)
+                if hasSchedule || hasNutrition {
                     Divider()
                 }
+            }
+
+            ForEach(proposal.preview.dayDiffs) { diff in
+                CoachDayDiffCard(diff: diff, snapshot: proposal.snapshot)
+                if diff.id != proposal.preview.dayDiffs.last?.id || hasNutrition {
+                    Divider()
+                }
+            }
+
+            if let ngDiff = proposal.preview.nutritionGoalsDiff {
+                CoachNutritionGoalsDiffCard(diff: ngDiff)
             }
 
             if let errMsg = proposal.errorMessage {
@@ -1111,5 +1144,205 @@ private struct CoachDayDiffCard: View {
             }
             .padding(.leading, 4)
         }
+    }
+}
+
+// MARK: - Before / After Daily Nutrition Goals Diff Card
+
+private struct CoachNutritionGoalsDiffCard: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    let diff: CoachOps.NutritionGoalsDiff
+
+    private struct FieldRow: Identifiable {
+        let id: String
+        let title: LocalizedStringKey
+        let before: String
+        let after: String
+    }
+
+    private func formatKcal(_ v: Double?) -> String {
+        guard let v else { return String(localized: "Not set") }
+        return "\(Format.number(v, decimals: 0)) kcal"
+    }
+
+    private func formatGrams(_ v: Double?, auto: Bool = false) -> String {
+        guard let v else { return String(localized: "Not set") }
+        let base = "\(Format.number(v, decimals: 0)) g"
+        return auto ? String(localized: "\(base) (Auto)") : base
+    }
+
+    private func formatPerKg(_ v: Double) -> String {
+        "\(Format.number(v, decimals: 1)) g/kg"
+    }
+
+    private var rows: [FieldRow] {
+        var out: [FieldRow] = []
+        let b = diff.before
+        let a = diff.after
+        if b.kcal != a.kcal {
+            out.append(FieldRow(id: "kcal", title: "Calories", before: formatKcal(b.kcal), after: formatKcal(a.kcal)))
+        }
+        if b.protein != a.protein || b.proteinIsDerived != a.proteinIsDerived || b.stored.protein != a.stored.protein {
+            out.append(FieldRow(
+                id: "protein",
+                title: "Protein",
+                before: formatGrams(b.protein, auto: b.proteinIsDerived),
+                after: formatGrams(a.protein, auto: a.proteinIsDerived)
+            ))
+        }
+        if abs(b.proteinPerKg - a.proteinPerKg) >= 0.001 {
+            out.append(FieldRow(
+                id: "proteinPerKg",
+                title: "Protein per kg",
+                before: formatPerKg(b.proteinPerKg),
+                after: formatPerKg(a.proteinPerKg)
+            ))
+        }
+        if b.carbs != a.carbs {
+            out.append(FieldRow(id: "carbs", title: "Carbs", before: formatGrams(b.carbs), after: formatGrams(a.carbs)))
+        }
+        if b.fat != a.fat {
+            out.append(FieldRow(id: "fat", title: "Fat", before: formatGrams(b.fat), after: formatGrams(a.fat)))
+        }
+        return out
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Daily nutrition goals", systemImage: "fork.knife")
+                .font(.subheadline.weight(.semibold))
+
+            ForEach(rows) { row in
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.title)
+                            .font(.footnote.weight(.medium))
+                        Text(row.before)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .strikethrough()
+                            .monospacedDigit()
+                        Label(row.after, systemImage: "arrow.down")
+                            .font(.footnote.weight(.semibold))
+                            .monospacedDigit()
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(row.title)
+                            .font(.footnote.weight(.medium))
+                        Spacer(minLength: 8)
+                        Text(row.before)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .strikethrough()
+                            .monospacedDigit()
+                        Image(systemName: "arrow.right")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text(row.after)
+                            .font(.footnote.weight(.semibold))
+                            .monospacedDigit()
+                    }
+                }
+            }
+
+            ForEach(diff.reasons, id: \.self) { reason in
+                Text(verbatim: reason)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+// MARK: - Before / After Weekly Schedule Diff Card
+
+private struct CoachWeekScheduleDiffCard: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    let diff: CoachOps.WeekScheduleDiff
+    let snapshot: CoachContext.Snapshot
+
+    private func weekdayTitle(_ weekday: Int) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.locale = Theme.locale
+        let symbols = cal.shortWeekdaySymbols
+        let idx = max(0, min(6, weekday))
+        return symbols.indices.contains(idx) ? symbols[idx] : PlanContent.weekdayName(idx)
+    }
+
+    private func routinesLabel(_ ids: [String]) -> String {
+        guard !ids.isEmpty else { return String(localized: "Rest day") }
+        return ids.map { rid in
+            if let live = model.routine(rid)?.name, !live.isEmpty { return live }
+            if let aliased = snapshot.routineAliases.first(where: { $0.id == rid })?.name, !aliased.isEmpty {
+                return aliased
+            }
+            return String(localized: "Workout")
+        }.joined(separator: " + ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Weekly schedule", systemImage: "calendar")
+                .font(.subheadline.weight(.semibold))
+
+            ForEach(diff.days) { day in
+                let before = routinesLabel(day.beforeRoutineIds)
+                let after = routinesLabel(day.afterRoutineIds)
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(weekdayTitle(day.weekday))
+                            .font(.footnote.weight(.medium))
+                        Text(before)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .strikethrough()
+                        Label(after, systemImage: "arrow.down")
+                            .font(.footnote.weight(.semibold))
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(weekdayTitle(day.weekday))
+                            .font(.footnote.weight(.medium))
+                            .frame(minWidth: 36, alignment: .leading)
+                        Spacer(minLength: 6)
+                        Text(before)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .strikethrough()
+                            .multilineTextAlignment(.trailing)
+                        Image(systemName: "arrow.right")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text(after)
+                            .font(.footnote.weight(.semibold))
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+            }
+
+            if !diff.clearedOverrideDates.isEmpty {
+                let count = diff.clearedOverrideDates.count
+                Label(
+                    count == 1
+                        ? String(localized: "Clears 1 upcoming single-day override so the new weekly schedule applies.")
+                        : String(localized: "Clears \(count) upcoming single-day overrides so the new weekly schedule applies."),
+                    systemImage: "calendar.badge.minus"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
+            ForEach(diff.reasons, id: \.self) { reason in
+                Text(verbatim: reason)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
     }
 }

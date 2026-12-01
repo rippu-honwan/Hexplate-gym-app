@@ -147,12 +147,20 @@ final class AppModel {
         change { s in s["workouts"] = .array((s["workouts"]?.arrayValue ?? []).filter { $0.object?["id"]?.stringValue != id }) }
     }
 
-    /// Inserts or updates a meal locally and enqueues its HealthKit write outbox op.
+    /// Inserts or updates a meal locally and enqueues its HealthKit write outbox op only when
+    /// HealthKit-relevant fields changed (starring or editing notes alone skips Apple Health churn).
     func upsertMeal(_ meal: Nutrition.Meal) {
+        let previous = Nutrition.meal(root, id: meal.id)
         change { _ = Nutrition.upsertMeal(&$0, meal) }
-        if let stamped = Nutrition.meal(root, id: meal.id) {
+        if let stamped = Nutrition.meal(root, id: meal.id),
+           previous == nil || stamped.differsForHealthKit(from: previous!) {
             HealthService.shared.enqueueMealUpsert(stamped, root: root)
         }
+    }
+
+    /// Toggles a meal's starred flag locally without rewriting Apple Health samples.
+    func toggleMealStar(id: String) {
+        change { _ = Nutrition.toggleMealStar(&$0, id: id) }
     }
 
     /// Tombstones a meal locally and enqueues its HealthKit delete outbox op (local meal photos

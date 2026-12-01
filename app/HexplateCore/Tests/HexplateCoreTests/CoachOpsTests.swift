@@ -493,4 +493,224 @@ final class CoachOpsTests: XCTestCase {
         let remainingClone = (finalMerged["routines"]?.arrayValue ?? []).first { $0.object?["id"] == .string("ai-2026-11-26-v1-0") }
         XCTAssertNil(remainingClone)
     }
+
+    @MainActor
+    func testSetNutritionGoalsPreviewApplyUndoStalenessAndMerge() throws {
+        let today = "2026-11-26"
+        var doc = try StateDocument(data: Data(#"{"unit":"kg","workouts":[],"routines":[],"week":{},"dayPlan":{},"bodyweight":[{"d":"2026-11-25","w":75,"t":5000}],"measurements":[],"customEx":[]}"#.utf8))
+        doc.change(at: 10_000) { s in
+            s["active"] = .object(["d": .string(today), "routineId": .string("r1")])
+        }
+
+        // 1. Initial apply from absent nutritionGoals -> partial set of kcal, protein, carbs.
+        let snap1 = CoachContext.build(
+            root: doc.root, today: today, timezone: "UTC",
+            readiness: nil, readinessSignals: nil, liveExternalNutrition: nil, catalog: catalog
+        )
+        let ops1 = try CoachOps.parseSchemaOps([
+            .object([
+                "type": .string("set_nutrition_goals"),
+                "kcal": .number(2300),
+                "protein": .number(160),
+                "carbs": .number(250),
+                "reason": .string("Lean bulk macro split"),
+            ]),
+        ])
+        let preview1 = try CoachOps.preview(
+            ops: ops1, snapshot: snap1, root: doc.root, today: today, catalog: catalog
+        )
+        XCTAssertTrue(preview1.hasChanges)
+        XCTAssertTrue(preview1.touchedDates.isEmpty)
+        XCTAssertEqual(preview1.expectedDigests[CoachContext.nutritionGoalsDigestKey], snap1.nutritionGoalsDigest)
+        let diff1 = try XCTUnwrap(preview1.nutritionGoalsDiff)
+        XCTAssertNil(diff1.before.kcal)
+        XCTAssertEqual(diff1.after.kcal, 2300)
+        XCTAssertEqual(diff1.before.protein, 150) // 75 kg * 2.0 g/kg derived
+        XCTAssertTrue(diff1.before.proteinIsDerived)
+        XCTAssertEqual(diff1.after.protein, 160)
+        XCTAssertFalse(diff1.after.proteinIsDerived)
+        XCTAssertEqual(diff1.after.carbs, 250)
+        XCTAssertEqual(diff1.reasons, ["Lean bulk macro split"])
+
+        // Staleness check if nutritionGoals changes before Apply.
+        var driftedRoot = doc.root
+        Nutrition.setGoals(&driftedRoot, Nutrition.Goals(kcal: 2000))
+        var tokens: [String: String] = [:]
+        XCTAssertThrowsError(try CoachOps.apply(
+            preview1, to: &driftedRoot, currentToday: today, acceptToken: "ng-1", acceptedAt: 11_000, appliedTokens: &tokens
+        )) { err in
+            XCTAssertEqual((err as? CoachOps.ValidationError)?.code, "stale_plan")
+        }
+
+        // Apply cleanly inside StateDocument.change (stamps edited["nutritionGoals"]).
+        var undo1: AIUndoRecord?
+        doc.change(at: 12_000) { s in
+            undo1 = try? CoachOps.apply(
+                preview1, to: &s, currentToday: today, acceptToken: "ng-1", acceptedAt: 12_000, appliedTokens: &tokens
+            )
+        }
+        let rec1 = try XCTUnwrap(undo1)
+        XCTAssertTrue(rec1.touchedNutritionGoals)
+        XCTAssertEqual(Nutrition.goals(doc.root), Nutrition.Goals(kcal: 2300, protein: 160, carbs: 250))
+        XCTAssertEqual(doc.root["edited"]?.object?["nutritionGoals"], .number(12_000))
+        // Nutrition-only undo is NOT blocked even when today has an active workout.
+        XCTAssertEqual(AIUndo.status(of: rec1, in: doc.root, today: today), .available)
+
+        // 2. Partial update switching to proteinPerKg=2.2 clears explicit protein and preserves kcal/carbs.
+        let snap2 = CoachContext.build(
+            root: doc.root, today: today, timezone: "UTC",
+            readiness: nil, readinessSignals: nil, liveExternalNutrition: nil, catalog: catalog
+        )
+        let preview2 = try CoachOps.preview(
+            ops: [.setNutritionGoals(kcal: nil, protein: nil, carbs: nil, fat: 70, proteinPerKg: 2.2, clear: [], reason: nil)],
+            snapshot: snap2, root: doc.root, today: today, catalog: catalog
+        )
+        let diff2 = try XCTUnwrap(preview2.nutritionGoalsDiff)
+        XCTAssertEqual(diff2.after.kcal, 2300)
+        XCTAssertEqual(diff2.after.carbs, 250)
+        XCTAssertEqual(diff2.after.fat, 70)
+        XCTAssertEqual(diff2.after.protein, 165) // round(75 * 2.2)
+        XCTAssertTrue(diff2.after.proteinIsDerived)
+        XCTAssertNil(diff2.after.stored.protein)
+        XCTAssertEqual(diff2.after.proteinPerKg, 2.2)
+
+        // Net-zero preview when requesting identical values.
+        let netZero = try CoachOps.preview(
+            ops: [.setNutritionGoals(kcal: 2300, protein: 160, carbs: nil, fat: nil, proteinPerKg: nil, clear: [], reason: nil)],
+            snapshot: snap2, root: doc.root, today: today, catalog: catalog
+        )
+        XCTAssertFalse(netZero.hasChanges)
+        XCTAssertNil(netZero.nutritionGoalsDiff)
+
+        // 3. Merge -> Undo -> Merge propagates reset `{}` across devices cleanly.
+        let serverCopy = try HexMerge.merge(doc.root, doc.root, now: 12_000)
+        var afterMerge = try StateDocument(data: JSONEncoder().encode(JSONValue.object(serverCopy)))
+        var outcome: AIUndo.Outcome?
+        afterMerge.change(at: 15_000) { s in
+            outcome = AIUndo.apply(rec1, to: &s, today: today)
+        }
+        XCTAssertEqual(outcome?.status, .available)
+        XCTAssertEqual(outcome?.restoredNutritionGoals, true)
+        XCTAssertEqual(outcome?.skippedNutritionGoals, false)
+        XCTAssertEqual(afterMerge.root["nutritionGoals"], .object([:]))
+        XCTAssertEqual(afterMerge.root["edited"]?.object?["nutritionGoals"], .number(15_000))
+
+        let finalMerged = try HexMerge.merge(afterMerge.root, serverCopy, now: 16_000)
+        XCTAssertEqual(finalMerged["nutritionGoals"], .object([:]))
+    }
+
+    @MainActor
+    func testSetWeekSchedulePreviewApplyClearOverridesAndRotationQueueParity() throws {
+        let benchId = exerciseId { ($0.equipment == "barbell") && (catalog.primaryMuscle(of: $0) == "chest") }
+        let rowId = exerciseId { catalog.primaryMuscle(of: $0) == "upper-back" }
+        let today = "2026-11-26" // Thu
+        let tomorrow = "2026-11-27" // Fri (unlocked override -> cleared)
+        let loggedFuture = "2026-11-28" // Sat (logged override -> kept!)
+
+        var doc = try StateDocument(root: [
+            "unit": .string("kg"),
+            "weekStart": .number(1),
+            "routines": .array([
+                .object(["id": .string("r-push"), "name": .string("Push"), "ex": .array([.object(["id": .string(benchId), "sets": .number(4), "reps": .number(8)])])]),
+                .object(["id": .string("r-pull"), "name": .string("Pull"), "ex": .array([.object(["id": .string(rowId), "sets": .number(4), "reps": .number(10)])])]),
+            ]),
+            "week": .object([
+                "1": .array([.string("r-push")]),
+                "3": .array([.string("r-pull")]),
+                "5": .array([.string("r-push")]),
+            ]),
+            "dayPlan": .object([
+                today: .string("rest"),
+                tomorrow: .string("r-pull"),
+                loggedFuture: .string("r-push"),
+            ]),
+            "workouts": .array([
+                .object(["id": .string("w-logged"), "d": .string(loggedFuture), "entries": .array([])]),
+            ]),
+        ])
+
+        let snap = CoachContext.build(
+            root: doc.root, today: today, timezone: "UTC",
+            readiness: nil, readinessSignals: nil, liveExternalNutrition: nil, catalog: catalog
+        )
+
+        // Move training to Mon(1), Tue(2), Thu(4), Fri(5) and clear Wed(3) + clear future unlocked overrides.
+        let op: CoachOps.Op = .setWeekSchedule(
+            days: [
+                .init(weekday: 1, routineIds: ["r-push"]), // unchanged -> omitted from diff
+                .init(weekday: 2, routineIds: ["r-pull"]),
+                .init(weekday: 3, routineIds: []),
+                .init(weekday: 4, routineIds: ["r-push"]),
+                .init(weekday: 5, routineIds: ["r-pull"]),
+            ],
+            clearFutureOverrides: true,
+            reason: "Train Mon, Tue, Thu, Fri"
+        )
+        let preview = try CoachOps.preview(ops: [op], snapshot: snap, root: doc.root, today: today, catalog: catalog)
+        XCTAssertTrue(preview.hasChanges)
+        let wsDiff = try XCTUnwrap(preview.weekScheduleDiff)
+        XCTAssertEqual(wsDiff.days.map(\.weekday), [2, 3, 4, 5])
+        XCTAssertEqual(wsDiff.clearedOverrideDates, [tomorrow]) // today (<= today) and loggedFuture (locked) stay!
+        XCTAssertEqual(preview.expectedDigests[CoachContext.weekDigestKey], CoachContext.weekDigest(doc.root))
+        XCTAssertNotNil(preview.expectedDigests[tomorrow])
+
+        var tokens: [String: String] = [:]
+        var undoRecord: AIUndoRecord?
+        doc.change(at: 20_000) { s in
+            undoRecord = try? CoachOps.apply(
+                preview,
+                to: &s,
+                currentToday: today,
+                acceptToken: "wk-1",
+                acceptedAt: 20_000,
+                appliedTokens: &tokens
+            )
+        }
+        let rec = try XCTUnwrap(undoRecord)
+        // Rest-day invariant: key "3" is DELETED, never written as [].
+        XCTAssertNil(doc.root["week"]?.object?["3"])
+        XCTAssertFalse((doc.root["week"]?.object ?? [:]).values.contains(.array([])))
+        XCTAssertEqual(doc.root["week"]?.object?["2"], .array([.string("r-pull")]))
+        XCTAssertEqual(doc.root["week"]?.object?["4"], .array([.string("r-push")]))
+        XCTAssertEqual(doc.root["week"]?.object?["5"], .array([.string("r-pull")]))
+        // Future unlocked override cleared; today and locked override preserved.
+        XCTAssertNil(doc.root["dayPlan"]?.object?[tomorrow])
+        XCTAssertEqual(doc.root["dayPlan"]?.object?[today], .string("rest"))
+        XCTAssertEqual(doc.root["dayPlan"]?.object?[loggedFuture], .string("r-push"))
+        XCTAssertTrue(rec.touchedWeek)
+        XCTAssertEqual(rec.touchedWeekdays, [2, 3, 4, 5])
+        XCTAssertEqual(rec.touchedDates, Set([tomorrow]))
+
+        // Undo restores all weekdays and cleared future override cleanly.
+        var outcome: AIUndo.Outcome?
+        doc.change(at: 25_000) { s in
+            outcome = AIUndo.apply(rec, to: &s, today: today)
+        }
+        XCTAssertEqual(outcome?.status, .available)
+        XCTAssertEqual(outcome?.restoredWeekdays, [2, 3, 4, 5])
+        XCTAssertEqual(outcome?.restoredDates, [tomorrow])
+        XCTAssertNil(doc.root["week"]?.object?["2"])
+        XCTAssertEqual(doc.root["week"]?.object?["3"], .array([.string("r-pull")]))
+        XCTAssertEqual(doc.root["dayPlan"]?.object?[tomorrow], .string("r-pull"))
+
+        // I5: Active programme queue forces scheduleMode == "rotation" even when scheduleMode field is "week".
+        var queuedRoot = doc.root
+        queuedRoot["scheduleMode"] = .string("week")
+        queuedRoot["queue"] = .object([
+            "ids": .array([.string("r-push"), .string("r-pull")]),
+            "startsOn": .string(today),
+            "since": .number(1000),
+        ])
+        let qSnap = CoachContext.build(
+            root: queuedRoot, today: today, timezone: "UTC",
+            readiness: nil, readinessSignals: nil, liveExternalNutrition: nil, catalog: catalog
+        )
+        XCTAssertEqual(qSnap.scheduleMode, "rotation")
+        XCTAssertFalse(qSnap.allowedOps.contains("set_week_schedule"))
+        XCTAssertThrowsError(
+            try CoachOps.preview(ops: [op], snapshot: qSnap, root: queuedRoot, today: today, catalog: catalog)
+        ) { err in
+            XCTAssertEqual((err as? CoachOps.ValidationError)?.code, "disallowed_in_rotation_mode")
+        }
+    }
 }

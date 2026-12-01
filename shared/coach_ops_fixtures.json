@@ -206,6 +206,108 @@
         { "type": "skip", "date": "\u0662\u0660\u0662\u0666-\u0661\u0661-\u0662\u0666" }
       ],
       "expect": "invalid"
+    },
+    {
+      "name": "set_nutrition_goals_valid_macros",
+      "ops": [
+        { "type": "set_nutrition_goals", "kcal": 2200, "protein": 165, "carbs": 230, "fat": 65, "reason": "Fat loss target" }
+      ],
+      "expect": "valid"
+    },
+    {
+      "name": "set_nutrition_goals_valid_per_kg_and_clear",
+      "ops": [
+        { "type": "set_nutrition_goals", "proteinPerKg": 2.2, "clear": ["carbs", "fat"] }
+      ],
+      "expect": "valid"
+    },
+    {
+      "name": "set_nutrition_goals_kcal_below_min",
+      "ops": [
+        { "type": "set_nutrition_goals", "kcal": 799 }
+      ],
+      "expect": "invalid"
+    },
+    {
+      "name": "set_nutrition_goals_protein_above_max",
+      "ops": [
+        { "type": "set_nutrition_goals", "protein": 501 }
+      ],
+      "expect": "invalid"
+    },
+    {
+      "name": "set_nutrition_goals_protein_per_kg_out_of_range",
+      "ops": [
+        { "type": "set_nutrition_goals", "proteinPerKg": 4.5 }
+      ],
+      "expect": "invalid"
+    },
+    {
+      "name": "set_nutrition_goals_clear_unknown_field",
+      "ops": [
+        { "type": "set_nutrition_goals", "clear": ["fiber"] }
+      ],
+      "expect": "invalid"
+    },
+    {
+      "name": "set_nutrition_goals_clear_duplicate_field",
+      "ops": [
+        { "type": "set_nutrition_goals", "clear": ["kcal", "kcal"] }
+      ],
+      "expect": "invalid"
+    },
+    {
+      "name": "set_week_schedule_valid_mon_tue_thu_fri_with_rest_and_double",
+      "ops": [
+        {
+          "type": "set_week_schedule",
+          "days": [
+            { "weekday": 1, "routineIds": ["r-push"] },
+            { "weekday": 2, "routineIds": ["r-pull"] },
+            { "weekday": 3, "routineIds": [] },
+            { "weekday": 4, "routineIds": ["r-legs", "r-core"] },
+            { "weekday": 5, "routineIds": ["r-push"] }
+          ],
+          "clearFutureOverrides": false,
+          "reason": "Move training to Mon, Tue, Thu, Fri"
+        }
+      ],
+      "expect": "valid"
+    },
+    {
+      "name": "set_week_schedule_empty_days_invalid",
+      "ops": [
+        { "type": "set_week_schedule", "days": [] }
+      ],
+      "expect": "invalid"
+    },
+    {
+      "name": "set_week_schedule_weekday_out_of_range_invalid",
+      "ops": [
+        { "type": "set_week_schedule", "days": [{ "weekday": 7, "routineIds": ["r-push"] }] }
+      ],
+      "expect": "invalid"
+    },
+    {
+      "name": "set_week_schedule_three_routines_on_day_invalid",
+      "ops": [
+        { "type": "set_week_schedule", "days": [{ "weekday": 1, "routineIds": ["r-push", "r-pull", "r-legs"] }] }
+      ],
+      "expect": "invalid"
+    },
+    {
+      "name": "set_week_schedule_duplicate_routine_on_day_invalid",
+      "ops": [
+        { "type": "set_week_schedule", "days": [{ "weekday": 1, "routineIds": ["r-push", "r-push"] }] }
+      ],
+      "expect": "invalid"
+    },
+    {
+      "name": "set_week_schedule_non_bool_clear_future_invalid",
+      "ops": [
+        { "type": "set_week_schedule", "days": [{ "weekday": 1, "routineIds": [] }], "clearFutureOverrides": "yes" }
+      ],
+      "expect": "invalid"
     }
   ],
   "semantic": [
@@ -599,6 +701,187 @@
         { "type": "move_day", "from": "2026-11-26", "to": "2026-11-27", "collision": "replace" }
       ],
       "expect": { "error": "nothing_to_move" }
+    },
+    {
+      "name": "set_nutrition_goals_valid_even_when_all_days_locked_and_rotation",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "rotation",
+        "rotationOnDate": null,
+        "days": [
+          { "date": "2026-11-26", "routineId": "r-push", "locked": "active", "isRest": false, "isQueueSession": true, "exercises": [{ "slotIndex": 0, "exerciseId": "ex-bench", "mode": "reps" }] }
+        ],
+        "routineAliases": [{ "alias": "R1", "id": "r-push" }],
+        "exerciseAliases": [{ "alias": "E1", "id": "ex-bench", "mode": "reps" }]
+      },
+      "ops": [
+        { "type": "set_nutrition_goals", "kcal": 2150, "protein": 160, "clear": ["fat"], "reason": "Lean cut" }
+      ],
+      "expect": { "ok": true }
+    },
+    {
+      "name": "set_nutrition_goals_empty_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": []
+      },
+      "ops": [
+        { "type": "set_nutrition_goals", "reason": "No fields provided" }
+      ],
+      "expect": { "error": "empty_nutrition_goals" }
+    },
+    {
+      "name": "set_nutrition_goals_protein_and_per_kg_conflict",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": []
+      },
+      "ops": [
+        { "type": "set_nutrition_goals", "protein": 160, "proteinPerKg": 2.2 }
+      ],
+      "expect": { "error": "conflicting_nutrition_fields" }
+    },
+    {
+      "name": "set_nutrition_goals_set_and_clear_same_field_conflict",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": []
+      },
+      "ops": [
+        { "type": "set_nutrition_goals", "kcal": 2300, "clear": ["kcal"] }
+      ],
+      "expect": { "error": "conflicting_nutrition_fields" }
+    },
+    {
+      "name": "set_nutrition_goals_combined_with_plan_op_valid",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [
+          { "date": "2026-11-26", "routineId": "r-push", "locked": null, "isRest": false, "isQueueSession": false, "exercises": [{ "slotIndex": 0, "exerciseId": "ex-bench", "mode": "reps" }] }
+        ],
+        "routineAliases": [{ "alias": "R1", "id": "r-push" }],
+        "exerciseAliases": [{ "alias": "E1", "id": "ex-bench", "mode": "reps" }]
+      },
+      "ops": [
+        { "type": "set_sets", "date": "2026-11-26", "routineId": "r-push", "slotIndex": 0, "exerciseId": "ex-bench", "sets": 4 },
+        { "type": "set_nutrition_goals", "kcal": 2600, "proteinPerKg": 2.2 }
+      ],
+      "expect": { "ok": true }
+    },
+    {
+      "name": "set_week_schedule_valid_fixed_week",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [
+          { "alias": "R1", "id": "r-push" },
+          { "alias": "R2", "id": "r-pull" }
+        ],
+        "exerciseAliases": []
+      },
+      "ops": [
+        {
+          "type": "set_week_schedule",
+          "days": [
+            { "weekday": 1, "routineIds": ["r-push"] },
+            { "weekday": 2, "routineIds": ["r-pull"] },
+            { "weekday": 3, "routineIds": [] },
+            { "weekday": 4, "routineIds": ["r-push"] },
+            { "weekday": 5, "routineIds": ["r-pull"] }
+          ],
+          "clearFutureOverrides": false,
+          "reason": "Mon/Tue/Thu/Fri split"
+        }
+      ],
+      "expect": { "ok": true }
+    },
+    {
+      "name": "set_week_schedule_mixed_batch_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [{ "alias": "R1", "id": "r-push" }],
+        "exerciseAliases": []
+      },
+      "ops": [
+        { "type": "set_week_schedule", "days": [{ "weekday": 1, "routineIds": ["r-push"] }] },
+        { "type": "set_nutrition_goals", "kcal": 2400 }
+      ],
+      "expect": { "error": "mixed_week_schedule_batch" }
+    },
+    {
+      "name": "set_week_schedule_rotation_mode_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "rotation",
+        "rotationOnDate": "2026-11-26",
+        "days": [],
+        "routineAliases": [{ "alias": "R1", "id": "r-push" }],
+        "exerciseAliases": []
+      },
+      "ops": [
+        { "type": "set_week_schedule", "days": [{ "weekday": 1, "routineIds": ["r-push"] }] }
+      ],
+      "expect": { "error": "disallowed_in_rotation_mode" }
+    },
+    {
+      "name": "set_week_schedule_duplicate_weekday_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [{ "alias": "R1", "id": "r-push" }],
+        "exerciseAliases": []
+      },
+      "ops": [
+        {
+          "type": "set_week_schedule",
+          "days": [
+            { "weekday": 1, "routineIds": ["r-push"] },
+            { "weekday": 1, "routineIds": [] }
+          ]
+        }
+      ],
+      "expect": { "error": "invalid_week_schedule" }
+    },
+    {
+      "name": "set_week_schedule_unknown_or_clone_routine_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [{ "alias": "R1", "id": "r-push" }],
+        "exerciseAliases": []
+      },
+      "ops": [
+        {
+          "type": "set_week_schedule",
+          "days": [
+            { "weekday": 1, "routineIds": ["ai-2026-11-26-clone1"] }
+          ]
+        }
+      ],
+      "expect": { "error": "unknown_routine" }
     }
   ]
 }

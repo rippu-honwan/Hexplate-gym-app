@@ -15,6 +15,17 @@ public enum CoachOps {
     public static let minReps = 1
     public static let maxReps = 100
     public static let maxReasonCodePoints = 160
+    public static let minKcal = 800
+    public static let maxKcal = 10_000
+    public static let minProteinGrams = 20
+    public static let maxProteinGrams = 500
+    public static let minCarbsGrams = 10
+    public static let maxCarbsGrams = 1_500
+    public static let minFatGrams = 10
+    public static let maxFatGrams = 400
+    public static let minProteinPerKg = 0.5
+    public static let maxProteinPerKg = 4.0
+    public static let maxRoutinesPerWeekday = 2
 
     // MARK: - Portable Semantic Context (Shared with `shared/coach_ops_fixtures.json` & Stage 7b Python)
 
@@ -109,6 +120,26 @@ public enum CoachOps {
         case replace
     }
 
+    public enum NutritionGoalField: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+        case kcal
+        case protein
+        case carbs
+        case fat
+        case proteinPerKg
+    }
+
+    /// One weekday of a `set_week_schedule` op (`weekday` 0 = Sunday ... 6 = Saturday;
+    /// `routineIds == []` makes the weekday a rest day).
+    public struct WeekdayRoutines: Equatable, Sendable {
+        public let weekday: Int
+        public let routineIds: [String]
+
+        public init(weekday: Int, routineIds: [String]) {
+            self.weekday = weekday
+            self.routineIds = routineIds
+        }
+    }
+
     public enum Op: Equatable, Sendable {
         case moveDay(from: String, to: String, collision: CollisionMode, reason: String?)
         case skip(date: String, reason: String?)
@@ -140,6 +171,20 @@ public enum CoachOps {
             slotIndex: Int?,
             reason: String?
         )
+        case setNutritionGoals(
+            kcal: Int?,
+            protein: Int?,
+            carbs: Int?,
+            fat: Int?,
+            proteinPerKg: Double?,
+            clear: [NutritionGoalField],
+            reason: String?
+        )
+        case setWeekSchedule(
+            days: [WeekdayRoutines],
+            clearFutureOverrides: Bool,
+            reason: String?
+        )
 
         public var touchedDates: [String] {
             switch self {
@@ -148,6 +193,7 @@ public enum CoachOps {
             case .swapExercise(let date, _, _, _, _, _, _, _): [date]
             case .setSets(let date, _, _, _, _, _, _): [date]
             case .add(let date, _, _, _, _, _, _): [date]
+            case .setNutritionGoals, .setWeekSchedule: []
             }
         }
 
@@ -157,7 +203,9 @@ public enum CoachOps {
                  .skip(_, let r),
                  .swapExercise(_, _, _, _, _, _, _, let r),
                  .setSets(_, _, _, _, _, _, let r),
-                 .add(_, _, _, _, _, _, let r):
+                 .add(_, _, _, _, _, _, let r),
+                 .setNutritionGoals(_, _, _, _, _, _, let r),
+                 .setWeekSchedule(_, _, let r):
                 return r
             }
         }
@@ -186,6 +234,11 @@ public enum CoachOps {
         case todayShifted(expected: String, actual: String)
         case duplicateAcceptToken(String)
         case unexpectedSideEffect(dates: [String])
+        case emptyNutritionGoals
+        case conflictingNutritionFields(String)
+        case invalidNutritionGoals(String)
+        case mixedWeekScheduleBatch
+        case invalidWeekSchedule(String)
 
         /// Stable machine-readable error code shared across Swift tests and Stage 7b Python fixtures.
         public var code: String {
@@ -212,6 +265,11 @@ public enum CoachOps {
             case .todayShifted: "today_shifted"
             case .duplicateAcceptToken: "duplicate_accept_token"
             case .unexpectedSideEffect: "unexpected_side_effect"
+            case .emptyNutritionGoals: "empty_nutrition_goals"
+            case .conflictingNutritionFields: "conflicting_nutrition_fields"
+            case .invalidNutritionGoals: "invalid_nutrition_goals"
+            case .mixedWeekScheduleBatch: "mixed_week_schedule_batch"
+            case .invalidWeekSchedule: "invalid_week_schedule"
             }
         }
     }
@@ -276,6 +334,91 @@ public enum CoachOps {
         public let programmeWeekChanged: Bool
     }
 
+    public struct NutritionGoalsSummary: Equatable, Sendable {
+        public let kcal: Double?
+        public let protein: Double?
+        public let proteinIsDerived: Bool
+        public let carbs: Double?
+        public let fat: Double?
+        public let proteinPerKg: Double
+        public let weightKgUsed: Double?
+        public let stored: Nutrition.Goals
+
+        public init(
+            kcal: Double?,
+            protein: Double?,
+            proteinIsDerived: Bool,
+            carbs: Double?,
+            fat: Double?,
+            proteinPerKg: Double,
+            weightKgUsed: Double?,
+            stored: Nutrition.Goals
+        ) {
+            self.kcal = kcal
+            self.protein = protein
+            self.proteinIsDerived = proteinIsDerived
+            self.carbs = carbs
+            self.fat = fat
+            self.proteinPerKg = proteinPerKg
+            self.weightKgUsed = weightKgUsed
+            self.stored = stored
+        }
+
+        public static func from(_ root: Object) -> NutritionGoalsSummary {
+            let eff = Nutrition.effectiveGoals(root)
+            let stored = Nutrition.goals(root)
+            return NutritionGoalsSummary(
+                kcal: eff.kcal,
+                protein: eff.protein,
+                proteinIsDerived: eff.proteinIsDerived,
+                carbs: eff.carbs,
+                fat: eff.fat,
+                proteinPerKg: eff.proteinPerKg,
+                weightKgUsed: eff.weightKgUsed,
+                stored: stored
+            )
+        }
+    }
+
+    public struct NutritionGoalsDiff: Equatable, Sendable {
+        public let before: NutritionGoalsSummary
+        public let after: NutritionGoalsSummary
+        public let reasons: [String]
+
+        public init(before: NutritionGoalsSummary, after: NutritionGoalsSummary, reasons: [String]) {
+            self.before = before
+            self.after = after
+            self.reasons = reasons
+        }
+    }
+
+    /// One weekday whose normalized routine list changes (`[]` = rest).
+    public struct WeekDayDiff: Equatable, Sendable, Identifiable {
+        public var id: Int { weekday }
+        public let weekday: Int
+        public let beforeRoutineIds: [String]
+        public let afterRoutineIds: [String]
+
+        public init(weekday: Int, beforeRoutineIds: [String], afterRoutineIds: [String]) {
+            self.weekday = weekday
+            self.beforeRoutineIds = beforeRoutineIds
+            self.afterRoutineIds = afterRoutineIds
+        }
+    }
+
+    /// `set_week_schedule` preview: changed weekdays (sorted) plus `dayPlan` dates it clears.
+    public struct WeekScheduleDiff: Equatable, Sendable {
+        public let days: [WeekDayDiff]
+        public let clearedOverrideDates: [String]
+        public let reasons: [String]
+
+        public init(days: [WeekDayDiff], clearedOverrideDates: [String], reasons: [String]) {
+            self.days = days
+            self.clearedOverrideDates = clearedOverrideDates
+            self.reasons = reasons
+        }
+    }
+
     public struct Preview: Equatable, Sendable {
         public let ops: [Op]
         public let today: String
@@ -284,11 +427,19 @@ public enum CoachOps {
         public let dayDiffs: [DayDiff]
         public let compiledDayPlan: [String: JSONValue]
         public let createdClones: [String: Object]
+        public let nutritionGoalsDiff: NutritionGoalsDiff?
+        public let compiledNutritionGoals: Nutrition.Goals?
+        public var weekScheduleDiff: WeekScheduleDiff? = nil
+        /// Weekday key (`"0"`...`"6"`) -> new routine ids; `[]` deletes the key (rest day).
+        public var compiledWeek: [String: [String]] = [:]
+        /// Future `dayPlan` dates whose overrides are removed (`clearFutureOverrides`).
+        public var clearedOverrideDates: [String] = []
         /// Internal expected final state per touched date for post-compile re-verification in `apply`.
         let expectedFinalStates: [String: ExpectedDayState]
 
         public var hasChanges: Bool {
-            !compiledDayPlan.isEmpty
+            !compiledDayPlan.isEmpty || compiledNutritionGoals != nil
+                || !compiledWeek.isEmpty || !clearedOverrideDates.isEmpty
         }
     }
 
@@ -423,6 +574,67 @@ public enum CoachOps {
                     reason: reason
                 ))
 
+            case "set_nutrition_goals":
+                try assertAllowedKeys(
+                    obj,
+                    allowed: ["type", "kcal", "protein", "carbs", "fat", "proteinPerKg", "clear", "reason"],
+                    idx: idx
+                )
+                let kcal = try parseOptionalInteger(obj["kcal"], field: "kcal", min: minKcal, max: maxKcal, idx: idx)
+                let protein = try parseOptionalInteger(obj["protein"], field: "protein", min: minProteinGrams, max: maxProteinGrams, idx: idx)
+                let carbs = try parseOptionalInteger(obj["carbs"], field: "carbs", min: minCarbsGrams, max: maxCarbsGrams, idx: idx)
+                let fat = try parseOptionalInteger(obj["fat"], field: "fat", min: minFatGrams, max: maxFatGrams, idx: idx)
+                let proteinPerKg = try parseOptionalNumber(
+                    obj["proteinPerKg"],
+                    field: "proteinPerKg",
+                    min: minProteinPerKg,
+                    max: maxProteinPerKg,
+                    idx: idx
+                )
+                let clear = try parseOptionalNutritionClearFields(obj["clear"], idx: idx)
+                let reason = try parseOptionalReason(obj["reason"], idx: idx)
+                out.append(.setNutritionGoals(
+                    kcal: kcal,
+                    protein: protein,
+                    carbs: carbs,
+                    fat: fat,
+                    proteinPerKg: proteinPerKg,
+                    clear: clear,
+                    reason: reason
+                ))
+
+            case "set_week_schedule":
+                try assertAllowedKeys(obj, allowed: ["type", "days", "clearFutureOverrides", "reason"], idx: idx)
+                guard let rawDays = obj["days"]?.arrayValue, (1...7).contains(rawDays.count) else {
+                    throw ValidationError.invalidSchema("op[\(idx)].days must be an array of 1...7 items")
+                }
+                var days: [WeekdayRoutines] = []
+                for (dIdx, rawDay) in rawDays.enumerated() {
+                    guard let dayObj = rawDay.object else {
+                        throw ValidationError.invalidSchema("op[\(idx)].days[\(dIdx)] must be an object")
+                    }
+                    try assertAllowedKeys(dayObj, allowed: ["weekday", "routineIds"], idx: idx)
+                    let weekday = try requireInteger(dayObj["weekday"], field: "days[\(dIdx)].weekday", min: 0, max: 6, idx: idx)
+                    guard let rawIds = dayObj["routineIds"]?.arrayValue, rawIds.count <= maxRoutinesPerWeekday else {
+                        throw ValidationError.invalidSchema(
+                            "op[\(idx)].days[\(dIdx)].routineIds must be an array of 0...\(maxRoutinesPerWeekday) items"
+                        )
+                    }
+                    let ids = try rawIds.map { try requireEntityId($0, field: "days[\(dIdx)].routineIds", idx: idx) }
+                    guard Set(ids).count == ids.count else {
+                        throw ValidationError.invalidSchema("op[\(idx)].days[\(dIdx)].routineIds must be unique")
+                    }
+                    days.append(WeekdayRoutines(weekday: weekday, routineIds: ids))
+                }
+                let clearFuture: Bool
+                switch obj["clearFutureOverrides"] {
+                case nil: clearFuture = false
+                case .bool(let b)?: clearFuture = b
+                default: throw ValidationError.invalidSchema("op[\(idx)].clearFutureOverrides must be a boolean")
+                }
+                let reason = try parseOptionalReason(obj["reason"], idx: idx)
+                out.append(.setWeekSchedule(days: days, clearFutureOverrides: clearFuture, reason: reason))
+
             default:
                 throw ValidationError.invalidSchema("op[\(idx)].type '\(type)' is unknown")
             }
@@ -449,6 +661,11 @@ public enum CoachOps {
         guard isValidCalendarISO(context.today),
               let maxDate = Day.adding(maxWindowDays, to: context.today) else {
             throw ValidationError.invalidDate(context.today)
+        }
+
+        // `set_week_schedule` rewrites the whole template and may clear overrides: it must stand alone.
+        if ops.count > 1, ops.contains(where: { if case .setWeekSchedule = $0 { return true }; return false }) {
+            throw ValidationError.mixedWeekScheduleBatch
         }
 
         let validRoutines = Set(context.routineAliases.map(\.id))
@@ -638,6 +855,71 @@ public enum CoachOps {
                 }
                 st.exercises.insert((exerciseId, exMode), at: insertAt)
                 sim[date] = st
+
+            case .setNutritionGoals(let kcal, let protein, let carbs, let fat, let proteinPerKg, let clear, _):
+                let hasAnySet = kcal != nil || protein != nil || carbs != nil || fat != nil || proteinPerKg != nil
+                guard hasAnySet || !clear.isEmpty else {
+                    throw ValidationError.emptyNutritionGoals
+                }
+                if let kcal, !(minKcal...maxKcal).contains(kcal) {
+                    throw ValidationError.invalidNutritionGoals("kcal=\(kcal) out of range \(minKcal)...\(maxKcal)")
+                }
+                if let protein, !(minProteinGrams...maxProteinGrams).contains(protein) {
+                    throw ValidationError.invalidNutritionGoals("protein=\(protein) out of range \(minProteinGrams)...\(maxProteinGrams)")
+                }
+                if let carbs, !(minCarbsGrams...maxCarbsGrams).contains(carbs) {
+                    throw ValidationError.invalidNutritionGoals("carbs=\(carbs) out of range \(minCarbsGrams)...\(maxCarbsGrams)")
+                }
+                if let fat, !(minFatGrams...maxFatGrams).contains(fat) {
+                    throw ValidationError.invalidNutritionGoals("fat=\(fat) out of range \(minFatGrams)...\(maxFatGrams)")
+                }
+                if let proteinPerKg, (!proteinPerKg.isFinite || proteinPerKg < minProteinPerKg || proteinPerKg > maxProteinPerKg) {
+                    throw ValidationError.invalidNutritionGoals("proteinPerKg=\(proteinPerKg) out of range \(minProteinPerKg)...\(maxProteinPerKg)")
+                }
+                if protein != nil && proteinPerKg != nil {
+                    throw ValidationError.conflictingNutritionFields("Cannot set both protein and proteinPerKg in the same op.")
+                }
+                let clearSet = Set(clear)
+                if clearSet.count != clear.count {
+                    throw ValidationError.invalidNutritionGoals("Duplicate field in clear.")
+                }
+                if (kcal != nil && clearSet.contains(.kcal))
+                    || (protein != nil && clearSet.contains(.protein))
+                    || (carbs != nil && clearSet.contains(.carbs))
+                    || (fat != nil && clearSet.contains(.fat))
+                    || (proteinPerKg != nil && clearSet.contains(.proteinPerKg)) {
+                    throw ValidationError.conflictingNutritionFields("Cannot both set and clear the same nutrition goal field.")
+                }
+
+            case .setWeekSchedule(let days, _, _):
+                // `context.mode` is `Schedule.scheduleMode`, which already reads a live queue as rotation (I5).
+                if context.mode == "rotation" {
+                    throw ValidationError.disallowedInRotationMode(
+                        detail: "set_week_schedule needs Fixed Week mode; switch in Plan settings first."
+                    )
+                }
+                guard (1...7).contains(days.count) else {
+                    throw ValidationError.invalidWeekSchedule("days must hold 1...7 weekdays.")
+                }
+                var seenWeekdays = Set<Int>()
+                for day in days {
+                    guard (0...6).contains(day.weekday) else {
+                        throw ValidationError.invalidWeekSchedule("weekday \(day.weekday) is outside 0...6.")
+                    }
+                    guard seenWeekdays.insert(day.weekday).inserted else {
+                        throw ValidationError.invalidWeekSchedule("weekday \(day.weekday) appears twice.")
+                    }
+                    guard day.routineIds.count <= maxRoutinesPerWeekday else {
+                        throw ValidationError.invalidWeekSchedule("weekday \(day.weekday) has more than \(maxRoutinesPerWeekday) routines.")
+                    }
+                    guard Set(day.routineIds).count == day.routineIds.count else {
+                        throw ValidationError.invalidWeekSchedule("weekday \(day.weekday) repeats a routine.")
+                    }
+                    // Aliases list only non-clone routines, so an aiClone id is rejected here too.
+                    for rid in day.routineIds where !validRoutines.contains(rid) {
+                        throw ValidationError.unknownRoutine(rid)
+                    }
+                }
             }
         }
     }
@@ -680,9 +962,24 @@ public enum CoachOps {
         }
         // Single validation path (Build Note 2): run portable semantic validator first.
         try validateSemantic(ops, against: snapshot.semanticContext)
+        if case .setWeekSchedule(let days, let clearFuture, let reason)? = ops.first {
+            return try previewWeekSchedule(
+                ops: ops,
+                days: days,
+                clearFutureOverrides: clearFuture,
+                reason: reason,
+                snapshot: snapshot,
+                root: root,
+                today: today
+            )
+        }
 
         let touchedSet = Set(ops.flatMap(\.touchedDates))
         let touchedDates = touchedSet.sorted()
+        let touchesNutritionGoals = ops.contains {
+            if case .setNutritionGoals = $0 { return true }
+            return false
+        }
 
         var expectedDigests: [String: String] = [:]
         var staleDates: [String] = []
@@ -694,6 +991,18 @@ public enum CoachOps {
             let liveDigest = CoachContext.dayDigest(root, date: date, today: today)
             if liveDigest != snapDay.digest {
                 staleDates.append(date)
+            }
+        }
+        var expectedNutritionDigest: String? = nil
+        if touchesNutritionGoals {
+            let liveDigest = CoachContext.nutritionGoalsDigest(root)
+            if let snapDigest = snapshot.nutritionGoalsDigest {
+                expectedNutritionDigest = snapDigest
+                if liveDigest != snapDigest {
+                    staleDates.append(CoachContext.nutritionGoalsDigestKey)
+                }
+            } else {
+                expectedNutritionDigest = liveDigest
             }
         }
         if !staleDates.isEmpty {
@@ -755,9 +1064,13 @@ public enum CoachOps {
             }
         }
 
-        // 3. Apply ops sequentially against root-level exercise slots.
+        // 3. Apply ops sequentially against root-level exercise slots and nutrition goals.
+        var simNutritionGoals = Nutrition.goals(root)
+        var nutritionReasons: [String] = []
         for op in ops {
             switch op {
+            case .setWeekSchedule:
+                continue   // Solo batch, compiled by `previewWeekSchedule` before this loop.
             case .moveDay(let from, let to, let collision, let reason):
                 guard var src = sim[from], var dst = sim[to] else { continue }
                 let movedCanonical = src.canonicalId
@@ -957,6 +1270,28 @@ public enum CoachOps {
                     loadSeed: seed
                 ))
                 sim[date] = day
+
+            case .setNutritionGoals(let kcal, let protein, let carbs, let fat, let proteinPerKg, let clear, let reason):
+                for field in clear {
+                    switch field {
+                    case .kcal: simNutritionGoals.kcal = nil
+                    case .protein: simNutritionGoals.protein = nil
+                    case .carbs: simNutritionGoals.carbs = nil
+                    case .fat: simNutritionGoals.fat = nil
+                    case .proteinPerKg: simNutritionGoals.proteinPerKg = nil
+                    }
+                }
+                if let kcal { simNutritionGoals.kcal = Double(kcal) }
+                if let protein { simNutritionGoals.protein = Double(protein) }
+                if let carbs { simNutritionGoals.carbs = Double(carbs) }
+                if let fat { simNutritionGoals.fat = Double(fat) }
+                if let proteinPerKg {
+                    let rounded = (proteinPerKg * 10).rounded() / 10
+                    simNutritionGoals.proteinPerKg = abs(rounded - Nutrition.defaultProteinPerKg) < 0.001 ? nil : rounded
+                    // Setting automatic g/kg clears any custom gram override so the auto target takes effect.
+                    simNutritionGoals.protein = nil
+                }
+                if let reason, !reason.isEmpty { nutritionReasons.append(reason) }
             }
         }
 
@@ -1037,7 +1372,35 @@ public enum CoachOps {
         }
 
         let effectiveTouched = compiledDayPlan.keys.sorted()
-        let effectiveExpectedDigests = expectedDigests.filter { compiledDayPlan[$0.key] != nil }
+        var effectiveExpectedDigests = expectedDigests.filter { compiledDayPlan[$0.key] != nil }
+
+        // Compile nutritionGoals only when the effective/stored goals actually change.
+        var compiledNutritionGoals: Nutrition.Goals? = nil
+        var nutritionGoalsDiff: NutritionGoalsDiff? = nil
+        if touchesNutritionGoals {
+            var afterRoot = root
+            Nutrition.setGoals(&afterRoot, simNutritionGoals)
+            let beforeSummary = NutritionGoalsSummary.from(root)
+            let afterSummary = NutritionGoalsSummary.from(afterRoot)
+            let nutritionChanged = beforeSummary.kcal != afterSummary.kcal
+                || beforeSummary.protein != afterSummary.protein
+                || beforeSummary.proteinIsDerived != afterSummary.proteinIsDerived
+                || beforeSummary.carbs != afterSummary.carbs
+                || beforeSummary.fat != afterSummary.fat
+                || abs(beforeSummary.proteinPerKg - afterSummary.proteinPerKg) >= 0.001
+                || beforeSummary.stored.protein != afterSummary.stored.protein
+            if nutritionChanged {
+                compiledNutritionGoals = simNutritionGoals
+                nutritionGoalsDiff = NutritionGoalsDiff(
+                    before: beforeSummary,
+                    after: afterSummary,
+                    reasons: nutritionReasons
+                )
+                if let expectedNutritionDigest {
+                    effectiveExpectedDigests[CoachContext.nutritionGoalsDigestKey] = expectedNutritionDigest
+                }
+            }
+        }
 
         // 5. 15-day post-compile verification (R6).
         if !compiledDayPlan.isEmpty {
@@ -1058,6 +1421,8 @@ public enum CoachOps {
             dayDiffs: dayDiffs,
             compiledDayPlan: compiledDayPlan,
             createdClones: createdClones,
+            nutritionGoalsDiff: nutritionGoalsDiff,
+            compiledNutritionGoals: compiledNutritionGoals,
             expectedFinalStates: expectedFinalStates
         )
     }
@@ -1089,6 +1454,17 @@ public enum CoachOps {
             throw ValidationError.todayShifted(expected: preview.today, actual: currentToday)
         }
 
+        if preview.weekScheduleDiff != nil {
+            return try applyWeekSchedule(
+                preview,
+                to: &root,
+                currentToday: currentToday,
+                acceptToken: acceptToken,
+                acceptedAt: acceptedAt,
+                appliedTokens: &appliedTokens
+            )
+        }
+
         var staleDates: [String] = []
         for date in preview.touchedDates {
             if root["active"]?.object?["d"] == .string(date) {
@@ -1099,27 +1475,37 @@ public enum CoachOps {
                 staleDates.append(date)
             }
         }
+        if preview.compiledNutritionGoals != nil {
+            let liveNutritionDigest = CoachContext.nutritionGoalsDigest(root)
+            if liveNutritionDigest != preview.expectedDigests[CoachContext.nutritionGoalsDigestKey] {
+                staleDates.append(CoachContext.nutritionGoalsDigestKey)
+            }
+        }
         if !staleDates.isEmpty {
             throw ValidationError.stalePlan(changedDates: staleDates)
         }
 
         // Re-run 15-day post-compile verification against the live document before mutating (R6).
-        try verifyPostCompile(
-            baseRoot: root,
-            compiledDayPlan: preview.compiledDayPlan,
-            createdClones: preview.createdClones,
-            expectedFinalStates: preview.expectedFinalStates,
-            today: currentToday
-        )
-
-        var dayPlan = root["dayPlan"]?.object ?? [:]
-        var dayPlanDiffs: [String: DayPlanDiff] = [:]
-        for date in preview.touchedDates {
-            guard let nextVal = preview.compiledDayPlan[date] else { continue }
-            dayPlanDiffs[date] = DayPlanDiff(before: dayPlan[date], after: nextVal)
-            dayPlan[date] = nextVal
+        if !preview.compiledDayPlan.isEmpty {
+            try verifyPostCompile(
+                baseRoot: root,
+                compiledDayPlan: preview.compiledDayPlan,
+                createdClones: preview.createdClones,
+                expectedFinalStates: preview.expectedFinalStates,
+                today: currentToday
+            )
         }
-        root["dayPlan"] = .object(dayPlan)
+
+        var dayPlanDiffs: [String: DayPlanDiff] = [:]
+        if !preview.touchedDates.isEmpty {
+            var dayPlan = root["dayPlan"]?.object ?? [:]
+            for date in preview.touchedDates {
+                guard let nextVal = preview.compiledDayPlan[date] else { continue }
+                dayPlanDiffs[date] = DayPlanDiff(before: dayPlan[date], after: nextVal)
+                dayPlan[date] = nextVal
+            }
+            root["dayPlan"] = .object(dayPlan)
+        }
 
         if !preview.createdClones.isEmpty {
             var routines = root["routines"]?.arrayValue ?? []
@@ -1131,6 +1517,14 @@ public enum CoachOps {
             root["routines"] = .array(routines)
         }
 
+        var nutritionGoalsDiff: NutritionGoalsUndoDiff? = nil
+        if let nextGoals = preview.compiledNutritionGoals {
+            let beforeRaw = root["nutritionGoals"]
+            Nutrition.setGoals(&root, nextGoals)
+            let afterRaw = root["nutritionGoals"]
+            nutritionGoalsDiff = NutritionGoalsUndoDiff(before: beforeRaw, after: afterRaw)
+        }
+
         appliedTokens[acceptToken] = currentToday
 
         let strippedClones = preview.createdClones.mapValues { AIUndo.strippedMeta($0) }
@@ -1139,7 +1533,195 @@ public enum CoachOps {
             acceptedAt: acceptedAt,
             acceptedDay: currentToday,
             dayPlanDiffs: dayPlanDiffs,
-            createdClones: strippedClones
+            createdClones: strippedClones,
+            nutritionGoalsDiff: nutritionGoalsDiff
+        )
+    }
+
+    // MARK: - Weekly Template (`set_week_schedule`, solo batch)
+
+    /// Compiles a `set_week_schedule` op: per-weekday writes (no-op weekdays write nothing), and with
+    /// `clearFutureOverrides` every unlocked `dayPlan` date strictly after `today`. Guards `week` and
+    /// every cleared date by digest, then verifies the compiled document (`verifyWeekCompile`).
+    private static func previewWeekSchedule(
+        ops: [Op],
+        days: [WeekdayRoutines],
+        clearFutureOverrides: Bool,
+        reason: String?,
+        snapshot: CoachContext.Snapshot,
+        root: Object,
+        today: String
+    ) throws -> Preview {
+        let weekKey = CoachContext.weekDigestKey
+        let liveWeekDigest = CoachContext.weekDigest(root)
+        var stale: [String] = []
+        if let snapDigest = snapshot.weekDigest, snapDigest != liveWeekDigest {
+            stale.append(weekKey)
+        }
+        var expectedDigests: [String: String] = [weekKey: snapshot.weekDigest ?? liveWeekDigest]
+
+        let beforeSlots = CoachContext.normalizedWeekSlots(root)
+        var compiledWeek: [String: [String]] = [:]
+        var weekDayDiffs: [WeekDayDiff] = []
+        for day in days.sorted(by: { $0.weekday < $1.weekday }) {
+            let key = String(day.weekday)
+            let before = beforeSlots[key] ?? []
+            guard before != day.routineIds else { continue }
+            compiledWeek[key] = day.routineIds
+            weekDayDiffs.append(WeekDayDiff(weekday: day.weekday, beforeRoutineIds: before, afterRoutineIds: day.routineIds))
+        }
+
+        var cleared: [String] = []
+        if clearFutureOverrides {
+            for date in (root["dayPlan"]?.object ?? [:]).keys.sorted()
+            where isValidCalendarISO(date) && date > today && CoachContext.lockReason(root, on: date, today: today) == nil {
+                let live = CoachContext.dayDigest(root, date: date, today: today)
+                if let snapDay = snapshot.day(for: date) {
+                    expectedDigests[date] = snapDay.digest
+                    if snapDay.digest != live { stale.append(date) }
+                } else {
+                    expectedDigests[date] = live
+                }
+                cleared.append(date)
+            }
+        }
+        if !stale.isEmpty {
+            throw ValidationError.stalePlan(changedDates: stale)
+        }
+
+        let changed = !compiledWeek.isEmpty || !cleared.isEmpty
+        if changed {
+            try verifyWeekCompile(baseRoot: root, compiledWeek: compiledWeek, cleared: cleared, today: today)
+        }
+        var preview = Preview(
+            ops: ops,
+            today: today,
+            touchedDates: [],
+            expectedDigests: changed ? expectedDigests : [:],
+            dayDiffs: [],
+            compiledDayPlan: [:],
+            createdClones: [:],
+            nutritionGoalsDiff: nil,
+            compiledNutritionGoals: nil,
+            expectedFinalStates: [:]
+        )
+        preview.weekScheduleDiff = WeekScheduleDiff(
+            days: weekDayDiffs,
+            clearedOverrideDates: cleared,
+            reasons: reason.map { [$0] } ?? []
+        )
+        preview.compiledWeek = compiledWeek
+        preview.clearedOverrideDates = cleared
+        return preview
+    }
+
+    /// `root` with the compiled weekdays written (`[]` deletes the key: a weekday never holds an
+    /// empty list, as `PlanView.save`) and the cleared override dates removed, plus the undo diffs.
+    static func applyingWeekSchedule(
+        _ root: Object,
+        compiledWeek: [String: [String]],
+        cleared: [String]
+    ) -> (root: Object, weekDiff: [String: DayPlanDiff], dayPlanDiffs: [String: DayPlanDiff]) {
+        var out = root
+        var weekDiff: [String: DayPlanDiff] = [:]
+        var dayPlanDiffs: [String: DayPlanDiff] = [:]
+        if !compiledWeek.isEmpty {
+            var week = root["week"]?.object ?? [:]
+            for key in compiledWeek.keys.sorted() {
+                let ids = compiledWeek[key] ?? []
+                let next: JSONValue? = ids.isEmpty ? nil : .array(ids.map(JSONValue.string))
+                weekDiff[key] = DayPlanDiff(before: week[key], after: next)
+                week[key] = next
+            }
+            out["week"] = .object(week)
+        }
+        if !cleared.isEmpty {
+            var dayPlan = root["dayPlan"]?.object ?? [:]
+            for date in cleared {
+                dayPlanDiffs[date] = DayPlanDiff(before: dayPlan[date], after: nil)
+                dayPlan[date] = nil
+            }
+            out["dayPlan"] = .object(dayPlan)
+        }
+        return (out, weekDiff, dayPlanDiffs)
+    }
+
+    /// Post-compile check of a weekly-template write: untouched weekdays and surviving overrides are
+    /// unchanged, cleared dates are gone, no weekday holds `[]`, and every window date without an
+    /// override resolves to its new weekday routines.
+    private static func verifyWeekCompile(
+        baseRoot: Object,
+        compiledWeek: [String: [String]],
+        cleared: [String],
+        today: String
+    ) throws {
+        let test = applyingWeekSchedule(baseRoot, compiledWeek: compiledWeek, cleared: cleared).root
+        var bad: [String] = []
+
+        let beforeSlots = CoachContext.normalizedWeekSlots(baseRoot)
+        let afterSlots = CoachContext.normalizedWeekSlots(test)
+        for wd in 0...6 {
+            let key = String(wd)
+            if afterSlots[key] != (compiledWeek[key] ?? beforeSlots[key]) { bad.append("week.\(key)") }
+        }
+        if (test["week"]?.object ?? [:]).values.contains(.array([])) { bad.append(CoachContext.weekDigestKey) }
+
+        let beforePlan = baseRoot["dayPlan"]?.object ?? [:]
+        let afterPlan = test["dayPlan"]?.object ?? [:]
+        let clearedSet = Set(cleared)
+        for (date, val) in beforePlan where afterPlan[date] != (clearedSet.contains(date) ? nil : val) {
+            bad.append(date)
+        }
+
+        let routineIdsExisting = Set((test["routines"]?.arrayValue ?? []).compactMap { $0.object?["id"]?.stringValue })
+        for date in (0...maxWindowDays).compactMap({ Day.adding($0, to: today) }) where afterPlan[date] == nil {
+            guard let wd = Day.weekday(date) else { continue }
+            let expected = (afterSlots[String(wd)] ?? []).filter { routineIdsExisting.contains($0) }
+            if Schedule.routineIds(test, on: date, today: today) != expected { bad.append(date) }
+        }
+        if !bad.isEmpty {
+            throw ValidationError.unexpectedSideEffect(dates: bad)
+        }
+    }
+
+    /// Live apply of a `set_week_schedule` preview: re-checks `week` and each cleared date by digest,
+    /// re-verifies against the live document, then writes atomically.
+    private static func applyWeekSchedule(
+        _ preview: Preview,
+        to root: inout Object,
+        currentToday: String,
+        acceptToken: String,
+        acceptedAt: Double,
+        appliedTokens: inout [String: String]
+    ) throws -> AIUndoRecord? {
+        var stale: [String] = []
+        if CoachContext.weekDigest(root) != preview.expectedDigests[CoachContext.weekDigestKey] {
+            stale.append(CoachContext.weekDigestKey)
+        }
+        for date in preview.clearedOverrideDates
+        where CoachContext.dayDigest(root, date: date, today: currentToday) != preview.expectedDigests[date] {
+            stale.append(date)
+        }
+        if !stale.isEmpty {
+            throw ValidationError.stalePlan(changedDates: stale)
+        }
+        try verifyWeekCompile(
+            baseRoot: root,
+            compiledWeek: preview.compiledWeek,
+            cleared: preview.clearedOverrideDates,
+            today: currentToday
+        )
+
+        let result = applyingWeekSchedule(root, compiledWeek: preview.compiledWeek, cleared: preview.clearedOverrideDates)
+        root = result.root
+        appliedTokens[acceptToken] = currentToday
+        return AIUndoRecord(
+            tokenId: acceptToken,
+            acceptedAt: acceptedAt,
+            acceptedDay: currentToday,
+            dayPlanDiffs: result.dayPlanDiffs,
+            createdClones: [:],
+            weekDiff: result.weekDiff.isEmpty ? nil : result.weekDiff
         )
     }
 
@@ -1329,6 +1911,36 @@ public enum CoachOps {
     private static func parseOptionalInteger(_ val: JSONValue?, field: String, min: Int, max: Int, idx: Int) throws -> Int? {
         guard let val else { return nil }
         return try requireInteger(val, field: field, min: min, max: max, idx: idx)
+    }
+
+    private static func parseOptionalNumber(_ val: JSONValue?, field: String, min: Double, max: Double, idx: Int) throws -> Double? {
+        guard let val else { return nil }
+        guard case .number(let d) = val, d.isFinite else {
+            throw ValidationError.invalidSchema("op[\(idx)].\(field) must be a finite number")
+        }
+        guard d >= min && d <= max else {
+            throw ValidationError.invalidSchema("op[\(idx)].\(field)=\(d) out of range \(min)...\(max)")
+        }
+        return d
+    }
+
+    private static func parseOptionalNutritionClearFields(_ val: JSONValue?, idx: Int) throws -> [NutritionGoalField] {
+        guard let val else { return [] }
+        guard let arr = val.arrayValue, !arr.isEmpty, arr.count <= NutritionGoalField.allCases.count else {
+            throw ValidationError.invalidSchema("op[\(idx)].clear must be an array of 1...\(NutritionGoalField.allCases.count) fields")
+        }
+        var seen = Set<NutritionGoalField>()
+        var out: [NutritionGoalField] = []
+        for item in arr {
+            guard let raw = item.stringValue, let field = NutritionGoalField(rawValue: raw) else {
+                throw ValidationError.invalidSchema("op[\(idx)].clear contains unknown nutrition goal field")
+            }
+            guard seen.insert(field).inserted else {
+                throw ValidationError.invalidSchema("op[\(idx)].clear contains duplicate field '\(raw)'")
+            }
+            out.append(field)
+        }
+        return out
     }
 
     private static func parseOptionalReason(_ val: JSONValue?, idx: Int) throws -> String? {

@@ -549,3 +549,284 @@ def test_fallback_model_failover_on_429_503_and_never_on_401(tmp_path):
     with pytest.raises(ai.AIUpstreamAuthError):
         asyncio.run(svc.test_connection())
     assert auth_calls == ["gemini-4-hydrogen"]
+
+
+def test_web_coach_set_nutrition_goals_propose_apply_staleness_and_undo(tmp_path):
+    today = dt.date.today().isoformat()
+    store = Store(tmp_path)
+    base_state = {
+        "unit": "kg",
+        "routines": [{"id": "r1", "name": "Push", "ex": [{"id": "ex-1", "sets": 3, "reps": 8}]}],
+        "week": {"1": ["r1"]},
+        "dayPlan": {},
+        "workouts": [{"id": "w-today", "d": today, "entries": []}],
+        "bodyweight": [{"d": today, "w": 75.0, "t": 1000}],
+    }
+    store.put(base_state)
+
+    class _NoBackup:
+        def soon(self):
+            pass
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        return _ok_completion(
+            json.dumps({
+                "answer": "I suggest 2,200 kcal and 165 g protein for a lean cut.",
+                "ops": [{
+                    "type": "set_nutrition_goals",
+                    "kcal": 2200,
+                    "protein": 165,
+                    "carbs": 230,
+                    "fat": 65,
+                    "proteinPerKg": None,
+                    "clear": None,
+                    "reason": "Lean cut target",
+                }],
+            }),
+            tokens=(40, 20),
+        )
+
+    svc = ai.AIService(tmp_path, client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    svc.save_config(base_url="https://api.good.example/v1", model="m-1", api_key=SAVED_KEY)
+
+    # Propose works even while today is locked on the web and already has a logged workout.
+    proposal = asyncio.run(cw.propose_coach_change(
+        svc, store, message="Set lean cut nutrition goals", today=today, timezone="UTC", lang="en"
+    ))
+    assert proposal["hasChanges"] is True
+    assert proposal["touchedDates"] == []
+    assert cw.NUTRITION_GOALS_DIGEST_KEY in proposal["expectedDigests"]
+    ng_diff = proposal["nutritionGoalsDiff"]
+    assert ng_diff is not None
+    assert ng_diff["before"]["kcal"] is None
+    assert ng_diff["before"]["protein"] == 150 and ng_diff["before"]["proteinIsDerived"] is True
+    assert ng_diff["after"]["kcal"] == 2200
+    assert ng_diff["after"]["protein"] == 165 and ng_diff["after"]["proteinIsDerived"] is False
+    assert ng_diff["reasons"] == ["Lean cut target"]
+
+    # Stale nutritionGoals digest is rejected with 409 stale-preview.
+    with pytest.raises(cw.CoachConflictError) as exc:
+        cw.apply_coach_preview(
+            store, _NoBackup(), tmp_path,
+            ops=proposal["changes"],
+            base_rev=proposal["baseRev"],
+            base_wid=proposal["baseWid"],
+            expected_digests={cw.NUTRITION_GOALS_DIGEST_KEY: "0000000000000000"},
+            today=today, timezone="UTC", lang="en",
+        )
+    assert exc.value.code == "stale-preview"
+
+    # Apply saves nutritionGoals, stamps edited["nutritionGoals"], and does NOT write dayPlan.
+    applied = cw.apply_coach_preview(
+        store, _NoBackup(), tmp_path,
+        ops=proposal["changes"],
+        base_rev=proposal["baseRev"],
+        base_wid=proposal["baseWid"],
+        expected_digests=proposal["expectedDigests"],
+        today=today, timezone="UTC", lang="en",
+    )
+    assert applied["ok"] is True
+    assert applied["undo"]["status"] == "available"
+    assert applied["undo"]["touchedNutritionGoals"] is True
+    assert applied["undo"]["touchedDates"] == []
+
+    _, saved_state = store.current()
+    assert saved_state["nutritionGoals"] == {"kcal": 2200, "protein": 165, "carbs": 230, "fat": 65}
+    assert "nutritionGoals" in saved_state.get("edited", {})
+    assert "dayPlan" not in saved_state.get("edited", {})
+
+    # Undo works even though today is locked and has a logged workout, restoring concrete `{}`.
+    undone = cw.undo_coach_batch(
+        store, _NoBackup(), tmp_path,
+        token_id=applied["undo"]["tokenId"],
+        today=today, timezone="UTC",
+    )
+    assert undone["ok"] is True
+    assert undone["restoredNutritionGoals"] is True
+    assert undone["skippedNutritionGoals"] is False
+    _, after_undo = store.current()
+    assert after_undo["nutritionGoals"] == {}
+    assert cw.get_undo_status(store, tmp_path, today=today) is None
+
+
+def test_web_coach_set_week_schedule_propose_apply_undo_and_i5_queue_parity(tmp_path):
+    today = dt.date.today().isoformat()
+    tomorrow = (dt.date.today() + dt.timedelta(days=1)).isoformat()
+    day2 = (dt.date.today() + dt.timedelta(days=2)).isoformat()
+    yesterday = (dt.date.today() - dt.timedelta(days=1)).isoformat()
+
+    store = Store(tmp_path)
+    base_state = {
+        "unit": "kg",
+        "weekStart": 1,
+        "bwGoal": 75.0,
+        "routines": [
+            {"id": "r-push", "name": "Push", "ex": [{"id": "0025", "sets": 4, "reps": 8}]},
+            {"id": "r-pull", "name": "Pull", "ex": [{"id": "0027", "sets": 4, "reps": 10}]},
+        ],
+        "week": {"1": "r-push", "3": ["r-pull"], "5": ["r-push"]},
+        "dayPlan": {
+            today: "rest",
+            tomorrow: "r-pull",  # unlocked future override -> cleared
+            day2: "r-push",      # logged future override -> preserved!
+        },
+        "workouts": [
+            {"id": "w-today", "d": today, "entries": []},
+            {"id": "w-day2", "d": day2, "entries": []},
+        ],
+        "bodyweight": [
+            {"d": (dt.date.today() - dt.timedelta(days=20)).isoformat(), "w": 79.0, "t": 1000},
+            {"d": yesterday, "w": 77.5, "t": 2000},
+        ],
+        "measurements": [
+            {
+                "d": yesterday,
+                "bodyFat": 15.5,
+                "other": [{"id": "scale-muscleMass", "value": 61.0}],
+                "note": "private note",
+            }
+        ],
+        "meals": {
+            "m1": {"id": "m1", "date": yesterday, "name": "Chicken", "kcal": 1800, "protein": 150, "carbs": 180, "fat": 50, "_ts": 100},
+            "m2": {"id": "m2", "date": today, "name": "Beef", "kcal": 2200, "protein": 170, "carbs": 220, "fat": 70, "_ts": 200},
+        },
+    }
+    store.put(base_state)
+
+    class _NoBackup:
+        def soon(self):
+            pass
+
+    # Verify expanded web context fields and week_digest normalization parity.
+    built = cw.build_web_coach_context(base_state, today=today, timezone="UTC", lang="en")
+    snap = built["context"]
+    assert snap["weekStart"] == 1
+    assert len(snap["weekTemplate"]) == 7
+    assert snap["weekTemplate"][1] == {"weekday": 1, "weekdayName": "Mon", "routineAliases": ["R1"]}
+    assert snap["nutritionHistory7d"] == {
+        "daysLogged": 2,
+        "avgKcal": 2000,
+        "avgProtein": 160,
+        "avgCarbs": 200,
+        "avgFat": 60,
+    }
+    assert snap["bodyProfile"] == {
+        "latestWeightKg": 77.5,
+        "weightDelta30dKg": -1.5,
+        "weightGoalKg": 75,
+        "latestBodyFatPct": 15.5,
+        "latestMuscleMassKg": 61,
+    }
+    assert cw.week_digest(base_state) == cw.week_digest({
+        "week": {"1": ["r-push"], "3": "r-pull", "5": ["r-push"], "2": []},
+    })
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        return _ok_completion(
+            json.dumps({
+                "answer": "I suggest training on Mon, Tue, Thu, and Fri, clearing upcoming single-day overrides.",
+                "ops": [{
+                    "type": "set_week_schedule",
+                    "days": [
+                        {"weekday": 1, "routineIds": ["R1"]},
+                        {"weekday": 2, "routineIds": ["R2"]},
+                        {"weekday": 3, "routineIds": []},
+                        {"weekday": 4, "routineIds": ["R1"]},
+                        {"weekday": 5, "routineIds": ["R2"]},
+                    ],
+                    "clearFutureOverrides": True,
+                    "reason": "Mon/Tue/Thu/Fri split",
+                }],
+            }),
+            tokens=(50, 30),
+        )
+
+    svc = ai.AIService(tmp_path, client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    svc.save_config(base_url="https://api.good.example/v1", model="m-1", api_key=SAVED_KEY)
+
+    proposal = asyncio.run(cw.propose_coach_change(
+        svc, store, message="Change weekly schedule to Mon, Tue, Thu, Fri", today=today, timezone="UTC", lang="en"
+    ))
+    assert proposal["hasChanges"] is True
+    assert cw.WEEK_DIGEST_KEY in proposal["expectedDigests"]
+    assert tomorrow in proposal["expectedDigests"]
+    assert day2 not in proposal["expectedDigests"]
+    ws_diff = proposal["weekScheduleDiff"]
+    assert ws_diff is not None
+    assert [d["weekday"] for d in ws_diff["days"]] == [2, 3, 4, 5]
+    assert ws_diff["days"][1]["afterRoutineIds"] == []
+    assert ws_diff["clearedOverrideDates"] == [tomorrow]
+
+    # Stale week digest -> 409 stale-preview.
+    with pytest.raises(cw.CoachConflictError) as exc:
+        cw.apply_coach_preview(
+            store, _NoBackup(), tmp_path,
+            ops=proposal["changes"],
+            base_rev=proposal["baseRev"],
+            base_wid=proposal["baseWid"],
+            expected_digests={**proposal["expectedDigests"], cw.WEEK_DIGEST_KEY: "0000000000000000"},
+            today=today, timezone="UTC", lang="en",
+        )
+    assert exc.value.code == "stale-preview"
+
+    # Apply persists week (rest day key "3" deleted — never []) and clears unlocked future override.
+    applied = cw.apply_coach_preview(
+        store, _NoBackup(), tmp_path,
+        ops=proposal["changes"],
+        base_rev=proposal["baseRev"],
+        base_wid=proposal["baseWid"],
+        expected_digests=proposal["expectedDigests"],
+        today=today, timezone="UTC", lang="en",
+    )
+    assert applied["ok"] is True
+    assert applied["undo"]["status"] == "available"
+    assert applied["undo"]["touchedWeek"] is True
+    assert applied["undo"]["touchedWeekdays"] == [2, 3, 4, 5]
+    assert applied["undo"]["touchedDates"] == [tomorrow]
+
+    _, saved = store.current()
+    assert "3" not in saved["week"]
+    assert [] not in saved["week"].values()
+    assert saved["week"]["2"] == ["r-pull"]
+    assert saved["week"]["4"] == ["r-push"]
+    assert saved["week"]["5"] == ["r-pull"]
+    assert tomorrow not in saved["dayPlan"]
+    assert saved["dayPlan"][today] == "rest"
+    assert saved["dayPlan"][day2] == "r-push"
+
+    # Undo restores weekdays AND cleared override even while today is locked on the web.
+    undone = cw.undo_coach_batch(
+        store, _NoBackup(), tmp_path,
+        token_id=applied["undo"]["tokenId"],
+        today=today, timezone="UTC",
+    )
+    assert undone["ok"] is True
+    assert undone["restoredWeekdays"] == [2, 3, 4, 5]
+    assert undone["skippedWeekdays"] == []
+    assert undone["restoredDates"] == [tomorrow]
+    _, after_undo = store.current()
+    assert "2" not in after_undo["week"]
+    assert after_undo["week"]["3"] == ["r-pull"]
+    assert after_undo["week"]["5"] == ["r-push"]
+    assert after_undo["dayPlan"][tomorrow] == "r-pull"
+
+    # I5 parity: active programme queue forces rotation mode even when scheduleMode == "week".
+    queued_state = copy.deepcopy(base_state)
+    queued_state["scheduleMode"] = "week"
+    queued_state["queue"] = {
+        "ids": ["r-push", "r-pull"],
+        "startsOn": today,
+        "since": 1000,
+    }
+    q_snap = cw.build_web_coach_context(queued_state, today=today, timezone="UTC", lang="en")["context"]
+    assert q_snap["scheduleMode"] == "rotation"
+    assert "set_week_schedule" not in q_snap["allowedOps"]
+    with pytest.raises(ai.AIBadRequestError) as q_exc:
+        cw.preview_coach_ops(
+            queued_state,
+            [{"type": "set_week_schedule", "days": [{"weekday": 1, "routineIds": ["r-push"]}]}],
+            snapshot=q_snap,
+            today=today,
+            lang="en",
+        )
+    assert q_exc.value.code == "disallowed_in_rotation_mode"

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Bot,
+  Calendar,
   Check,
   CheckCircle2,
   Clock,
@@ -13,6 +14,7 @@ import {
   Send,
   Settings,
   Sparkles,
+  Utensils,
   X,
 } from 'lucide-react'
 import { Panel } from '@/components/charts'
@@ -41,7 +43,8 @@ const QUICK_PROMPTS = [
   'How is my weekly muscle balance and fatigue looking?',
   "Move tomorrow's workout to the day after tomorrow.",
   'Reduce sets by 1 on my most fatigued muscle next session.',
-  'Suggest a lighter recovery tweak for my next training day.',
+  'Set daily nutrition goals for my current training volume and bodyweight.',
+  'Change my weekly training schedule to Mon, Tue, Thu, Fri.',
 ]
 
 type ProposalStatus = 'pending' | 'applying' | 'applied' | 'dismissed' | 'superseded'
@@ -351,10 +354,14 @@ export function CoachView({
       {undo && (
         <Card className="flex flex-col gap-3 rounded-2xl px-5 py-3.5 shadow-none sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="text-[13.5px] font-medium">{t('Last AI Plan Change')}</p>
+            <p className="text-[13.5px] font-medium">{t('Last AI Coach Change')}</p>
             <p className="text-[12.5px] text-muted-foreground">
               {undo.status === 'available'
-                ? undo.touchedDates.map((d) => shortDate(d, lang)).join(', ')
+                ? [
+                    ...(undo.touchedWeek ? [t('Weekly schedule')] : []),
+                    ...undo.touchedDates.map((d) => shortDate(d, lang)),
+                    ...(undo.touchedNutritionGoals ? [t('Daily nutrition goals')] : []),
+                  ].join(' · ')
                 : t('Undo unavailable because a touched day is today or already has a logged workout.')}
             </p>
           </div>
@@ -517,7 +524,17 @@ export function CoachView({
                         )}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <p className="text-[13px] font-semibold">{t('Proposed Plan Changes')}</p>
+                          <p className="text-[13px] font-semibold">
+                            {propState.data.weekScheduleDiff &&
+                            (propState.data.weekScheduleDiff.days.length > 0 ||
+                              propState.data.weekScheduleDiff.clearedOverrideDates.length > 0)
+                              ? t('Proposed Weekly Schedule Changes')
+                              : propState.data.dayDiffs.length > 0 && propState.data.nutritionGoalsDiff
+                                ? t('Proposed Changes')
+                                : propState.data.nutritionGoalsDiff
+                                  ? t('Proposed Nutrition Goal Changes')
+                                  : t('Proposed Plan Changes')}
+                          </p>
                           {effectiveStatus === 'pending' && (
                             <span className="text-[11.5px] text-muted-foreground">
                               {t('Review the diff below. Nothing changes until you confirm.')}
@@ -525,59 +542,202 @@ export function CoachView({
                           )}
                         </div>
 
-                        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-                          {propState.data.dayDiffs.map((diff) => (
-                            <div
-                              key={diff.date}
-                              className="flex flex-col gap-2 rounded-xl border border-primary/25 bg-primary/[0.03] p-3"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-[13px] font-semibold">
-                                  {shortDate(diff.date, lang)} ({diff.date})
-                                </span>
-                                {diff.after.isAIClone && (
-                                  <Badge className="rounded-full bg-primary/15 text-primary hover:bg-primary/15">
-                                    {t('AI adjusted')}
-                                  </Badge>
+                        {propState.data.weekScheduleDiff &&
+                          (propState.data.weekScheduleDiff.days.length > 0 ||
+                            propState.data.weekScheduleDiff.clearedOverrideDates.length > 0) && (() => {
+                            const ws = propState.data.weekScheduleDiff!
+                            const fmtRoutines = (names: (string | null)[], ids: string[]) => {
+                              if (ids.length === 0) return t('Rest day')
+                              const labels = ids.map((id, idx) => names[idx] || id)
+                              return labels.join(' + ')
+                            }
+                            return (
+                              <div className="flex flex-col gap-2 rounded-xl border border-primary/25 bg-primary/[0.03] p-3">
+                                <div className="flex items-center gap-1.5 text-[13px] font-semibold">
+                                  <Calendar className="size-3.5 text-primary" aria-hidden />
+                                  <span>{t('Weekly schedule')}</span>
+                                </div>
+                                {ws.days.length > 0 && (
+                                  <div className="flex flex-col gap-1.5">
+                                    {ws.days.map((d) => (
+                                      <div
+                                        key={d.weekday}
+                                        className="grid grid-cols-[minmax(52px,auto)_1fr_auto_1fr] items-center gap-2 text-[12.5px]"
+                                      >
+                                        <span className="font-medium text-foreground">
+                                          {weekdayShort(d.weekday, lang)}
+                                        </span>
+                                        <div className="rounded-lg border border-border bg-background px-2.5 py-1 text-muted-foreground">
+                                          {fmtRoutines(d.beforeRoutineNames, d.beforeRoutineIds)}
+                                        </div>
+                                        <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden />
+                                        <div className="rounded-lg border border-primary/40 bg-background px-2.5 py-1 font-medium text-foreground">
+                                          {fmtRoutines(d.afterRoutineNames, d.afterRoutineIds)}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                                {ws.clearedOverrideDates.length > 0 && (
+                                  <p className="text-[11.5px] text-muted-foreground">
+                                    {t('Clears {count} upcoming single-day override(s): {dates}', {
+                                      count: ws.clearedOverrideDates.length,
+                                      dates: ws.clearedOverrideDates.map((d) => shortDate(d, lang)).join(', '),
+                                    })}
+                                  </p>
+                                )}
+                                {ws.reasons.length > 0 && (
+                                  <p className="text-[11.5px] text-muted-foreground">
+                                    {ws.reasons.join(' · ')}
+                                  </p>
                                 )}
                               </div>
-                              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-[12.5px]">
-                                <div className="rounded-lg border border-border bg-background px-2.5 py-1.5">
-                                  <p className="text-[10.5px] text-muted-foreground">{t('Before')}</p>
-                                  <p className="font-medium">
-                                    {diff.before.isRest ? t('Rest day') : diff.before.routineName || '—'}
-                                  </p>
+                            )
+                          })()}
+
+                        {propState.data.dayDiffs.length > 0 && (
+                          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                            {propState.data.dayDiffs.map((diff) => (
+                              <div
+                                key={diff.date}
+                                className="flex flex-col gap-2 rounded-xl border border-primary/25 bg-primary/[0.03] p-3"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[13px] font-semibold">
+                                    {shortDate(diff.date, lang)} ({diff.date})
+                                  </span>
+                                  {diff.after.isAIClone && (
+                                    <Badge className="rounded-full bg-primary/15 text-primary hover:bg-primary/15">
+                                      {t('AI adjusted')}
+                                    </Badge>
+                                  )}
                                 </div>
-                                <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden />
-                                <div className="rounded-lg border border-primary/40 bg-background px-2.5 py-1.5">
-                                  <p className="text-[10.5px] text-primary">{t('After')}</p>
-                                  <p className="font-medium">
-                                    {diff.after.isRest ? t('Rest day') : diff.after.routineName || '—'}
-                                  </p>
+                                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-[12.5px]">
+                                  <div className="rounded-lg border border-border bg-background px-2.5 py-1.5">
+                                    <p className="text-[10.5px] text-muted-foreground">{t('Before')}</p>
+                                    <p className="font-medium">
+                                      {diff.before.isRest ? t('Rest day') : diff.before.routineName || '—'}
+                                    </p>
+                                  </div>
+                                  <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden />
+                                  <div className="rounded-lg border border-primary/40 bg-background px-2.5 py-1.5">
+                                    <p className="text-[10.5px] text-primary">{t('After')}</p>
+                                    <p className="font-medium">
+                                      {diff.after.isRest ? t('Rest day') : diff.after.routineName || '—'}
+                                    </p>
+                                  </div>
                                 </div>
+                                {diff.slotChanges.length > 0 && (
+                                  <ul className="space-y-1 text-[12px] text-muted-foreground">
+                                    {diff.slotChanges.map((sc, i) => (
+                                      <li key={i}>
+                                        {sc.kind === 'swapped' &&
+                                          `${t('Swap')}: ${sc.fromName} → ${sc.toName} (${sc.sets}${sc.reps ? ` × ${sc.reps}` : ''})`}
+                                        {sc.kind === 'setsChanged' &&
+                                          `${sc.name}: ${sc.beforeSets} → ${sc.afterSets} ${t('Sets')}${sc.afterReps ? ` × ${sc.afterReps}` : ''}`}
+                                        {sc.kind === 'added' &&
+                                          `${t('Added')}: ${sc.name} (${sc.sets}${sc.reps ? ` × ${sc.reps}` : ''})`}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                                {diff.reasons.length > 0 && (
+                                  <p className="text-[11.5px] text-muted-foreground">
+                                    {diff.reasons.join(' · ')}
+                                  </p>
+                                )}
                               </div>
-                              {diff.slotChanges.length > 0 && (
-                                <ul className="space-y-1 text-[12px] text-muted-foreground">
-                                  {diff.slotChanges.map((sc, i) => (
-                                    <li key={i}>
-                                      {sc.kind === 'swapped' &&
-                                        `${t('Swap')}: ${sc.fromName} → ${sc.toName} (${sc.sets}${sc.reps ? ` × ${sc.reps}` : ''})`}
-                                      {sc.kind === 'setsChanged' &&
-                                        `${sc.name}: ${sc.beforeSets} → ${sc.afterSets} ${t('Sets')}${sc.afterReps ? ` × ${sc.afterReps}` : ''}`}
-                                      {sc.kind === 'added' &&
-                                        `${t('Added')}: ${sc.name} (${sc.sets}${sc.reps ? ` × ${sc.reps}` : ''})`}
-                                    </li>
-                                  ))}
-                                </ul>
-                              )}
-                              {diff.reasons.length > 0 && (
+                            ))}
+                          </div>
+                        )}
+
+                        {propState.data.nutritionGoalsDiff && (() => {
+                          const ng = propState.data.nutritionGoalsDiff
+                          const fmtKcal = (v: number | null) =>
+                            v === null ? t('Not set') : `${fmtInt(v)} kcal`
+                          const fmtGrams = (v: number | null, auto = false) =>
+                            v === null
+                              ? t('Not set')
+                              : auto
+                                ? `${fmtInt(v)} g (${t('Auto')})`
+                                : `${fmtInt(v)} g`
+                          const fmtPerKg = (v: number) => `${Number(v.toFixed(1))} g/kg`
+                          const rows: { key: string; label: string; before: string; after: string }[] = []
+                          if (ng.before.kcal !== ng.after.kcal) {
+                            rows.push({
+                              key: 'kcal',
+                              label: t('Calories'),
+                              before: fmtKcal(ng.before.kcal),
+                              after: fmtKcal(ng.after.kcal),
+                            })
+                          }
+                          if (
+                            ng.before.protein !== ng.after.protein ||
+                            ng.before.proteinIsDerived !== ng.after.proteinIsDerived ||
+                            ng.before.stored.protein !== ng.after.stored.protein
+                          ) {
+                            rows.push({
+                              key: 'protein',
+                              label: t('Protein'),
+                              before: fmtGrams(ng.before.protein, ng.before.proteinIsDerived),
+                              after: fmtGrams(ng.after.protein, ng.after.proteinIsDerived),
+                            })
+                          }
+                          if (Math.abs(ng.before.proteinPerKg - ng.after.proteinPerKg) >= 0.001) {
+                            rows.push({
+                              key: 'proteinPerKg',
+                              label: t('Protein per kg'),
+                              before: fmtPerKg(ng.before.proteinPerKg),
+                              after: fmtPerKg(ng.after.proteinPerKg),
+                            })
+                          }
+                          if (ng.before.carbs !== ng.after.carbs) {
+                            rows.push({
+                              key: 'carbs',
+                              label: t('Carbs'),
+                              before: fmtGrams(ng.before.carbs),
+                              after: fmtGrams(ng.after.carbs),
+                            })
+                          }
+                          if (ng.before.fat !== ng.after.fat) {
+                            rows.push({
+                              key: 'fat',
+                              label: t('Fat'),
+                              before: fmtGrams(ng.before.fat),
+                              after: fmtGrams(ng.after.fat),
+                            })
+                          }
+                          return (
+                            <div className="flex flex-col gap-2 rounded-xl border border-primary/25 bg-primary/[0.03] p-3">
+                              <div className="flex items-center gap-1.5 text-[13px] font-semibold">
+                                <Utensils className="size-3.5 text-primary" aria-hidden />
+                                <span>{t('Daily nutrition goals')}</span>
+                              </div>
+                              <div className="flex flex-col gap-1.5">
+                                {rows.map((r) => (
+                                  <div
+                                    key={r.key}
+                                    className="grid grid-cols-[minmax(88px,auto)_1fr_auto_1fr] items-center gap-2 text-[12.5px]"
+                                  >
+                                    <span className="font-medium text-foreground">{r.label}</span>
+                                    <div className="rounded-lg border border-border bg-background px-2.5 py-1 text-muted-foreground">
+                                      {r.before}
+                                    </div>
+                                    <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden />
+                                    <div className="rounded-lg border border-primary/40 bg-background px-2.5 py-1 font-medium text-foreground">
+                                      {r.after}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                              {ng.reasons.length > 0 && (
                                 <p className="text-[11.5px] text-muted-foreground">
-                                  {diff.reasons.join(' · ')}
+                                  {ng.reasons.join(' · ')}
                                 </p>
                               )}
                             </div>
-                          ))}
-                        </div>
+                          )
+                        })()}
 
                         {propState.error && (
                           <p className="text-[12.5px] text-destructive">{propState.error}</p>
@@ -754,6 +914,22 @@ export function CoachView({
               ) : (
                 <p className="mt-0.5">{t('No meals logged today')}</p>
               )}
+              {(() => {
+                const g = summary.todayNutrition.goals
+                const parts: string[] = []
+                if (typeof g.kcal === 'number') parts.push(`${fmtInt(g.kcal)} kcal`)
+                if (typeof g.protein === 'number') {
+                  parts.push(`P ${fmtInt(g.protein)}g${g.proteinIsDerived ? ` (${t('Auto')})` : ''}`)
+                }
+                if (typeof g.carbs === 'number') parts.push(`C ${fmtInt(g.carbs)}g`)
+                if (typeof g.fat === 'number') parts.push(`F ${fmtInt(g.fat)}g`)
+                if (parts.length === 0) return null
+                return (
+                  <p className="mt-1 text-[12px]">
+                    {t('Daily goals')}: {parts.join(' · ')}
+                  </p>
+                )
+              })()}
             </div>
           </Panel>
         </div>

@@ -66,11 +66,11 @@ def _mock_client(handler):
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
-# 1. Shared schema & semantic fixtures parity (26 schema + 21 semantic) with Swift CoachOpsTests.
+# 1. Shared schema & semantic fixtures parity (39 schema + 31 semantic) with Swift CoachOpsTests.
 def test_shared_coach_ops_fixtures_match_swift_parity():
     fixtures = json.loads(SHARED_FIXTURES_PATH.read_text(encoding="utf-8"))
-    assert len(fixtures["schema"]) == 26
-    assert len(fixtures["semantic"]) == 21
+    assert len(fixtures["schema"]) == 39
+    assert len(fixtures["semantic"]) == 31
 
     for case in fixtures["schema"]:
         errs = ai.validate_coach_ops_schema(case["ops"])
@@ -185,7 +185,7 @@ def test_coach_response_schema_is_openai_strict_compliant():
             _walk(node["items"], f"{path}.items")
         if "anyOf" in node:
             variants = node["anyOf"]
-            assert isinstance(variants, list) and len(variants) == 5
+            assert isinstance(variants, list) and len(variants) == 7
             seen_types = set()
             for idx, variant in enumerate(variants):
                 _walk(variant, f"{path}.anyOf[{idx}]")
@@ -193,7 +193,7 @@ def test_coach_response_schema_is_openai_strict_compliant():
                 assert t_prop.get("type") == "string"
                 assert isinstance(t_prop.get("enum"), list) and len(t_prop["enum"]) == 1
                 seen_types.add(t_prop["enum"][0])
-            assert seen_types == {"move_day", "skip", "swap_exercise", "set_sets", "add"}
+            assert seen_types == {"move_day", "skip", "swap_exercise", "set_sets", "add", "set_nutrition_goals", "set_week_schedule"}
 
     _walk(root)
 
@@ -676,3 +676,270 @@ def test_coach_history_prompt_isolation_no_history_parity_and_repair(phone, monk
     assert attempt2_msgs[2]["role"] == "assistant"
     assert attempt2_msgs[3]["role"] == "user"
     assert "locked_date" in attempt2_msgs[3]["content"]
+
+
+def test_coach_set_nutrition_goals_end_to_end_and_conflict_repair(phone, monkeypatch):
+    _configure_env(monkeypatch)
+    golden = _load_golden()["request"]
+
+    # Case 1: valid set_nutrition_goals with nullable nulls and empty clear array stripped cleanly.
+    def ok_handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        assert "set_nutrition_goals" in body["messages"][0]["content"]
+        return _completion_response(
+            {
+                "answer": "I suggest a 2,150 kcal daily target with 165 g protein for your cut.",
+                "ops": [
+                    {
+                        "type": "set_nutrition_goals",
+                        "kcal": 2150.0,
+                        "protein": 165,
+                        "carbs": 220,
+                        "fat": 65,
+                        "proteinPerKg": None,
+                        "clear": [],
+                        "reason": "Moderate calorie deficit",
+                    }
+                ],
+            }
+        )
+
+    phone.app.state.ai.client = _mock_client(ok_handler)
+    r = phone.post("/api/ai/coach", json={**golden, "message": "Set my daily cut macros"})
+    assert r.status_code == 200
+    assert r.json() == {
+        "answer": "I suggest a 2,150 kcal daily target with 165 g protein for your cut.",
+        "changes": [
+            {
+                "type": "set_nutrition_goals",
+                "kcal": 2150,
+                "protein": 165,
+                "carbs": 220,
+                "fat": 65,
+                "reason": "Moderate calorie deficit",
+            }
+        ],
+        "note": None,
+    }
+
+    # Case 2: conflicting protein + proteinPerKg triggers repair and recovers on attempt 2.
+    calls = 0
+
+    def repair_handler(req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return _completion_response(
+                {
+                    "answer": "Setting automatic protein target.",
+                    "ops": [
+                        {
+                            "type": "set_nutrition_goals",
+                            "kcal": 2400,
+                            "protein": 160,
+                            "carbs": None,
+                            "fat": None,
+                            "proteinPerKg": 2.2,
+                            "clear": None,
+                            "reason": "Auto protein",
+                        }
+                    ],
+                }
+            )
+        body = json.loads(req.content.decode("utf-8"))
+        assert "conflicting_nutrition_fields" in body["messages"][3]["content"]
+        return _completion_response(
+            {
+                "answer": "I suggest 2,400 kcal and 2.2 g/kg automatic protein.",
+                "ops": [
+                    {
+                        "type": "set_nutrition_goals",
+                        "kcal": 2400,
+                        "protein": None,
+                        "carbs": None,
+                        "fat": None,
+                        "proteinPerKg": 2.2,
+                        "clear": None,
+                        "reason": "Auto protein",
+                    }
+                ],
+            }
+        )
+
+    phone.app.state.ai.client = _mock_client(repair_handler)
+    r2 = phone.post("/api/ai/coach", json={**golden, "message": "Use 2.2 g/kg protein and 2400 kcal"})
+    assert r2.status_code == 200
+    assert calls == 2
+    assert r2.json()["changes"] == [
+        {
+            "type": "set_nutrition_goals",
+            "kcal": 2400,
+            "proteinPerKg": 2.2,
+            "reason": "Auto protein",
+        }
+    ]
+
+
+def test_coach_set_week_schedule_alias_decoding_context_sanitization_and_budget(phone, monkeypatch):
+    _configure_env(monkeypatch)
+    golden = _load_golden()["request"]
+    ctx = dict(golden["context"])
+    ctx["scheduleMode"] = "week"
+    ctx["allowedOps"] = list(ctx.get("allowedOps", [])) + ["set_week_schedule"]
+    ctx["weekStart"] = 1
+    ctx["weekDigest"] = "0123456789abcdef"
+    ctx["nutritionGoalsDigest"] = "fedcba9876543210"
+    ctx["weekTemplate"] = [
+        {"weekday": 0, "weekdayName": "Sun", "routineAliases": []},
+        {"weekday": 1, "weekdayName": "Mon", "routineAliases": ["R1", "raw-leaked-id"]},
+        {"weekday": 2, "weekdayName": "Tue", "routineAliases": []},
+        {"weekday": 3, "weekdayName": "Wed", "routineAliases": ["R1"]},
+        {"weekday": 4, "weekdayName": "Thu", "routineAliases": []},
+        {"weekday": 5, "weekdayName": "Fri", "routineAliases": []},
+        {"weekday": 6, "weekdayName": "Sat", "routineAliases": []},
+    ]
+    ctx["nutritionHistory7d"] = {
+        "daysLogged": 4,
+        "avgKcal": 2180,
+        "avgProtein": 162.5,
+        "avgCarbs": 215.0,
+        "avgFat": 66.2,
+    }
+    ctx["bodyProfile"] = {
+        "latestWeightKg": 76.4,
+        "weightDelta30dKg": -1.2,
+        "weightGoalKg": 74.0,
+        "latestBodyFatPct": 15.8,
+        "latestMuscleMassKg": 60.5,
+        # Must be stripped by _sanitize_context_for_llm (N2 numbers-only guarantee).
+        "date": "2026-11-26",
+        "note": "private note",
+        "photoId": "scan-secret-1",
+    }
+
+    # Verify LLM context sanitization + strict byte budget (N2).
+    llm_ctx = ai._sanitize_context_for_llm(ctx)
+    assert "weekDigest" not in llm_ctx
+    assert "nutritionGoalsDigest" not in llm_ctx
+    assert llm_ctx["weekStart"] == 1
+    assert llm_ctx["weekTemplate"][1]["routineAliases"] == ["R1"]  # unknown raw id dropped
+    assert llm_ctx["nutritionHistory7d"]["daysLogged"] == 4
+    assert set(llm_ctx["bodyProfile"]) == {
+        "latestWeightKg",
+        "weightDelta30dKg",
+        "weightGoalKg",
+        "latestBodyFatPct",
+        "latestMuscleMassKg",
+    }
+    serialized = json.dumps(llm_ctx, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    assert len(serialized.encode("utf-8")) < 28_000
+    assert "0123456789abcdef" not in serialized
+    assert "scan-secret-1" not in serialized
+
+    # End-to-end set_week_schedule alias decoding + integral float coercion.
+    captured: list[dict] = []
+
+    def ok_handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        captured.append(body)
+        return _completion_response(
+            {
+                "answer": "I suggest shifting your weekly training to Monday, Tuesday, Thursday, and Friday.",
+                "ops": [
+                    {
+                        "type": "set_week_schedule",
+                        "days": [
+                            {"weekday": 1.0, "routineIds": ["R1"]},
+                            {"weekday": 2, "routineIds": ["R1"]},
+                            {"weekday": 3, "routineIds": []},
+                            {"weekday": 4, "routineIds": ["R1"]},
+                            {"weekday": 5, "routineIds": ["R1"]},
+                        ],
+                        "clearFutureOverrides": False,
+                        "reason": "Mon/Tue/Thu/Fri schedule",
+                    }
+                ],
+            }
+        )
+
+    phone.app.state.ai.client = _mock_client(ok_handler)
+    r = phone.post("/api/ai/coach", json={**golden, "context": ctx, "message": "Move my weekly plan to Mon, Tue, Thu, Fri"})
+    assert r.status_code == 200
+    real_r1 = golden["context"]["routineAliases"][0]["id"]
+    assert r.json() == {
+        "answer": "I suggest shifting your weekly training to Monday, Tuesday, Thursday, and Friday.",
+        "changes": [
+            {
+                "type": "set_week_schedule",
+                "days": [
+                    {"weekday": 1, "routineIds": [real_r1]},
+                    {"weekday": 2, "routineIds": [real_r1]},
+                    {"weekday": 3, "routineIds": []},
+                    {"weekday": 4, "routineIds": [real_r1]},
+                    {"weekday": 5, "routineIds": [real_r1]},
+                ],
+                "clearFutureOverrides": False,
+                "reason": "Mon/Tue/Thu/Fri schedule",
+            }
+        ],
+        "note": None,
+    }
+    assert "set_week_schedule" in captured[0]["messages"][0]["content"]
+    assert "0123456789abcdef" not in captured[0]["messages"][1]["content"]
+
+    # Mixed batch triggers repair with mixed_week_schedule_batch and recovers cleanly.
+    calls = 0
+
+    def mixed_repair_handler(req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return _completion_response(
+                {
+                    "answer": "Updating both weekly days and nutrition.",
+                    "ops": [
+                        {
+                            "type": "set_week_schedule",
+                            "days": [{"weekday": 1, "routineIds": ["R1"]}],
+                            "clearFutureOverrides": None,
+                            "reason": None,
+                        },
+                        {
+                            "type": "set_nutrition_goals",
+                            "kcal": 2400,
+                            "protein": None,
+                            "carbs": None,
+                            "fat": None,
+                            "proteinPerKg": None,
+                            "clear": None,
+                            "reason": None,
+                        },
+                    ],
+                }
+            )
+        body = json.loads(req.content.decode("utf-8"))
+        assert "mixed_week_schedule_batch" in body["messages"][3]["content"]
+        return _completion_response(
+            {
+                "answer": "I suggest updating Monday to Push first.",
+                "ops": [
+                    {
+                        "type": "set_week_schedule",
+                        "days": [{"weekday": 1, "routineIds": ["R1"]}],
+                        "clearFutureOverrides": None,
+                        "reason": "Mon Push",
+                    }
+                ],
+            }
+        )
+
+    phone.app.state.ai.client = _mock_client(mixed_repair_handler)
+    r2 = phone.post("/api/ai/coach", json={**golden, "context": ctx, "message": "Put Push on Monday"})
+    assert r2.status_code == 200 and calls == 2
+    assert r2.json()["changes"] == [
+        {
+            "type": "set_week_schedule",
+            "days": [{"weekday": 1, "routineIds": [real_r1]}],
+            "reason": "Mon Push",
+        }
+    ]
