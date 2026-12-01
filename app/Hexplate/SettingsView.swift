@@ -62,6 +62,9 @@ struct SettingsView: View {
                     if Modules.isOn(model.root, "health") {
                         page("Apple Health", "heart.fill", .pink, value: String(localized: health ? "On" : "Off")) { healthPage }
                     }
+                    NavigationLink { WatchSettingsPage() } label: {
+                        row("Apple Watch", "applewatch", .teal, value: watchSummary)
+                    }
                     page("Data & backup", "folder.fill", .blue) { data }
                     page("Server", "server.rack", .gray, value: String(localized: ServerSync.shared.paired ? "Connected" : "Off")) { ServerSection() }
                 } footer: {
@@ -79,6 +82,13 @@ struct SettingsView: View {
 
     private var themeName: String {
         String(localized: appearance == "light" ? "Light" : appearance == "dark" ? "Dark" : "System")
+    }
+
+    private var watchSummary: String {
+        let s = WatchLinkStatus.shared
+        guard s.isPaired else { return String(localized: "Not paired") }
+        guard s.isWatchAppInstalled else { return String(localized: "Not installed") }
+        return String(localized: "Connected")
     }
 
     // MARK: Pages
@@ -232,12 +242,16 @@ struct SettingsView: View {
         Section {
             Toggle("Apple Health", isOn: $health)
                 .onChange(of: health) {
-                    guard health else { return }
+                    guard health else {
+                        WatchBridge.shared.send()
+                        return
+                    }
                     Task {
                         if !(await healthService.authorise()) {
                             health = false
                             healthNote = String(localized: "Apple Health is not available.")
                         }
+                        WatchBridge.shared.send()
                     }
                 }
             if healthActive && healthService.authStatus == .shouldRequest {
@@ -514,6 +528,10 @@ struct ServerSection: View {
                     }
                 }
                 Toggle("Write sync changes", isOn: $sync.writes)
+                Toggle("Upload meal photos to server", isOn: $sync.uploadMealPhotos)
+                    .onChange(of: sync.uploadMealPhotos) { _, on in
+                        if on && sync.writes { sync.run(model) }
+                    }
                 Button("Sync now") { Task { busy = true; await sync.run(model)?.value; busy = false } }
                     .disabled(busy)
                 Button("Disconnect", role: .destructive) { sync.disconnect() }
@@ -528,7 +546,7 @@ struct ServerSection: View {
             }
         } footer: {
             if sync.paired {
-                Text("Off: a sync only works out what it would change and writes it to sync-log.txt. Watch motion files are sent either way.")
+                Text("Off: a sync only works out what it would change and writes it to sync-log.txt. Watch motion files are sent either way. Meal photo sync is off by default; when enabled, saved meal photos are uploaded to your server and included in server backups for the web dashboard.")
             } else {
                 Text("On the computer, open openGym, then Settings → Pair the mobile app, and enter the code it shows.")
             }

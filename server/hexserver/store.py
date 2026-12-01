@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS motion_files (
 
 # Same rule as openGym's server (api/server.js MOTION_NAME): `20261118-120000_<exercise>_s<set>.csv`.
 MOTION_NAME = re.compile(r"^(\d{8}-\d{6})_([A-Za-z0-9_-]{1,40})_s(\d{1,3})\.csv$")
+# The phone's meal photo ids (app/Hexplate/MealPhotos.swift isValidId): checked before any path join.
+MEAL_PHOTO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 WID_KEEP = 50          # earlier write ids a document carries (`_wids`), as openGym keeps
 PAIR_SECONDS = 300
 
@@ -59,11 +61,35 @@ class Store:
         self.folder = Path(folder)
         self.motion_dir = self.folder / "motion"
         self.motion_dir.mkdir(parents=True, exist_ok=True)
+        self.meal_photos_dir = self.folder / "meal-photos"
+        self.meal_photos_dir.mkdir(parents=True, exist_ok=True)
         # ponytail: one connection, used from FastAPI's threadpool under SQLite's own locking;
         # a pool only if the dashboard ever makes this slow.
         self.db = sqlite3.connect(self.folder / "hexplate.sqlite3", check_same_thread=False, isolation_level=None)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+
+    # MARK: meal photos (JPEGs the phone uploads, `meal-photos/<photoId>.jpg`; never deleted here in v1)
+
+    def valid_meal_photo_id(self, photo_id: str) -> bool:
+        return isinstance(photo_id, str) and MEAL_PHOTO_ID_RE.fullmatch(photo_id) is not None
+
+    def meal_photo_path(self, photo_id: str) -> Path | None:
+        """The photo's path, or None for an id that is not a plain token (no path is built from it)."""
+        return self.meal_photos_dir / f"{photo_id}.jpg" if self.valid_meal_photo_id(photo_id) else None
+
+    def list_meal_photo_ids(self) -> list[str]:
+        return sorted(p.stem for p in self.meal_photos_dir.glob("*.jpg") if p.is_file() and self.valid_meal_photo_id(p.stem))
+
+    def meal_photos_total_bytes(self) -> int:
+        """Summed on every call (no cache), so the quota always sees what is on disk."""
+        total = 0
+        for p in self.meal_photos_dir.glob("*.jpg"):
+            try:
+                total += p.stat().st_size
+            except OSError:
+                pass
+        return total
 
     # MARK: settings (the dashboard's language, the backup's switch and last result)
 

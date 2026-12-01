@@ -9,19 +9,28 @@ single-threaded.
 """
 import hashlib
 import os
+import secrets
+import shutil
 from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from . import dashboard
-from .ai import AIError, AIService, read_limited_json
+from .ai import MAX_IMAGE_BYTES, AIError, AIService, read_limited_json
 from .backup import Backup
 from .signing import Signing
 from .store import Conflict, Store
 from .webhooks import Webhooks
 
 USER = {"id": "me", "name": "Hexplate"}
+
+# Meal photos: one JPEG at most the size the phone sends for an estimate; all of them together at
+# most 2 GiB, and never when the disk would drop below 1 GiB free (the OCI VM's disk is small).
+MEAL_PHOTO_MAX_BYTES = MAX_IMAGE_BYTES
+MEAL_PHOTO_DIR_CAP_BYTES = 2 * 1024 * 1024 * 1024
+MEAL_PHOTO_FREE_FLOOR_BYTES = 1 * 1024 * 1024 * 1024
+JPEG_MAGIC = b"\xff\xd8\xff"
 
 
 def create_app(folder: Path | None = None) -> FastAPI:
@@ -153,6 +162,62 @@ def create_app(folder: Path | None = None) -> FastAPI:
         except AIError as e:
             headers = {"Retry-After": str(e.retry_after)} if e.retry_after is not None else None
             return JSONResponse({"error": e.message, "code": e.code}, status_code=e.status_code, headers=headers)
+
+    # MARK: Meal photos (iPhone -> server, opt-in on the phone; no server-side deletion in v1)
+
+    @app.get("/api/meal-photos")
+    async def meal_photo_ids(req: Request):
+        if not signed_in(req):
+            return err(401, "not signed in")
+        return {"ids": store.list_meal_photo_ids()}
+
+    @app.put("/api/meal-photos/{photo_id}")
+    async def put_meal_photo(photo_id: str, req: Request):
+        # Strict order: auth, id, type, declared size; only then is a byte of the body read.
+        if not signed_in(req):
+            return err(401, "not signed in")
+        dst = store.meal_photo_path(photo_id)
+        if dst is None:
+            return err(400, "invalid photo id")
+        ctype = req.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if ctype != "image/jpeg":
+            return err(415, "image/jpeg body required")
+        declared = req.headers.get("content-length")
+        if declared is not None:
+            if not declared.isdigit() or int(declared) > MEAL_PHOTO_MAX_BYTES:
+                return err(413, "photo too large")
+        buf = bytearray()
+        async for chunk in req.stream():
+            buf += chunk
+            if len(buf) > MEAL_PHOTO_MAX_BYTES:
+                return err(413, "photo too large")
+        if not buf.startswith(JPEG_MAGIC):
+            return err(400, "not a JPEG")
+        if dst.is_file():
+            return {"ok": True, "id": photo_id, "existing": True}
+        size = len(buf)
+        if (store.meal_photos_total_bytes() + size > MEAL_PHOTO_DIR_CAP_BYTES
+                or shutil.disk_usage(store.meal_photos_dir).free - size < MEAL_PHOTO_FREE_FLOOR_BYTES):
+            return err(507, "meal photo storage is full")
+        tmp = dst.with_name(f".{photo_id}.{secrets.token_hex(8)}.part")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                view = memoryview(buf)
+                while view:
+                    view = view[os.write(fd, view):]
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.replace(tmp, dst)
+        except BaseException as e:   # never leave a temp file behind, whatever went wrong
+            tmp.unlink(missing_ok=True)
+            if isinstance(e, OSError):
+                return err(500, "could not save photo")
+            raise
+        if backup.on:
+            backup.meal_photo(photo_id)
+        return {"ok": True, "id": photo_id, "bytes": size}
 
     dashboard.install(app, store)
     return app

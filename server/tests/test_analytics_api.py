@@ -532,3 +532,111 @@ def test_analytics_index_html_returns_no_cache_on_all_branches(app):
         r = c.get(path)
         assert r.status_code == 200, path
         assert r.headers.get("cache-control") == "no-cache", path
+
+
+# MARK: - Phase 3 Logged Meals & Meal Photos Dashboard Routes
+
+
+def test_analytics_meals_filtering_sorting_and_photo_serving(app):
+    today = dt.date.today().isoformat()
+    yesterday = (dt.date.today() - dt.timedelta(days=1)).isoformat()
+    old_day = (dt.date.today() - dt.timedelta(days=10)).isoformat()
+    _, state = app.state.store.current()
+    state["meals"] = {
+        "m_old": {
+            "id": "m_old",
+            "date": old_day,
+            "time": "08:00",
+            "mealType": "breakfast",
+            "name": "Oatmeal",
+            "kcal": 380,
+            "protein": 15,
+            "carbs": 62,
+            "fat": 7,
+            "source": "manual",
+            "_ts": 1000,
+        },
+        "m_yest": {
+            "id": "m_yest",
+            "date": yesterday,
+            "time": "19:30",
+            "mealType": "dinner",
+            "name": "Salmon Bento",
+            "kcal": 690,
+            "protein": 44.5,
+            "carbs": 72,
+            "fat": 22.3,
+            "source": "photo",
+            "photoId": "photo_synced_1",
+            "starred": True,
+            "note": "Extra salmon",
+            "_ts": 2000,
+        },
+        "m_today_unsynced": {
+            "id": "m_today_unsynced",
+            "date": today,
+            "time": "12:15",
+            "mealType": "lunch",
+            "name": "Ramen",
+            "kcal": 850,
+            "protein": 36,
+            "carbs": 95,
+            "fat": 34,
+            "source": "photo",
+            "photoId": "photo_only_on_phone",
+            "starred": False,
+            "_ts": 3000,
+        },
+        "m_deleted": {
+            "id": "m_deleted",
+            "date": today,
+            "time": "23:00",
+            "name": "Deleted Snack",
+            "kcal": 500,
+            "deleted": True,
+            "_ts": 4000,
+        },
+    }
+    app.state.store.put(state)
+
+    jpeg = b"\xff\xd8\xff\xe0" + b"\x11" * 64 + b"\xff\xd9"
+    (app.state.store.meal_photos_dir / "photo_synced_1.jpg").write_bytes(jpeg)
+
+    c = TestClient(app)
+
+    # Full list is sorted newest-first and omits tombstoned meals.
+    r_all = c.get("/analytics/api/meals")
+    assert r_all.status_code == 200
+    assert r_all.headers.get("cache-control") == "no-store"
+    meals = r_all.json()["meals"]
+    assert [m["id"] for m in meals] == ["m_today_unsynced", "m_yest", "m_old"]
+    assert meals[0]["hasPhoto"] is False and meals[0]["photoId"] == "photo_only_on_phone"
+    assert meals[1]["hasPhoto"] is True and meals[1]["starred"] is True and meals[1]["note"] == "Extra salmon"
+
+    # Date range filter.
+    r_range = c.get(f"/analytics/api/meals?from={yesterday}&to={today}")
+    assert r_range.status_code == 200
+    assert [m["id"] for m in r_range.json()["meals"]] == ["m_today_unsynced", "m_yest"]
+
+    # Starred-only filter.
+    r_star = c.get("/analytics/api/meals?starred=1")
+    assert r_star.status_code == 200
+    assert [m["id"] for m in r_star.json()["meals"]] == ["m_yest"]
+
+    # Synced photo served as JPEG with nosniff and private cache header.
+    r_img = c.get("/analytics/api/meal-photos/photo_synced_1")
+    assert r_img.status_code == 200
+    assert r_img.content == jpeg
+    assert r_img.headers.get("content-type") == "image/jpeg"
+    assert r_img.headers.get("x-content-type-options") == "nosniff"
+    assert r_img.headers.get("cache-control") == "private, max-age=86400"
+
+    # Unsynced or invalid / traversal IDs return 404.
+    assert c.get("/analytics/api/meal-photos/photo_only_on_phone").status_code == 404
+    assert c.get("/analytics/api/meal-photos/bad.id").status_code == 404
+    assert c.get("/analytics/api/meal-photos/..%2Fhexplate.sqlite3").status_code == 404
+
+    # Remote (non-loopback) client is blocked with 403 by the dashboard guard.
+    remote = TestClient(app, client=("100.64.0.22", 50001))
+    assert remote.get("/analytics/api/meals").status_code == 403
+    assert remote.get("/analytics/api/meal-photos/photo_synced_1").status_code == 403

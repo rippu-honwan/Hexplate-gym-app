@@ -39,6 +39,9 @@ final class ServerSync {
 
     /// Off (the default): dry run. On: merges are saved here and pushed to the server.
     var writes = UserDefaults.standard.bool(forKey: "syncWrites") { didSet { UserDefaults.standard.set(writes, forKey: "syncWrites") } }
+    /// Opt-in meal photo sync (OFF by default): uploads saved meal JPEGs to the paired server after state sync succeeds.
+    var uploadMealPhotos = UserDefaults.standard.bool(forKey: "syncMealPhotos") { didSet { UserDefaults.standard.set(uploadMealPhotos, forKey: "syncMealPhotos") } }
+    static let maxMealPhotosPerRun = 20
     /// What the last attempt came to, for Settings.
     private(set) var status = ""
     private(set) var lastCheck: Date?
@@ -123,7 +126,10 @@ final class ServerSync {
         running = Task {
             if !renewed { await renew() }
             await uploadMotion()
-            await sync(model)
+            let synced = await sync(model)
+            if synced && uploadMealPhotos {
+                await uploadPendingMealPhotos(model)
+            }
             lastCheck = .now
             running = nil
         }
@@ -191,20 +197,20 @@ final class ServerSync {
 
     // MARK: State
 
-    private func sync(_ model: AppModel) async {
+    private func sync(_ model: AppModel) async -> Bool {
         do {
             // Nothing changed here since the last sync: one small GET says whether the server moved.
             if let base, (model.root["_ts"]?.numberValue ?? 0) <= base.ts, let r = try await call("/api/data/rev") {
                 let wid = r["wid"]?.stringValue
                 if Int(r["rev"]?.numberValue ?? -1) == base.rev, base.wid == nil || wid == nil || wid == base.wid {
                     status = String(localized: "Up to date")
-                    return
+                    return writes
                 }
             }
             // A dry run is worked out again only when either side moved since the last one.
             if !writes, let r = try await call("/api/data/rev") {
                 let key = "\(r["rev"]?.numberValue ?? 0)|\(r["wid"]?.stringValue ?? "")|\(model.root["_ts"]?.numberValue ?? 0)"
-                if key == lastDryRun { return }
+                if key == lastDryRun { return false }
                 lastDryRun = key
             }
             let res = try await call("/api/data")
@@ -212,7 +218,7 @@ final class ServerSync {
             let server = res?["state"]?.object
             let local = model.root   // read after the wait: what is here now
             let plan = SyncPlan.decide(base: base, localTs: local["_ts"]?.numberValue ?? 0, rev: rev, server: server)
-            guard writes else { try dryRun(plan, local, server, rev); return }
+            guard writes else { try dryRun(plan, local, server, rev); return false }
             switch plan {
             case .upToDate:
                 status = String(localized: "Up to date")
@@ -220,19 +226,88 @@ final class ServerSync {
                 if server == nil { base = .init(rev: rev, wid: nil, ts: 0) }
                 try await push(model)
             case .adopt:
-                guard let server else { return }
+                guard let server else { return false }
                 model.takeServerCopy(server)
                 base = .init(rev: rev, wid: server["_wid"]?.stringValue, ts: server["_ts"]?.numberValue ?? 0)
                 note("took the server's copy, rev \(rev)")
                 status = String(localized: "Up to date")
             case .merge:
-                guard let server else { return }
+                guard let server else { return false }
                 try mergeIn(model, server, rev: rev)
                 try await push(model)
             }
+            return true
         } catch {
             failed(error)
+            return false
         }
+    }
+
+    // MARK: Meal Photos (Opt-in, Post-State-Sync Only)
+
+    /// Uploads local meal JPEGs absent from the server's `/api/meal-photos` list (newest meals first,
+    /// capped at `maxMealPhotosPerRun` per pass). Stops on 507 or transport errors and NEVER deletes
+    /// local meal photo files.
+    private func uploadPendingMealPhotos(_ model: AppModel) async {
+        guard let remote, paired, let baseURL = remote.base, let token = remote.token else { return }
+        let serverIds: Set<String>
+        do {
+            let list = try await call("/api/meal-photos")
+            let ids = (list?["ids"]?.arrayValue ?? []).compactMap(\.stringValue)
+            serverIds = Set(ids)
+        } catch {
+            note("meal-photos list failed: \(describe(error))")
+            return
+        }
+
+        var seen = Set<String>()
+        var pending: [(id: String, url: URL)] = []
+        for meal in Nutrition.meals(model.root).reversed() {
+            guard let pid = meal.photoId, MealPhotos.isValidId(pid), !serverIds.contains(pid), seen.insert(pid).inserted,
+                  let fileURL = MealPhotos.url(for: pid), FileManager.default.fileExists(atPath: fileURL.path) else {
+                continue
+            }
+            pending.append((pid, fileURL))
+            if pending.count >= Self.maxMealPhotosPerRun { break }
+        }
+        guard !pending.isEmpty else { return }
+
+        var sent = 0
+        for item in pending {
+            guard let jpeg = try? Data(contentsOf: item.url),
+                  AIWire.isJPEG(jpeg),
+                  jpeg.count <= AIWire.maxImageBytes else {
+                note("meal-photo \(item.id) skipped: invalid or oversized local JPEG")
+                continue
+            }
+            do {
+                try await uploadRawMealPhoto(base: baseURL, token: token, photoId: item.id, jpeg: jpeg)
+                sent += 1
+            } catch let e as HTTPError where e.status == 507 {
+                note("meal-photo upload stopped: server storage full (507)")
+                break
+            } catch let e as HTTPError where e.status == 400 || e.status == 413 || e.status == 415 {
+                note("meal-photo \(item.id) rejected: HTTP \(e.status)")
+                continue
+            } catch {
+                note("meal-photo \(item.id) failed: \(describe(error))")
+                break
+            }
+        }
+        if sent > 0 { note("meal-photos: \(sent) uploaded") }
+    }
+
+    private func uploadRawMealPhoto(base: String, token: String, photoId: String, jpeg: Data) async throws {
+        guard let url = URL(string: "\(base)/api/meal-photos/\(photoId)") else { throw HTTPError(status: 0) }
+        var req = URLRequest(url: url)
+        req.httpMethod = "PUT"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.httpBody = jpeg
+        let (_, response) = try await session.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw HTTPError(status: status) }
     }
 
     /// Both copies' entries kept (`HexMerge`); saved without restamping merged entries (except

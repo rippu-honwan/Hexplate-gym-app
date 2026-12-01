@@ -9,6 +9,7 @@ import type {
   ConnectPayload,
   ExerciseDetail,
   HexplateDataset,
+  LoggedMeal,
   MotionDetail,
   ReportData,
   ServerAddresses,
@@ -82,6 +83,15 @@ export const api = {
 
   dataset: (today = clientToday()) =>
     requestJson<HexplateDataset>(`/analytics/api/dataset?today=${encodeURIComponent(today)}`),
+
+  meals: (params?: { from?: string; to?: string; starred?: boolean }) => {
+    const qs = new URLSearchParams()
+    if (params?.from) qs.set('from', params.from)
+    if (params?.to) qs.set('to', params.to)
+    if (params?.starred) qs.set('starred', '1')
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return requestJson<{ meals: LoggedMeal[] }>(`/analytics/api/meals${suffix}`)
+  },
 
   workoutDetail: (wid: string) =>
     requestJson<WorkoutDetail>(`/analytics/api/workouts/${encodeURIComponent(wid)}`),
@@ -217,7 +227,15 @@ export const api = {
     timezone?: string
     lang?: 'en' | 'zh'
   }) =>
-    requestJson<{ ok: boolean; rev: number; wid: string | null; dayDiffs: CoachProposal['dayDiffs']; undo: CoachUndoStatus | null }>(
+    requestJson<{
+      ok: boolean
+      rev: number
+      wid: string | null
+      dayDiffs: CoachProposal['dayDiffs']
+      nutritionGoalsDiff: CoachProposal['nutritionGoalsDiff']
+      weekScheduleDiff?: CoachProposal['weekScheduleDiff']
+      undo: CoachUndoStatus | null
+    }>(
       '/analytics/api/ai/coach/apply',
       {
         method: 'POST',
@@ -230,7 +248,17 @@ export const api = {
     ),
 
   coachUndo: (payload: { tokenId: string; today?: string; timezone?: string }) =>
-    requestJson<{ ok: boolean; rev: number; restoredDates: string[]; skippedDates: string[]; removedCloneIds: string[] }>(
+    requestJson<{
+      ok: boolean
+      rev: number
+      restoredDates: string[]
+      skippedDates: string[]
+      removedCloneIds: string[]
+      restoredNutritionGoals?: boolean
+      skippedNutritionGoals?: boolean
+      restoredWeekdays?: number[]
+      skippedWeekdays?: number[]
+    }>(
       '/analytics/api/ai/coach/undo',
       {
         method: 'POST',

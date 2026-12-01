@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from fastapi import Request
-from fastapi.responses import JSONResponse
+from fastapi import Query, Request
+from fastapi.responses import FileResponse, JSONResponse
 
 from . import coach_web
 from . import i18n
@@ -197,6 +197,91 @@ def _nutrition_series(state: dict[str, Any]) -> list[dict[str, Any]]:
             "meals": row["meals"],
         })
     return out
+
+
+_ISO_DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_VALID_MEAL_TYPES = frozenset({"breakfast", "lunch", "afternoon_tea", "dinner", "late_night"})
+
+
+def _logged_meals(
+    state: dict[str, Any] | None,
+    store,
+    *,
+    from_date: str | None = None,
+    to_date: str | None = None,
+    starred_only: bool = False,
+) -> list[dict[str, Any]]:
+    if not isinstance(state, dict):
+        return []
+    raw_meals = state.get("meals")
+    if not isinstance(raw_meals, dict):
+        return []
+
+    f_bound = from_date if (isinstance(from_date, str) and _ISO_DAY_RE.match(from_date)) else None
+    t_bound = to_date if (isinstance(to_date, str) and _ISO_DAY_RE.match(to_date)) else None
+
+    rows: list[tuple[tuple[str, str, float, str], dict[str, Any]]] = []
+    for key, m in raw_meals.items():
+        if not isinstance(m, dict) or m.get("deleted") is True:
+            continue
+        d = m.get("date")
+        if not isinstance(d, str) or not _ISO_DAY_RE.match(d):
+            continue
+        if f_bound and d < f_bound:
+            continue
+        if t_bound and d > t_bound:
+            continue
+        mid = (m.get("id") if isinstance(m.get("id"), str) else key).strip()
+        if not mid:
+            continue
+        is_starred = m.get("starred") is True
+        if starred_only and not is_starred:
+            continue
+
+        raw_time = m.get("time")
+        time_str = raw_time.strip() if isinstance(raw_time, str) and raw_time.strip() else None
+        raw_type = m.get("mealType")
+        meal_type = raw_type if isinstance(raw_type, str) and raw_type in _VALID_MEAL_TYPES else None
+        raw_source = m.get("source")
+        source = "photo" if raw_source == "photo" else "manual"
+        raw_note = m.get("note")
+        note = raw_note.strip()[:500] if isinstance(raw_note, str) and raw_note.strip() else None
+
+        raw_pid = m.get("photoId")
+        photo_id = raw_pid.strip() if isinstance(raw_pid, str) and raw_pid.strip() else None
+        photo_path = store.meal_photo_path(photo_id) if photo_id else None
+        has_photo = bool(photo_path is not None and photo_path.is_file())
+
+        def _pos(field: str, digits: int | None) -> float | int | None:
+            v = S.num(m.get(field))
+            if v is None or v <= 0:
+                return None
+            return round(v) if digits == 0 else round(v, digits)
+
+        ts = S.num(m.get("_ts")) or 0.0
+        sort_key = (d, time_str or "", float(ts), mid)
+        rows.append((
+            sort_key,
+            {
+                "id": mid,
+                "date": d,
+                "time": time_str,
+                "mealType": meal_type,
+                "name": str(m.get("name") or "").strip(),
+                "kcal": _pos("kcal", 0),
+                "protein": _pos("protein", 1),
+                "carbs": _pos("carbs", 1),
+                "fat": _pos("fat", 1),
+                "source": source,
+                "starred": is_starred,
+                "note": note,
+                "photoId": photo_id if (photo_id and store.valid_meal_photo_id(photo_id)) else None,
+                "hasPhoto": has_photo,
+            },
+        ))
+
+    rows.sort(key=lambda pair: pair[0], reverse=True)
+    return [item for _, item in rows]
 
 
 def _effective_goals(state: dict[str, Any], bw_kg: float | None) -> dict[str, Any]:
@@ -1147,6 +1232,37 @@ def install(app, store) -> None:
             return JSONResponse(out, headers=_NO_STORE)
         except AIError as e:
             return _ai_error_response(e)
+
+    @app.get("/analytics/api/meals")
+    async def api_meals(
+        from_date: str | None = Query(None, alias="from"),
+        to_date: str | None = Query(None, alias="to"),
+        starred: int | None = None,
+    ):
+        _, state = store.current()
+        items = _logged_meals(
+            state,
+            store,
+            from_date=from_date,
+            to_date=to_date,
+            starred_only=(starred == 1),
+        )
+        return JSONResponse({"meals": items}, headers=_NO_STORE)
+
+    @app.get("/analytics/api/meal-photos/{photo_id}")
+    async def api_meal_photo(photo_id: str):
+        # Validate photo_id via regex BEFORE any path join (I4).
+        path = store.meal_photo_path(photo_id)
+        if path is None or not path.is_file():
+            return JSONResponse({"error": "Not found"}, status_code=404)
+        return FileResponse(
+            path,
+            media_type="image/jpeg",
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, max-age=86400",
+            },
+        )
 
     # MARK: Web AI Coach (thin routes over coach_web.py)
 

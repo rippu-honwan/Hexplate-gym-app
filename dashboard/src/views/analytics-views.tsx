@@ -1,3 +1,5 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Camera, Search, Star, X } from 'lucide-react'
 import { FatigueList, Fill, GranularityToggle, MacroBreakdown, Panel, RankList, TargetChart, TrendChart } from '@/components/charts'
 import { KpiRow, type KpiSpec } from '@/components/kpi'
 import { SessionsTable } from '@/components/sessions-table'
@@ -5,11 +7,20 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { useI18n } from '@/i18n'
 import { RANGES, avg, muscleTargets, pctChange, select, series, sum, trailing, type RangeKey, type SplitFilter } from '@/lib/analytics'
+import { api } from '@/lib/api'
 import type { Granularity } from '@/lib/dates'
 import { fmt1, fmt2, fmtInt } from '@/lib/format'
 import type { ViewKey } from '@/nav'
-import type { HexplateDataset, Macros, MuscleDetail, MuscleSlug, NutritionDay, Session } from '@/types/hexplate'
+import type { HexplateDataset, LoggedMeal, Macros, MealType, MuscleDetail, MuscleSlug, NutritionDay, Session } from '@/types/hexplate'
 import { MUSCLES, MUSCLE_NAMES } from '@/types/hexplate'
+
+const MEAL_TYPE_LABEL: Record<MealType, string> = {
+  breakfast: 'Breakfast',
+  lunch: 'Lunch',
+  afternoon_tea: 'Afternoon tea',
+  dinner: 'Dinner',
+  late_night: 'Late night',
+}
 
 const SPLIT_LABEL: Record<Session['split'], string> = {
   push: 'Push',
@@ -354,6 +365,7 @@ export function AnalyticsViews({
           <Panel title={t('Protein')} description={t('Daily average; the dashed line is your {g} g goal.', { g: fmtInt(data.goals.protein) })}>
             <TrendChart points={series(sel.nutrition, (d) => d.totals.protein, win, granularity, 'avg', lang)} kind="line" unit="g" valueLabel={t('Protein')} goal={data.goals.protein} height={220} />
           </Panel>
+          <LoggedMealsPanel source={data.source} from={win.from} to={win.to} rev={data.rev} />
         </>
       )
     }
@@ -379,4 +391,299 @@ export function AnalyticsViews({
       )
     }
   }
+}
+
+function LoggedMealsPanel({
+  source,
+  from,
+  to,
+  rev,
+}: {
+  source: 'mock' | 'local'
+  from: string
+  to: string
+  rev?: number
+}) {
+  const { t } = useI18n()
+  const requestKey = source === 'local' ? `${from}|${to}|${rev ?? 0}` : ''
+  const [fetched, setFetched] = useState<{ key: string; meals: LoggedMeal[]; error: string | null }>({
+    key: '',
+    meals: [],
+    error: null,
+  })
+  const [starredOnly, setStarredOnly] = useState(false)
+  const [query, setQuery] = useState('')
+  const [lightbox, setLightbox] = useState<LoggedMeal | null>(null)
+
+  useEffect(() => {
+    if (!requestKey) return
+    let cancelled = false
+    api
+      .meals({ from, to })
+      .then((res) => {
+        if (!cancelled) {
+          setFetched({ key: requestKey, meals: res.meals || [], error: null })
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setFetched({
+            key: requestKey,
+            meals: [],
+            error: err instanceof Error ? err.message : 'Failed to load meals',
+          })
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [requestKey, from, to])
+
+  const meals = useMemo(() => (requestKey && fetched.key === requestKey ? fetched.meals : []), [requestKey, fetched])
+  const error = requestKey && fetched.key === requestKey ? fetched.error : null
+  const loading = Boolean(requestKey) && fetched.key !== requestKey
+
+  useEffect(() => {
+    if (!lightbox) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightbox(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [lightbox])
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return meals.filter((m) => {
+      if (starredOnly && !m.starred) return false
+      if (!q) return true
+      const slot = m.mealType ? t(MEAL_TYPE_LABEL[m.mealType]).toLowerCase() : ''
+      return (
+        m.name.toLowerCase().includes(q)
+        || (m.note?.toLowerCase().includes(q) ?? false)
+        || slot.includes(q)
+      )
+    })
+  }, [meals, starredOnly, query, t])
+
+  const grouped = useMemo(() => {
+    const groups: { date: string; items: LoggedMeal[] }[] = []
+    for (const m of filtered) {
+      const last = groups[groups.length - 1]
+      if (last && last.date === m.date) {
+        last.items.push(m)
+      } else {
+        groups.push({ date: m.date, items: [m] })
+      }
+    }
+    return groups
+  }, [filtered])
+
+  const hasUnsyncedPhotos = useMemo(
+    () => filtered.some((m) => Boolean(m.photoId) && !m.hasPhoto),
+    [filtered],
+  )
+
+  return (
+    <Panel
+      title={t('Logged meals')}
+      description={t('Individual meals, notes, macros, and synced meal photos in this period.')}
+      action={
+        source === 'local' ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('Search meals…')}
+                className="h-8 w-44 rounded-md border border-border bg-background pl-8 pr-2.5 text-[12px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              />
+            </div>
+            <Button
+              size="sm"
+              variant={starredOnly ? 'default' : 'outline'}
+              onClick={() => setStarredOnly((v) => !v)}
+              className="h-8 gap-1.5 text-[12px]"
+            >
+              <Star className={`h-3.5 w-3.5 ${starredOnly ? 'fill-current' : ''}`} />
+              {t('Starred only')}
+            </Button>
+          </div>
+        ) : undefined
+      }
+    >
+      {source !== 'local' ? (
+        <p className="py-4 text-[13px] text-muted-foreground">
+          {t('Switch to Local Server to view individual logged meals and synced meal photos.')}
+        </p>
+      ) : loading ? (
+        <p className="py-4 text-[13px] text-muted-foreground">{t('Loading meals…')}</p>
+      ) : error ? (
+        <p className="py-4 text-[13px] text-destructive">{error}</p>
+      ) : grouped.length === 0 ? (
+        <p className="py-4 text-[13px] text-muted-foreground">
+          {starredOnly || query.trim()
+            ? t('No meals match your filter.')
+            : t('No logged meals in this period.')}
+        </p>
+      ) : (
+        <div className="flex flex-col gap-5">
+          {grouped.map((group) => (
+            <div key={group.date} className="flex flex-col gap-2">
+              <div className="flex items-center justify-between border-b border-border/60 pb-1">
+                <span className="text-[12px] font-semibold tracking-wide text-muted-foreground tabular-nums">
+                  {group.date}
+                </span>
+                <span className="text-[11px] text-muted-foreground tabular-nums">
+                  {t('{n} meals', { n: fmtInt(group.items.length) })}
+                </span>
+              </div>
+              <div className="flex flex-col divide-y divide-border/50">
+                {group.items.map((meal) => {
+                  const slotLabel = meal.mealType ? t(MEAL_TYPE_LABEL[meal.mealType]) : null
+                  const title = meal.name || slotLabel || t('Meal')
+                  const photoUrl = meal.hasPhoto && meal.photoId
+                    ? `/analytics/api/meal-photos/${encodeURIComponent(meal.photoId)}`
+                    : null
+                  return (
+                    <div key={meal.id} className="flex items-start gap-3 py-2.5">
+                      {photoUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => setLightbox(meal)}
+                          className="group relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-border bg-muted focus:outline-none focus:ring-2 focus:ring-ring"
+                          aria-label={t('View meal photo')}
+                        >
+                          <img
+                            src={photoUrl}
+                            alt={title}
+                            loading="lazy"
+                            className="h-full w-full object-cover transition-transform duration-150 group-hover:scale-105"
+                          />
+                        </button>
+                      ) : meal.photoId ? (
+                        <div
+                          className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-dashed border-border/70 bg-muted/40 text-muted-foreground"
+                          title={t('Photo stored on iPhone only')}
+                        >
+                          <Camera className="h-4 w-4 opacity-60" />
+                        </div>
+                      ) : null}
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {meal.starred && (
+                            <Star
+                              className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-400"
+                              aria-label={t('Starred')}
+                            />
+                          )}
+                          <span className="truncate text-[13.5px] font-medium text-foreground">{title}</span>
+                          {meal.name && slotLabel && (
+                            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                              {slotLabel}
+                            </span>
+                          )}
+                          {meal.time && (
+                            <span className="ml-auto text-[11.5px] text-muted-foreground tabular-nums">
+                              {meal.time}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] tabular-nums">
+                          {meal.kcal != null && (
+                            <span className="rounded bg-muted/80 px-1.5 py-0.5 font-medium text-foreground">
+                              {fmtInt(meal.kcal)} kcal
+                            </span>
+                          )}
+                          {meal.protein != null && (
+                            <span className="rounded bg-muted/60 px-1.5 py-0.5 text-muted-foreground">
+                              P {fmt1(meal.protein)} g
+                            </span>
+                          )}
+                          {meal.carbs != null && (
+                            <span className="rounded bg-muted/60 px-1.5 py-0.5 text-muted-foreground">
+                              C {fmt1(meal.carbs)} g
+                            </span>
+                          )}
+                          {meal.fat != null && (
+                            <span className="rounded bg-muted/60 px-1.5 py-0.5 text-muted-foreground">
+                              F {fmt1(meal.fat)} g
+                            </span>
+                          )}
+                        </div>
+
+                        {meal.note && (
+                          <p className="mt-1 text-[12px] text-muted-foreground">{meal.note}</p>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
+
+          {hasUnsyncedPhotos && (
+            <p className="text-[12px] text-muted-foreground">
+              {t('Enable “Upload meal photos to server” in iPhone Settings → Server to display meal photos here.')}
+            </p>
+          )}
+        </div>
+      )}
+
+      {lightbox && lightbox.hasPhoto && lightbox.photoId && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setLightbox(null)}
+        >
+          <div
+            className="relative flex max-h-[90vh] max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5">
+              <div className="min-w-0">
+                <p className="truncate text-[14px] font-semibold text-foreground">
+                  {lightbox.name || (lightbox.mealType ? t(MEAL_TYPE_LABEL[lightbox.mealType]) : t('Meal'))}
+                </p>
+                <p className="text-[12px] text-muted-foreground tabular-nums">
+                  {lightbox.date}
+                  {lightbox.time ? ` · ${lightbox.time}` : ''}
+                  {lightbox.kcal != null ? ` · ${fmtInt(lightbox.kcal)} kcal` : ''}
+                  {lightbox.protein != null ? ` · P ${fmt1(lightbox.protein)}g` : ''}
+                  {lightbox.carbs != null ? ` · C ${fmt1(lightbox.carbs)}g` : ''}
+                  {lightbox.fat != null ? ` · F ${fmt1(lightbox.fat)}g` : ''}
+                </p>
+              </div>
+              <Button
+                size="icon"
+                variant="ghost"
+                onClick={() => setLightbox(null)}
+                aria-label={t('Close')}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <div className="flex items-center justify-center overflow-auto bg-black/90 p-2">
+              <img
+                src={`/analytics/api/meal-photos/${encodeURIComponent(lightbox.photoId)}`}
+                alt={lightbox.name || t('Meal')}
+                className="max-h-[72vh] w-auto rounded object-contain"
+              />
+            </div>
+            {lightbox.note && (
+              <div className="border-t border-border px-4 py-2 text-[12.5px] text-muted-foreground">
+                {lightbox.note}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </Panel>
+  )
 }

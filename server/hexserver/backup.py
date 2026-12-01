@@ -5,6 +5,7 @@
   KEEP days kept.
 - Each Watch motion file is copied the moment it arrives, before the server answers the phone:
   the phone deletes its copy only when both the server and the backup hold it (`can_delete`).
+- Each meal photo is copied the moment it arrives (`meal-photos/<photoId>.jpg`).
 
 Writes go to a `.part` file renamed into place, so iCloud never uploads half a file.
 """
@@ -38,6 +39,7 @@ class Backup:
         if self.in_icloud and not ICLOUD.is_dir():
             raise OSError("iCloud Drive is off on this Mac (System Settings › Apple Account › iCloud › iCloud Drive).")
         (self.folder / "motion").mkdir(parents=True, exist_ok=True)
+        (self.folder / "meal-photos").mkdir(parents=True, exist_ok=True)
 
     def _result(self, error=None):
         self.store.set_setting("backup_error", error)
@@ -71,6 +73,26 @@ class Backup:
     def can_delete(self, name: str) -> bool:
         """The phone may delete its copy: the backup holds it, or you switched the backup off."""
         return self.motion(name) if self.on else True
+
+    # MARK: meal photos
+
+    def meal_photo(self, photo_id: str) -> bool:
+        """Copies one meal photo; True when the backup holds it, same size as the server's."""
+        src = self.store.meal_photo_path(photo_id)
+        if src is None or not src.is_file():
+            return False
+        try:
+            self._ready()
+            dst = self.folder / "meal-photos" / src.name
+            part = dst.with_name(dst.name + ".part")
+            shutil.copyfile(src, part)
+            part.replace(dst)
+            ok = dst.stat().st_size == src.stat().st_size
+            self._result(None if ok else "A meal photo came out the wrong size in the backup.")
+            return ok
+        except OSError as e:
+            self._result(self._explain(e))
+            return False
 
     # MARK: the database
 
@@ -112,7 +134,8 @@ class Backup:
             return False
 
     def everything(self) -> tuple[int, bool]:
-        """Back up now: the database, and every motion file the backup lacks. (files copied, all ok)"""
+        """Back up now: the database, and every motion file and meal photo the backup lacks.
+        (files copied, all ok)"""
         ok = self.database()
         copied = 0
         if ok:
@@ -122,11 +145,19 @@ class Backup:
                     if not self.motion(f.name):
                         return copied, False
                     copied += 1
+            have = {p.stem for p in (self.folder / "meal-photos").glob("*.jpg")}
+            for photo_id in self.store.list_meal_photo_ids():
+                if photo_id not in have:
+                    if not self.meal_photo(photo_id):
+                        return copied, False
+                    copied += 1
         return copied, ok
 
     def status(self):
         files = sorted(self.folder.glob("hexplate-*.sqlite3")) if self.folder.is_dir() else []
         motion = len(list((self.folder / "motion").glob("*.csv"))) if (self.folder / "motion").is_dir() else 0
+        meal_photos = len(list((self.folder / "meal-photos").glob("*.jpg"))) if (self.folder / "meal-photos").is_dir() else 0
         at = self.store.setting("backup_at")
         return {"on": self.on, "folder": str(self.folder), "in_icloud": self.in_icloud, "copies": len(files), "motion": motion,
+                "meal_photos": meal_photos,
                 "at": float(at) if at else None, "error": self.store.setting("backup_error")}

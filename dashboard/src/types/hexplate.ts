@@ -81,6 +81,25 @@ export interface NutritionDay {
   meals: number
 }
 
+export type MealType = 'breakfast' | 'lunch' | 'afternoon_tea' | 'dinner' | 'late_night'
+
+export interface LoggedMeal {
+  id: string
+  date: string
+  time: string | null
+  mealType: MealType | null
+  name: string
+  kcal: number | null
+  protein: number | null
+  carbs: number | null
+  fat: number | null
+  source: 'manual' | 'photo'
+  starred: boolean
+  note: string | null
+  photoId: string | null
+  hasPhoto: boolean
+}
+
 export interface WeeklyProgress {
   workoutsLeft: { left: number; of: number; done: number } | null
   streak: { current: number; best: number; freezes: number; weekDone: boolean; next: number | null }
@@ -362,6 +381,9 @@ export interface CoachUndoStatus {
   acceptedDay: string
   touchedDates: string[]
   createdCloneIds: string[]
+  touchedNutritionGoals?: boolean
+  touchedWeek?: boolean
+  touchedWeekdays?: number[]
   status: 'available' | 'blockedByActive' | 'blockedByLoggedWorkout' | 'expired'
 }
 
@@ -370,9 +392,58 @@ export interface CoachContextSummary {
   scheduleMode: 'week' | 'rotation'
   recentWorkoutsCount: number
   topFatigued: { slug: string; fatigue: number; hoursToRecovered: number }[]
-  todayNutrition: { total: Macros; goals: { kcal?: number; protein?: number; carbs?: number; fat?: number } }
+  todayNutrition: {
+    total: Macros
+    goals: {
+      kcal?: number
+      protein?: number
+      proteinIsDerived?: boolean
+      carbs?: number
+      fat?: number
+      proteinPerKg?: number
+      weightKgUsed?: number | null
+    }
+  }
   plannedNext7d: { date: string; weekday: string; routineName?: string; isRest: boolean; isAIClone?: boolean; locked?: string }[]
   todayLockedReason: string
+}
+
+export interface CoachNutritionGoalsSummary {
+  kcal: number | null
+  protein: number | null
+  proteinIsDerived: boolean
+  carbs: number | null
+  fat: number | null
+  proteinPerKg: number
+  weightKgUsed: number | null
+  stored: {
+    kcal?: number
+    protein?: number
+    carbs?: number
+    fat?: number
+    proteinPerKg?: number
+  }
+}
+
+export interface CoachNutritionGoalsDiff {
+  before: CoachNutritionGoalsSummary
+  after: CoachNutritionGoalsSummary
+  reasons: string[]
+}
+
+export interface CoachWeekDayDiff {
+  weekday: number
+  weekdayName: string
+  beforeRoutineIds: string[]
+  afterRoutineIds: string[]
+  beforeRoutineNames: (string | null)[]
+  afterRoutineNames: (string | null)[]
+}
+
+export interface CoachWeekScheduleDiff {
+  days: CoachWeekDayDiff[]
+  clearedOverrideDates: string[]
+  reasons: string[]
 }
 
 export interface CoachDayDiff {
@@ -397,6 +468,8 @@ export interface CoachProposal {
   note: string | null
   changes: Record<string, unknown>[]
   dayDiffs: CoachDayDiff[]
+  nutritionGoalsDiff: CoachNutritionGoalsDiff | null
+  weekScheduleDiff?: CoachWeekScheduleDiff | null
   touchedDates: string[]
   expectedDigests: Record<string, string>
   hasChanges: boolean
