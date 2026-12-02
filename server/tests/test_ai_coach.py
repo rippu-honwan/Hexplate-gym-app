@@ -66,11 +66,11 @@ def _mock_client(handler):
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
-# 1. Shared schema & semantic fixtures parity (39 schema + 31 semantic) with Swift CoachOpsTests.
+# 1. Shared schema & semantic fixtures parity with Swift CoachOpsTests.
 def test_shared_coach_ops_fixtures_match_swift_parity():
     fixtures = json.loads(SHARED_FIXTURES_PATH.read_text(encoding="utf-8"))
-    assert len(fixtures["schema"]) == 46
-    assert len(fixtures["semantic"]) == 44
+    assert len(fixtures["schema"]) == 47
+    assert len(fixtures["semantic"]) == 49
 
     for case in fixtures["schema"]:
         errs = ai.validate_coach_ops_schema(case["ops"])
@@ -90,10 +90,15 @@ def test_shared_coach_ops_fixtures_match_swift_parity():
             assert not ok, f"Semantic fixture {case['name']} expected error {expect['error']}, got ok"
             assert code == expect["error"], f"Semantic fixture {case['name']} expected {expect['error']}, got {code}"
 
-    # Supplement sanitizer (ZWJ/Cc/Cf) and canonical digest parity (fractional & integral doses).
+    # Supplement sanitizer (ZWJ/Cc/Cf), NFKC key normalizer, and canonical digest parity.
     parity = fixtures["supplementParity"]
     for case in parity["sanitizeCases"]:
         assert ai.sanitize_supplement_text(case["input"]) == case["expected"]
+    for case in parity["normalizeCases"]:
+        assert ai.normalize_supplement_key(case["input"]) == case["expected"], f"Normalize mismatch for {case['name']}"
+        expected_preset = case.get("expectedPresetId")
+        matched = ai.match_supplement_preset(case["input"])
+        assert (matched["id"] if matched else None) == expected_preset, f"Preset match mismatch for {case['name']}"
     from hexserver import coach_web
     for case in parity["digestCases"]:
         doc = {"supplements": {"items": case["items"]}}

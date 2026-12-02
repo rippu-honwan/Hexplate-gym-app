@@ -30,6 +30,17 @@ final class SupplementsTests: XCTestCase {
             XCTAssertEqual(Supplements.sanitizeText(input), expected)
         }
 
+        let normalizeCases = try XCTUnwrap(parity["normalizeCases"]?.arrayValue)
+        XCTAssertGreaterThanOrEqual(normalizeCases.count, 3)
+        for c in normalizeCases {
+            let obj = try XCTUnwrap(c.object)
+            let input = try XCTUnwrap(obj["input"]?.stringValue)
+            let expected = try XCTUnwrap(obj["expected"]?.stringValue)
+            let expectedPresetId = obj["expectedPresetId"]?.stringValue
+            XCTAssertEqual(Supplements.normalizeKey(input), expected)
+            XCTAssertEqual(Supplements.matchPreset(for: input)?.id, expectedPresetId)
+        }
+
         let digestCases = try XCTUnwrap(parity["digestCases"]?.arrayValue)
         XCTAssertGreaterThanOrEqual(digestCases.count, 2)
         for c in digestCases {
@@ -40,6 +51,228 @@ final class SupplementsTests: XCTestCase {
             let doc: Object = ["supplements": .object(["items": items])]
             XCTAssertEqual(Supplements.digest(doc), expected, "Digest mismatch for \(name)")
         }
+    }
+
+    func testCatalogLoadsWithUniqueIdsAndAliases() {
+        XCTAssertGreaterThanOrEqual(Supplements.catalog.count, 25)
+        var seenIds = Set<String>()
+        var seenKeys: [String: String] = [:]
+        for preset in Supplements.catalog {
+            XCTAssertTrue(seenIds.insert(preset.id).inserted, "Duplicate preset id: \(preset.id)")
+            XCTAssertFalse(preset.en.isEmpty)
+            XCTAssertFalse(preset.zh.isEmpty)
+            let keys = [preset.id, preset.en, preset.zh] + preset.aliases
+            for key in keys {
+                let norm = Supplements.normalizeKey(key)
+                XCTAssertFalse(norm.isEmpty)
+                if let prev = seenKeys[norm] {
+                    XCTAssertEqual(prev, preset.id, "Alias '\(key)' collides between '\(prev)' and '\(preset.id)'")
+                } else {
+                    seenKeys[norm] = preset.id
+                }
+            }
+        }
+    }
+
+    func testDisplayNameFourStepResolutionAndUnknownFieldPassthrough() throws {
+        let creatinePreset = try XCTUnwrap(Supplements.preset(for: "creatine"))
+        let wheyPreset = try XCTUnwrap(Supplements.preset(for: "whey_protein"))
+
+        // 1. Explicit bilingual fields win for their language.
+        let customZh = "\u{8591}\u{9EC3}\u{7D20}"
+        let customItem = Supplements.Item(
+            id: "sup-custom",
+            name: "Curcumin",
+            nameEn: "Curcumin",
+            nameZh: customZh,
+            kind: .other,
+            startedOn: "2026-12-01"
+        )
+        XCTAssertEqual(customItem.displayName(language: "en"), "Curcumin")
+        XCTAssertEqual(customItem.displayName(language: "zh"), customZh)
+        XCTAssertEqual(customItem.displayName(language: "zh-Hant"), customZh)
+
+        // 2. Preset id resolves localized EN/ZH names.
+        let presetItem = Supplements.Item(
+            id: "sup-preset",
+            presetId: "creatine",
+            name: creatinePreset.en,
+            kind: .performance,
+            startedOn: "2026-12-01"
+        )
+        XCTAssertEqual(presetItem.displayName(language: "en"), creatinePreset.en)
+        XCTAssertEqual(presetItem.displayName(language: "zh"), creatinePreset.zh)
+
+        // 3. Legacy item (no presetId, no nameEn, no nameZh) auto-matches alias across languages.
+        let legacyProtein = Supplements.Item(
+            id: "sup-legacy",
+            name: "\u{86CB}\u{767D}\u{8CEA}",
+            kind: .macro,
+            kcal: 120,
+            protein: 24,
+            startedOn: "2026-12-01"
+        )
+        XCTAssertEqual(legacyProtein.displayName(language: "en"), wheyPreset.en)
+        XCTAssertEqual(legacyProtein.displayName(language: "zh"), wheyPreset.zh)
+
+        // 4. Intentional manual Custom item stored with nameEn is NOT overridden by alias match.
+        let intentionalCustom = Supplements.Item(
+            id: "sup-custom-protein",
+            name: "Protein",
+            nameEn: "Protein",
+            kind: .macro,
+            kcal: 110,
+            protein: 20,
+            startedOn: "2026-12-01"
+        )
+        XCTAssertEqual(intentionalCustom.displayName(language: "en"), "Protein")
+        XCTAssertEqual(intentionalCustom.displayName(language: "zh"), "Protein")
+
+        // R2: Unknown per-item keys survive CoachOps.apply and manual edits untouched.
+        let catalog = ExerciseCatalog(exercises: [])
+        let today = "2026-12-10"
+        var root: Object = [
+            "unit": .string("kg"),
+            "routines": .array([]),
+            "supplements": .object([
+                "items": .array([
+                    .object([
+                        "id": .string("sup-fut"),
+                        "presetId": .string("creatine"),
+                        "name": .string(creatinePreset.en),
+                        "dose": .number(5),
+                        "unit": .string("g"),
+                        "kind": .string("performance"),
+                        "startedOn": .string("2026-12-01"),
+                        "addedOn": .string("2026-12-01"),
+                        "futureField": .string("v2-keep"),
+                    ])
+                ])
+            ]),
+        ]
+        let snap = CoachContext.build(
+            root: root,
+            today: today,
+            timezone: "UTC",
+            readiness: nil,
+            readinessSignals: nil,
+            liveExternalNutrition: nil,
+            catalog: catalog
+        )
+        let preview = try CoachOps.preview(
+            ops: [.setSupplement(
+                id: "sup-fut",
+                name: creatinePreset.en,
+                dose: nil,
+                unit: nil,
+                kind: .performance,
+                kcal: nil,
+                protein: nil,
+                carbs: nil,
+                fat: nil,
+                startedOn: nil,
+                note: "With breakfast",
+                reason: "Add note"
+            )],
+            snapshot: snap,
+            root: root,
+            today: today,
+            catalog: catalog
+        )
+        var tokens: [String: String] = [:]
+        _ = try CoachOps.apply(
+            preview,
+            to: &root,
+            currentToday: today,
+            acceptToken: "tok-fut",
+            acceptedAt: 1000,
+            appliedTokens: &tokens
+        )
+        let savedObj = try XCTUnwrap(root["supplements"]?.object?["items"]?.arrayValue?.first?.object)
+        XCTAssertEqual(savedObj["futureField"], .string("v2-keep"))
+        XCTAssertEqual(savedObj["note"], .string("With breakfast"))
+    }
+
+    func testManualCRUDAddEditSplitImmutablePresetStopAndDelete() throws {
+        var root: Object = ["unit": .string("kg")]
+        let day1 = "2026-12-01"
+        let day2 = "2026-12-10"
+
+        // Manual preset add stores canonical EN name + presetId.
+        let addRes = try Supplements.upsertManual(
+            &root,
+            presetId: "whey_isolate",
+            name: "ignored",
+            dose: 30,
+            unit: .g,
+            kind: .macro,
+            kcal: 120,
+            protein: 25,
+            carbs: 2,
+            fat: 1,
+            startedOn: "2026-11-20",
+            note: "Post-workout",
+            today: day1,
+            language: "zh",
+            makeId: { "sup-m1" }
+        )
+        guard case .added(let whey) = addRes else {
+            return XCTFail("Expected .added")
+        }
+        XCTAssertEqual(whey.id, "sup-m1")
+        XCTAssertEqual(whey.presetId, "whey_isolate")
+        XCTAssertEqual(whey.name, "Whey isolate")
+        XCTAssertEqual(whey.addedOn, day1)
+
+        // Changing presetId on edit is rejected (R5).
+        XCTAssertThrowsError(try Supplements.upsertManual(
+            &root,
+            existingId: "sup-m1",
+            presetId: "creatine",
+            name: "Creatine monohydrate",
+            dose: 5,
+            unit: .g,
+            kind: .performance,
+            startedOn: day1,
+            today: day2
+        )) { err in
+            XCTAssertEqual(err as? Supplements.ManualError, .cannotChangePreset)
+        }
+
+        // Editing dose on a later day (addedOn < today) auto-splits cleanly (R3, N4).
+        let splitRes = try Supplements.upsertManual(
+            &root,
+            existingId: "sup-m1",
+            presetId: "whey_isolate",
+            name: "Whey isolate",
+            dose: 40,
+            unit: .g,
+            kind: .macro,
+            kcal: 160,
+            protein: 33,
+            carbs: 2,
+            fat: 1,
+            startedOn: "2026-11-20",
+            note: nil,
+            today: day2,
+            makeId: { "sup-m2" }
+        )
+        guard case .split(let stopped, let added) = splitRes else {
+            return XCTFail("Expected .split")
+        }
+        XCTAssertEqual(stopped.id, "sup-m1")
+        XCTAssertEqual(stopped.stoppedOn, day2)
+        XCTAssertEqual(added.id, "sup-m2")
+        XCTAssertEqual(added.presetId, "whey_isolate")
+        XCTAssertEqual(added.note, nil) // manual edit can clear note
+
+        // Manual stop keeps history; manual delete removes outright.
+        let stoppedNow = try Supplements.stopManual(&root, id: "sup-m2", today: day2)
+        XCTAssertEqual(stoppedNow.stoppedOn, day2)
+        XCTAssertEqual(Supplements.items(root).count, 2)
+
+        XCTAssertTrue(Supplements.deleteManual(&root, id: "sup-m2"))
+        XCTAssertEqual(Supplements.items(root).map(\.id), ["sup-m1"])
     }
 
     func testCountingContractAddedOnGuardAndSeriesRules() {

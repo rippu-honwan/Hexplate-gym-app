@@ -90,7 +90,10 @@ public enum CoachOps {
 
     public struct SemanticSupplement: Codable, Equatable, Sendable {
         public let id: String
+        public let presetId: String?
         public let name: String
+        public let nameEn: String?
+        public let nameZh: String?
         public let active: Bool
         public let startedOn: String
         public let addedOn: String?
@@ -104,7 +107,10 @@ public enum CoachOps {
 
         public init(
             id: String,
+            presetId: String? = nil,
             name: String,
+            nameEn: String? = nil,
+            nameZh: String? = nil,
             active: Bool,
             startedOn: String,
             addedOn: String? = nil,
@@ -117,7 +123,10 @@ public enum CoachOps {
             fat: Double? = nil
         ) {
             self.id = id
+            self.presetId = presetId
             self.name = name
+            self.nameEn = nameEn
+            self.nameZh = nameZh
             self.active = active
             self.startedOn = startedOn
             self.addedOn = addedOn
@@ -233,7 +242,10 @@ public enum CoachOps {
         )
         case setSupplement(
             id: String?,
+            presetId: String? = nil,
             name: String,
+            nameEn: String? = nil,
+            nameZh: String? = nil,
             dose: Double?,
             unit: Supplements.Unit?,
             kind: Supplements.Kind,
@@ -271,7 +283,7 @@ public enum CoachOps {
                  .add(_, _, _, _, _, _, let r),
                  .setNutritionGoals(_, _, _, _, _, _, let r),
                  .setWeekSchedule(_, _, let r),
-                 .setSupplement(_, _, _, _, _, _, _, _, _, _, _, let r),
+                 .setSupplement(_, _, _, _, _, _, _, _, _, _, _, _, _, _, let r),
                  .stopSupplement(_, _, let r):
                 return r
             }
@@ -760,12 +772,13 @@ public enum CoachOps {
                 try assertAllowedKeys(
                     obj,
                     allowed: [
-                        "type", "id", "name", "dose", "unit", "kind",
+                        "type", "id", "presetId", "name", "nameEn", "nameZh", "dose", "unit", "kind",
                         "kcal", "protein", "carbs", "fat", "startedOn", "note", "reason",
                     ],
                     idx: idx
                 )
                 let id: String? = try obj["id"].map { try requireEntityId($0, field: "id", idx: idx) }
+                let presetId: String? = try obj["presetId"].map { try requireEntityId($0, field: "presetId", idx: idx) }
                 guard let rawName = obj["name"]?.stringValue else {
                     throw ValidationError.invalidSchema("op[\(idx)].name must be a string")
                 }
@@ -774,6 +787,36 @@ public enum CoachOps {
                     throw ValidationError.invalidSchema(
                         "op[\(idx)].name length must be 1...\(Supplements.maxNameLength)"
                     )
+                }
+                let rawNameEn: String?
+                if let val = obj["nameEn"] {
+                    guard let s = val.stringValue else {
+                        throw ValidationError.invalidSchema("op[\(idx)].nameEn must be a string")
+                    }
+                    let len = s.unicodeScalars.count
+                    guard len >= 1 && len <= Supplements.maxNameLength else {
+                        throw ValidationError.invalidSchema(
+                            "op[\(idx)].nameEn length must be 1...\(Supplements.maxNameLength)"
+                        )
+                    }
+                    rawNameEn = s
+                } else {
+                    rawNameEn = nil
+                }
+                let rawNameZh: String?
+                if let val = obj["nameZh"] {
+                    guard let s = val.stringValue else {
+                        throw ValidationError.invalidSchema("op[\(idx)].nameZh must be a string")
+                    }
+                    let len = s.unicodeScalars.count
+                    guard len >= 1 && len <= Supplements.maxNameLength else {
+                        throw ValidationError.invalidSchema(
+                            "op[\(idx)].nameZh length must be 1...\(Supplements.maxNameLength)"
+                        )
+                    }
+                    rawNameZh = s
+                } else {
+                    rawNameZh = nil
                 }
                 let dose: Double?
                 if let rawDose = obj["dose"] {
@@ -820,7 +863,10 @@ public enum CoachOps {
                 let reason = try parseOptionalReason(obj["reason"], idx: idx)
                 out.append(.setSupplement(
                     id: id,
+                    presetId: presetId,
                     name: rawName,
+                    nameEn: rawNameEn,
+                    nameZh: rawNameZh,
                     dose: dose,
                     unit: unit,
                     kind: kind,
@@ -859,7 +905,10 @@ public enum CoachOps {
 
     private struct MutableSemanticSupplement {
         var id: String
+        var presetId: String?
         var name: String
+        var nameEn: String?
+        var nameZh: String?
         var active: Bool
         var startedOn: String
         var addedOn: String?
@@ -870,6 +919,27 @@ public enum CoachOps {
         var protein: Double?
         var carbs: Double?
         var fat: Double?
+
+        var effectivePresetId: String? {
+            if let presetId, Supplements.preset(for: presetId) != nil { return presetId }
+            if presetId == nil && nameEn == nil && nameZh == nil {
+                return Supplements.matchPreset(for: name)?.id
+            }
+            return nil
+        }
+
+        func identityKeys() -> Set<String> {
+            Supplements.identityKeys(presetId: effectivePresetId, name: name, nameEn: nameEn, nameZh: nameZh)
+        }
+    }
+
+    private static func inferPresetId(name: String, nameEn: String?, nameZh: String?) -> String? {
+        for candidate in [name, nameEn, nameZh].compactMap({ $0 }) {
+            if let matched = Supplements.matchPreset(for: candidate) {
+                return matched.id
+            }
+        }
+        return nil
     }
 
     /// Runs sequential all-or-nothing semantic validation against a portable `SemanticContext`.
@@ -895,7 +965,10 @@ public enum CoachOps {
         var simSupplements: [MutableSemanticSupplement] = (context.supplements ?? []).map {
             MutableSemanticSupplement(
                 id: $0.id,
+                presetId: $0.presetId,
                 name: Supplements.sanitizeText($0.name),
+                nameEn: $0.nameEn.flatMap(Supplements.sanitizeName),
+                nameZh: $0.nameZh.flatMap(Supplements.sanitizeName),
                 active: $0.active,
                 startedOn: $0.startedOn,
                 addedOn: $0.addedOn,
@@ -909,6 +982,30 @@ public enum CoachOps {
             )
         }
         var syntheticSupCounter = 0
+
+        func semanticSupplementConflicts(
+            excludingId: String?,
+            presetId: String?,
+            name: String,
+            nameEn: String?,
+            nameZh: String?
+        ) -> Bool {
+            let candidateKeys = Supplements.identityKeys(
+                presetId: presetId,
+                name: name,
+                nameEn: nameEn,
+                nameZh: nameZh
+            )
+            for other in simSupplements where other.active && other.id != excludingId {
+                if let presetId, let otherPreset = other.effectivePresetId, otherPreset == presetId {
+                    return true
+                }
+                if !candidateKeys.isDisjoint(with: other.identityKeys()) {
+                    return true
+                }
+            }
+            return false
+        }
 
         var sim: [String: MutableSemanticDay] = [:]
         for d in context.days {
@@ -1161,11 +1258,38 @@ public enum CoachOps {
                 }
 
             case .setSupplement(
-                let id, let rawName, let dose, let unit, let kind,
+                let id, let rawPresetId, let rawName, let rawNameEn, let rawNameZh, let dose, let unit, let kind,
                 let kcal, let protein, let carbs, let fat, let startedOn, let rawNote, _
             ):
                 guard let name = Supplements.sanitizeName(rawName) else {
                     throw ValidationError.invalidSupplement("Supplement name must be 1...\(Supplements.maxNameLength) characters.")
+                }
+                let suppliedPresetId: String?
+                if let rawPresetId {
+                    guard Supplements.preset(for: rawPresetId) != nil else {
+                        throw ValidationError.invalidSupplement("Unknown supplement presetId '\(rawPresetId)'.")
+                    }
+                    suppliedPresetId = rawPresetId
+                } else {
+                    suppliedPresetId = nil
+                }
+                let suppliedNameEn: String?
+                if let rawNameEn {
+                    guard let valid = Supplements.sanitizeName(rawNameEn) else {
+                        throw ValidationError.invalidSupplement("Supplement nameEn must be 1...\(Supplements.maxNameLength) characters.")
+                    }
+                    suppliedNameEn = valid
+                } else {
+                    suppliedNameEn = nil
+                }
+                let suppliedNameZh: String?
+                if let rawNameZh {
+                    guard let valid = Supplements.sanitizeName(rawNameZh) else {
+                        throw ValidationError.invalidSupplement("Supplement nameZh must be 1...\(Supplements.maxNameLength) characters.")
+                    }
+                    suppliedNameZh = valid
+                } else {
+                    suppliedNameZh = nil
                 }
                 if let rawNote {
                     let cleaned = Supplements.sanitizeText(rawNote)
@@ -1185,7 +1309,6 @@ public enum CoachOps {
                     }
                 }
 
-                let lowered = name.lowercased()
                 let hasSuppliedMacro = kcal != nil || protein != nil || carbs != nil || fat != nil
 
                 if let id {
@@ -1196,8 +1319,37 @@ public enum CoachOps {
                     guard existing.active else {
                         throw ValidationError.invalidSupplement("Supplement '\(id)' is already stopped.")
                     }
-                    if simSupplements.contains(where: { $0.active && $0.id != id && $0.name.lowercased() == lowered }) {
-                        throw ValidationError.invalidSupplement("An active supplement named '\(name)' already exists.")
+                    // Identity rule (R5): cannot switch presetId on an existing item (stop + set instead).
+                    let effPresetId: String?
+                    if let existingPreset = existing.presetId {
+                        if let suppliedPresetId, suppliedPresetId != existingPreset {
+                            throw ValidationError.invalidSupplement(
+                                "Cannot change supplement identity; stop the existing supplement and add a new one instead."
+                            )
+                        }
+                        effPresetId = existingPreset
+                    } else if let suppliedPresetId {
+                        guard existing.effectivePresetId == suppliedPresetId else {
+                            throw ValidationError.invalidSupplement(
+                                "Cannot change supplement identity; stop the existing supplement and add a new one instead."
+                            )
+                        }
+                        effPresetId = suppliedPresetId
+                    } else {
+                        effPresetId = nil
+                    }
+                    let effNameEn = suppliedNameEn ?? existing.nameEn
+                    let effNameZh = suppliedNameZh ?? existing.nameZh
+                    let effName = effPresetId.flatMap(Supplements.preset(for:))?.en ?? name
+
+                    if semanticSupplementConflicts(
+                        excludingId: id,
+                        presetId: effPresetId,
+                        name: effName,
+                        nameEn: effNameEn,
+                        nameZh: effNameZh
+                    ) {
+                        throw ValidationError.invalidSupplement("An active supplement named '\(effName)' already exists.")
                     }
                     // On update by id, omitted fields retain their existing values so partial updates
                     // (e.g. note-only or dose-only) never silently wipe dose or macros.
@@ -1251,7 +1403,10 @@ public enum CoachOps {
                         syntheticSupCounter += 1
                         simSupplements.append(MutableSemanticSupplement(
                             id: "__split_\(syntheticSupCounter)",
-                            name: name,
+                            presetId: effPresetId,
+                            name: effName,
+                            nameEn: effNameEn,
+                            nameZh: effNameZh,
                             active: true,
                             startedOn: context.today,
                             addedOn: context.today,
@@ -1264,7 +1419,10 @@ public enum CoachOps {
                             fat: effFat
                         ))
                     } else {
-                        simSupplements[idx].name = name
+                        simSupplements[idx].presetId = effPresetId
+                        simSupplements[idx].name = effName
+                        simSupplements[idx].nameEn = effNameEn
+                        simSupplements[idx].nameZh = effNameZh
                         simSupplements[idx].dose = effDose
                         simSupplements[idx].unit = effUnit
                         simSupplements[idx].kind = kind
@@ -1294,8 +1452,16 @@ public enum CoachOps {
                     } else if hasSuppliedMacro {
                         throw ValidationError.invalidSupplement("Macros are only allowed when kind is 'macro'.")
                     }
-                    if simSupplements.contains(where: { $0.active && $0.name.lowercased() == lowered }) {
-                        throw ValidationError.invalidSupplement("An active supplement named '\(name)' already exists; pass its id to update it.")
+                    let effPresetId = suppliedPresetId ?? inferPresetId(name: name, nameEn: suppliedNameEn, nameZh: suppliedNameZh)
+                    let effName = effPresetId.flatMap(Supplements.preset(for:))?.en ?? name
+                    if semanticSupplementConflicts(
+                        excludingId: nil,
+                        presetId: effPresetId,
+                        name: effName,
+                        nameEn: suppliedNameEn,
+                        nameZh: suppliedNameZh
+                    ) {
+                        throw ValidationError.invalidSupplement("An active supplement named '\(effName)' already exists; pass its id to update it.")
                     }
                     guard simSupplements.count < Supplements.maxItems else {
                         throw ValidationError.supplementCapExceeded
@@ -1303,7 +1469,10 @@ public enum CoachOps {
                     syntheticSupCounter += 1
                     simSupplements.append(MutableSemanticSupplement(
                         id: "__new_\(syntheticSupCounter)",
-                        name: name,
+                        presetId: effPresetId,
+                        name: effName,
+                        nameEn: suppliedNameEn,
+                        nameZh: suppliedNameZh,
                         active: true,
                         startedOn: startedOn ?? context.today,
                         addedOn: context.today,
@@ -1742,13 +1911,24 @@ public enum CoachOps {
                 if let reason, !reason.isEmpty { nutritionReasons.append(reason) }
 
             case .setSupplement(
-                let id, let rawName, let dose, let unit, let kind,
+                let id, let rawPresetId, let rawName, let rawNameEn, let rawNameZh, let dose, let unit, let kind,
                 let kcal, let protein, let carbs, let fat, let startedOn, let rawNote, let reason
             ):
                 guard let name = Supplements.sanitizeName(rawName) else {
                     throw ValidationError.invalidSupplement("Supplement name must be 1...\(Supplements.maxNameLength) characters.")
                 }
-                let lowered = name.lowercased()
+                let suppliedPresetId: String?
+                if let rawPresetId {
+                    guard Supplements.preset(for: rawPresetId) != nil else {
+                        throw ValidationError.invalidSupplement("Unknown supplement presetId '\(rawPresetId)'.")
+                    }
+                    suppliedPresetId = rawPresetId
+                } else {
+                    suppliedPresetId = nil
+                }
+                let suppliedNameEn = rawNameEn.flatMap(Supplements.sanitizeName)
+                let suppliedNameZh = rawNameZh.flatMap(Supplements.sanitizeName)
+
                 if let id {
                     guard let idx = simSupplements.firstIndex(where: { $0.id == id }) else {
                         throw ValidationError.invalidSupplement("Unknown supplement id '\(id)'.")
@@ -1757,8 +1937,37 @@ public enum CoachOps {
                     guard existing.stoppedOn == nil else {
                         throw ValidationError.invalidSupplement("Supplement '\(id)' is already stopped.")
                     }
-                    if simSupplements.contains(where: { $0.stoppedOn == nil && $0.id != id && $0.name.lowercased() == lowered }) {
-                        throw ValidationError.invalidSupplement("An active supplement named '\(name)' already exists.")
+                    let effPresetId: String?
+                    if let existingPreset = existing.presetId {
+                        if let suppliedPresetId, suppliedPresetId != existingPreset {
+                            throw ValidationError.invalidSupplement(
+                                "Cannot change supplement identity; stop the existing supplement and add a new one instead."
+                            )
+                        }
+                        effPresetId = existingPreset
+                    } else if let suppliedPresetId {
+                        guard existing.effectivePresetId == suppliedPresetId else {
+                            throw ValidationError.invalidSupplement(
+                                "Cannot change supplement identity; stop the existing supplement and add a new one instead."
+                            )
+                        }
+                        effPresetId = suppliedPresetId
+                    } else {
+                        effPresetId = nil
+                    }
+                    let effNameEn = suppliedNameEn ?? existing.nameEn
+                    let effNameZh = suppliedNameZh ?? existing.nameZh
+                    let effName = effPresetId.flatMap(Supplements.preset(for:))?.en ?? name
+
+                    if Supplements.conflictsWithActive(
+                        simSupplements,
+                        excludingId: id,
+                        presetId: effPresetId,
+                        name: effName,
+                        nameEn: effNameEn,
+                        nameZh: effNameZh
+                    ) {
+                        throw ValidationError.invalidSupplement("An active supplement named '\(effName)' already exists.")
                     }
                     // Omitted optional fields preserve existing values on update by id.
                     let effDose = dose ?? existing.dose
@@ -1792,7 +2001,10 @@ public enum CoachOps {
                         let newId = nextSupplementId()
                         let newItem = Supplements.Item(
                             id: newId,
-                            name: name,
+                            presetId: effPresetId,
+                            name: effName,
+                            nameEn: effNameEn,
+                            nameZh: effNameZh,
                             dose: effDose,
                             unit: effUnit,
                             kind: kind,
@@ -1803,14 +2015,15 @@ public enum CoachOps {
                             startedOn: today,
                             addedOn: today,
                             stoppedOn: nil,
-                            note: effNote
+                            note: effNote,
+                            extraFields: existing.extraFields
                         )
                         simSupplements.append(newItem)
                         supplementChanges.append(SupplementChange(
                             action: .split,
                             itemId: newId,
                             replacedId: existing.id,
-                            name: name,
+                            name: effName,
                             before: existing,
                             after: newItem,
                             reason: reason
@@ -1818,7 +2031,10 @@ public enum CoachOps {
                     } else {
                         let updated = Supplements.Item(
                             id: existing.id,
-                            name: name,
+                            presetId: effPresetId,
+                            name: effName,
+                            nameEn: effNameEn,
+                            nameZh: effNameZh,
                             dose: effDose,
                             unit: effUnit,
                             kind: kind,
@@ -1829,7 +2045,8 @@ public enum CoachOps {
                             startedOn: startedOn ?? existing.startedOn,
                             addedOn: existing.addedOn,
                             stoppedOn: nil,
-                            note: effNote
+                            note: effNote,
+                            extraFields: existing.extraFields
                         )
                         if updated != existing {
                             simSupplements[idx] = updated
@@ -1837,7 +2054,7 @@ public enum CoachOps {
                                 action: .update,
                                 itemId: existing.id,
                                 replacedId: nil,
-                                name: name,
+                                name: effName,
                                 before: existing,
                                 after: updated,
                                 reason: reason
@@ -1846,8 +2063,17 @@ public enum CoachOps {
                     }
                 } else {
                     let note = Supplements.sanitizeNote(rawNote)
-                    if simSupplements.contains(where: { $0.stoppedOn == nil && $0.name.lowercased() == lowered }) {
-                        throw ValidationError.invalidSupplement("An active supplement named '\(name)' already exists; pass its id to update it.")
+                    let effPresetId = suppliedPresetId ?? inferPresetId(name: name, nameEn: suppliedNameEn, nameZh: suppliedNameZh)
+                    let effName = effPresetId.flatMap(Supplements.preset(for:))?.en ?? name
+                    if Supplements.conflictsWithActive(
+                        simSupplements,
+                        excludingId: nil,
+                        presetId: effPresetId,
+                        name: effName,
+                        nameEn: suppliedNameEn,
+                        nameZh: suppliedNameZh
+                    ) {
+                        throw ValidationError.invalidSupplement("An active supplement named '\(effName)' already exists; pass its id to update it.")
                     }
                     guard simSupplements.count < Supplements.maxItems else {
                         throw ValidationError.supplementCapExceeded
@@ -1855,7 +2081,10 @@ public enum CoachOps {
                     let newId = nextSupplementId()
                     let newItem = Supplements.Item(
                         id: newId,
-                        name: name,
+                        presetId: effPresetId,
+                        name: effName,
+                        nameEn: suppliedNameEn,
+                        nameZh: suppliedNameZh,
                         dose: dose,
                         unit: unit,
                         kind: kind,
@@ -1873,7 +2102,7 @@ public enum CoachOps {
                         action: .add,
                         itemId: newId,
                         replacedId: nil,
-                        name: name,
+                        name: effName,
                         before: nil,
                         after: newItem,
                         reason: reason

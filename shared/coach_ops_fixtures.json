@@ -410,6 +410,29 @@
         }
       ],
       "expect": "invalid"
+    },
+    {
+      "name": "set_supplement_preset_and_bilingual_valid",
+      "ops": [
+        {
+          "type": "set_supplement",
+          "presetId": "creatine",
+          "name": "Creatine monohydrate",
+          "dose": 5,
+          "unit": "g",
+          "kind": "performance"
+        },
+        {
+          "type": "set_supplement",
+          "name": "Curcumin",
+          "nameEn": "Curcumin",
+          "nameZh": "\u8591\u9ec3\u7d20",
+          "dose": 500,
+          "unit": "mg",
+          "kind": "other"
+        }
+      ],
+      "expect": "valid"
     }
   ],
   "semantic": [
@@ -1206,6 +1229,94 @@
         { "type": "set_supplement", "id": "sup-00000002", "name": "Whey Isolate", "dose": 40, "unit": "g", "kind": "macro" }
       ],
       "expect": { "ok": true }
+    },
+    {
+      "name": "supplement_cross_language_duplicate_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": [
+          { "id": "sup-00000001", "name": "Beetroot", "nameEn": "Beetroot", "active": true, "startedOn": "2026-11-10", "addedOn": "2026-11-10", "kind": "other" }
+        ]
+      },
+      "ops": [
+        { "type": "set_supplement", "name": "\u7d05\u83dc\u982d", "nameEn": "beetroot", "nameZh": "\u7d05\u83dc\u982d", "kind": "other" }
+      ],
+      "expect": { "error": "invalid_supplement" }
+    },
+    {
+      "name": "supplement_preset_vs_custom_alias_duplicate_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": [
+          { "id": "sup-00000001", "presetId": "creatine", "name": "Creatine monohydrate", "active": true, "startedOn": "2026-11-10", "addedOn": "2026-11-10", "dose": 5, "unit": "g", "kind": "performance" }
+        ]
+      },
+      "ops": [
+        { "type": "set_supplement", "name": "\u808c\u9178", "dose": 5, "unit": "g", "kind": "performance" }
+      ],
+      "expect": { "error": "invalid_supplement" }
+    },
+    {
+      "name": "supplement_change_preset_id_on_update_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": [
+          { "id": "sup-00000001", "presetId": "creatine", "name": "Creatine monohydrate", "active": true, "startedOn": "2026-11-10", "addedOn": "2026-11-10", "dose": 5, "unit": "g", "kind": "performance" }
+        ]
+      },
+      "ops": [
+        { "type": "set_supplement", "id": "sup-00000001", "presetId": "whey_protein", "name": "Whey protein", "dose": 30, "unit": "g", "kind": "macro", "kcal": 120, "protein": 25 }
+      ],
+      "expect": { "error": "invalid_supplement" }
+    },
+    {
+      "name": "supplement_split_keeps_same_names_valid",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": [
+          { "id": "sup-00000001", "name": "Curcumin", "nameEn": "Curcumin", "nameZh": "\u8591\u9ec3\u7d20", "active": true, "startedOn": "2026-11-10", "addedOn": "2026-11-10", "dose": 500, "unit": "mg", "kind": "other" }
+        ]
+      },
+      "ops": [
+        { "type": "set_supplement", "id": "sup-00000001", "name": "Curcumin", "nameEn": "Curcumin", "nameZh": "\u8591\u9ec3\u7d20", "dose": 1000, "unit": "mg", "kind": "other" }
+      ],
+      "expect": { "ok": true }
+    },
+    {
+      "name": "supplement_unknown_preset_id_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": []
+      },
+      "ops": [
+        { "type": "set_supplement", "presetId": "unknown_preset_xyz", "name": "Mystery", "kind": "other" }
+      ],
+      "expect": { "error": "invalid_supplement" }
     }
   ],
   "supplementParity": {
@@ -1215,6 +1326,11 @@
       { "input": "a\u001cb\u001fc", "expected": "abc" },
       { "input": " \r\n\t\u0000\u200b\u200d ", "expected": "" }
     ],
+    "normalizeCases": [
+      { "input": "\u3000\uff22\uff23\uff21\uff21\u3000", "expected": "bcaa", "expectedPresetId": "bcaa" },
+      { "input": "  Whey\u3000Isolate ", "expected": "whey isolate", "expectedPresetId": "whey_isolate" },
+      { "input": " \u86cb\u767d\u8cea ", "expected": "\u86cb\u767d\u8cea", "expectedPresetId": "whey_protein" }
+    ],
     "digestCases": [
       {
         "name": "empty_items",
@@ -1222,11 +1338,12 @@
         "expectedDigest": "4f53cda18c2baa0c"
       },
       {
-        "name": "fractional_and_integral_doses",
+        "name": "preset_fractional_and_bilingual",
         "items": [
           {
             "id": "sup-00000002",
-            "name": "Whey Isolate",
+            "presetId": "whey_isolate",
+            "name": "Whey isolate",
             "dose": 2.5,
             "unit": "scoop",
             "kind": "macro",
@@ -1240,15 +1357,27 @@
           },
           {
             "id": "sup-00000001",
+            "presetId": "creatine",
             "name": "Creatine monohydrate",
             "dose": 5.0,
             "unit": "g",
             "kind": "performance",
             "startedOn": "2026-11-15",
             "addedOn": "2026-11-15"
+          },
+          {
+            "id": "sup-00000003",
+            "name": "Curcumin",
+            "nameEn": "Curcumin",
+            "nameZh": "\u8591\u9ec3\u7d20",
+            "dose": 500.0,
+            "unit": "mg",
+            "kind": "other",
+            "startedOn": "2026-11-20",
+            "addedOn": "2026-11-20"
           }
         ],
-        "expectedDigest": "3595217eed8f93f4"
+        "expectedDigest": "201c8154cef1dec6"
       }
     ]
   }

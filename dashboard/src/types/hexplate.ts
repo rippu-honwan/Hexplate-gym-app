@@ -496,7 +496,10 @@ export interface CoachChatTurn {
 
 export interface CoachSupplementItem {
   id: string
+  presetId?: string
   name: string
+  nameEn?: string
+  nameZh?: string
   dose?: number
   unit?: string
   kind: 'macro' | 'performance' | 'micronutrient' | 'other'
@@ -515,6 +518,7 @@ export interface CoachSupplementChange {
   itemId: string
   replacedId?: string
   name: string
+  displayName?: string
   before?: CoachSupplementItem
   after: CoachSupplementItem
   reason?: string

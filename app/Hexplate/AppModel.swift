@@ -177,6 +177,78 @@ final class AppModel {
         change { Nutrition.setGoals(&$0, goals) }
     }
 
+    /// Manually adds or edits a daily supplement, preserving start/stop history and syncing via `supplements`.
+    @discardableResult
+    func upsertSupplement(
+        existingId: String? = nil,
+        presetId: String? = nil,
+        name: String,
+        nameEn: String? = nil,
+        nameZh: String? = nil,
+        dose: Double? = nil,
+        unit: Supplements.Unit? = nil,
+        kind: Supplements.Kind,
+        kcal: Double? = nil,
+        protein: Double? = nil,
+        carbs: Double? = nil,
+        fat: Double? = nil,
+        startedOn: String,
+        note: String? = nil
+    ) throws -> Supplements.ManualEditOutcome {
+        var result: Result<Supplements.ManualEditOutcome, Error>!
+        change { s in
+            var copy = s
+            do {
+                let outcome = try Supplements.upsertManual(
+                    &copy,
+                    existingId: existingId,
+                    presetId: presetId,
+                    name: name,
+                    nameEn: nameEn,
+                    nameZh: nameZh,
+                    dose: dose,
+                    unit: unit,
+                    kind: kind,
+                    kcal: kcal,
+                    protein: protein,
+                    carbs: carbs,
+                    fat: fat,
+                    startedOn: startedOn,
+                    note: note,
+                    today: today,
+                    language: Theme.language
+                )
+                s = copy
+                result = .success(outcome)
+            } catch {
+                result = .failure(error)
+            }
+        }
+        return try result.get()
+    }
+
+    /// Stops an active supplement as of `stoppedOn` (defaults to today), preserving regimen history.
+    @discardableResult
+    func stopSupplement(id: String, stoppedOn: String? = nil) throws -> Supplements.Item {
+        var result: Result<Supplements.Item, Error>!
+        change { s in
+            var copy = s
+            do {
+                let stopped = try Supplements.stopManual(&copy, id: id, stoppedOn: stoppedOn, today: today)
+                s = copy
+                result = .success(stopped)
+            } catch {
+                result = .failure(error)
+            }
+        }
+        return try result.get()
+    }
+
+    /// Permanently deletes a supplement entry by `id` (removes it from historical nutrition totals too).
+    func deleteSupplement(id: String) {
+        change { _ = Supplements.deleteManual(&$0, id: id) }
+    }
+
     /// Reads the synced AI Coach personality and fitness goal questionnaire.
     var coachProfile: CoachProfile.Profile {
         CoachProfile.read(root)

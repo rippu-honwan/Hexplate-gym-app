@@ -1,0 +1,439 @@
+[
+  {
+    "id": "whey_protein",
+    "kind": "macro",
+    "en": "Whey protein",
+    "zh": "乳清蛋白",
+    "defaultUnit": "g",
+    "defaultDose": 30,
+    "aliases": [
+      "protein",
+      "protein powder",
+      "whey",
+      "whey concentrate",
+      "whey protein powder",
+      "蛋白質",
+      "蛋白粉",
+      "乳清",
+      "乳清蛋白粉",
+      "浓缩乳清",
+      "濃縮乳清",
+      "蛋白质"
+    ]
+  },
+  {
+    "id": "whey_isolate",
+    "kind": "macro",
+    "en": "Whey isolate",
+    "zh": "分離乳清蛋白",
+    "defaultUnit": "g",
+    "defaultDose": 30,
+    "aliases": [
+      "whey protein isolate",
+      "wpi",
+      "isolate protein",
+      "分離乳清",
+      "分離蛋白",
+      "分离乳清",
+      "分离乳清蛋白"
+    ]
+  },
+  {
+    "id": "casein_protein",
+    "kind": "macro",
+    "en": "Casein protein",
+    "zh": "酪蛋白",
+    "defaultUnit": "g",
+    "defaultDose": 30,
+    "aliases": [
+      "casein",
+      "micellar casein",
+      "酪蛋白粉"
+    ]
+  },
+  {
+    "id": "plant_protein",
+    "kind": "macro",
+    "en": "Plant protein",
+    "zh": "植物蛋白",
+    "defaultUnit": "g",
+    "defaultDose": 30,
+    "aliases": [
+      "vegan protein",
+      "pea protein",
+      "soy protein",
+      "素食蛋白",
+      "豌豆蛋白",
+      "大豆蛋白",
+      "植物蛋白粉"
+    ]
+  },
+  {
+    "id": "mass_gainer",
+    "kind": "macro",
+    "en": "Mass gainer",
+    "zh": "增重粉",
+    "defaultUnit": "g",
+    "defaultDose": 100,
+    "aliases": [
+      "weight gainer",
+      "gainer",
+      "高熱量蛋白粉",
+      "高热量蛋白粉",
+      "增肌粉"
+    ]
+  },
+  {
+    "id": "eaa",
+    "kind": "macro",
+    "en": "EAA",
+    "zh": "必需胺基酸",
+    "defaultUnit": "g",
+    "defaultDose": 10,
+    "aliases": [
+      "essential amino acids",
+      "必需氨基酸"
+    ]
+  },
+  {
+    "id": "bcaa",
+    "kind": "macro",
+    "en": "BCAA",
+    "zh": "支鏈胺基酸",
+    "defaultUnit": "g",
+    "defaultDose": 7,
+    "aliases": [
+      "branched chain amino acids",
+      "支链氨基酸"
+    ]
+  },
+  {
+    "id": "collagen",
+    "kind": "macro",
+    "en": "Collagen",
+    "zh": "膠原蛋白",
+    "defaultUnit": "g",
+    "defaultDose": 10,
+    "aliases": [
+      "collagen peptides",
+      "膠原蛋白粉",
+      "胶原蛋白",
+      "胶原蛋白粉"
+    ]
+  },
+  {
+    "id": "carb_powder",
+    "kind": "macro",
+    "en": "Carb powder",
+    "zh": "碳水粉",
+    "defaultUnit": "g",
+    "defaultDose": 30,
+    "aliases": [
+      "maltodextrin",
+      "cyclic dextrin",
+      "cluster dextrin",
+      "dextrose",
+      "麥芽糊精",
+      "環狀糊精",
+      "环状糊精"
+    ]
+  },
+  {
+    "id": "creatine",
+    "kind": "performance",
+    "en": "Creatine monohydrate",
+    "zh": "肌酸",
+    "defaultUnit": "g",
+    "defaultDose": 5,
+    "aliases": [
+      "creatine",
+      "creatine hcl",
+      "一水肌酸",
+      "水合肌酸"
+    ]
+  },
+  {
+    "id": "caffeine",
+    "kind": "performance",
+    "en": "Caffeine",
+    "zh": "咖啡因",
+    "defaultUnit": "mg",
+    "defaultDose": 200,
+    "aliases": [
+      "caffeine pill",
+      "caffeine tablet",
+      "咖啡因丸",
+      "咖啡因錠"
+    ]
+  },
+  {
+    "id": "pre_workout",
+    "kind": "performance",
+    "en": "Pre-workout",
+    "zh": "訓前氮泵",
+    "defaultUnit": "scoop",
+    "defaultDose": 1,
+    "aliases": [
+      "preworkout",
+      "pre workout",
+      "氮泵",
+      "訓前飲",
+      "训前氮泵"
+    ]
+  },
+  {
+    "id": "beta_alanine",
+    "kind": "performance",
+    "en": "Beta-alanine",
+    "zh": "β-丙胺酸",
+    "defaultUnit": "g",
+    "defaultDose": 3.2,
+    "aliases": [
+      "beta alanine",
+      "丙胺酸",
+      "丙氨酸"
+    ]
+  },
+  {
+    "id": "citrulline",
+    "kind": "performance",
+    "en": "L-Citrulline",
+    "zh": "瓜胺酸",
+    "defaultUnit": "g",
+    "defaultDose": 6,
+    "aliases": [
+      "citrulline",
+      "citrulline malate",
+      "瓜氨酸",
+      "左旋瓜胺酸"
+    ]
+  },
+  {
+    "id": "electrolytes",
+    "kind": "performance",
+    "en": "Electrolytes",
+    "zh": "電解質",
+    "defaultUnit": "scoop",
+    "defaultDose": 1,
+    "aliases": [
+      "electrolyte",
+      "electrolyte powder",
+      "電解質粉",
+      "电解质",
+      "电解质粉"
+    ]
+  },
+  {
+    "id": "multivitamin",
+    "kind": "micronutrient",
+    "en": "Multivitamin",
+    "zh": "綜合維他命",
+    "defaultUnit": "tablet",
+    "defaultDose": 1,
+    "aliases": [
+      "multi vitamin",
+      "vitamin",
+      "vitamins",
+      "維他命",
+      "維生素",
+      "綜合維生素",
+      "复合维生素",
+      "綜合維他命丸"
+    ]
+  },
+  {
+    "id": "vitamin_d",
+    "kind": "micronutrient",
+    "en": "Vitamin D",
+    "zh": "維他命 D",
+    "defaultUnit": "IU",
+    "defaultDose": 2000,
+    "aliases": [
+      "vitamin d3",
+      "vit d",
+      "vit d3",
+      "d3",
+      "維他命D3",
+      "維生素D",
+      "維生素D3",
+      "维生素D",
+      "维生素D3"
+    ]
+  },
+  {
+    "id": "vitamin_c",
+    "kind": "micronutrient",
+    "en": "Vitamin C",
+    "zh": "維他命 C",
+    "defaultUnit": "mg",
+    "defaultDose": 500,
+    "aliases": [
+      "vit c",
+      "ascorbic acid",
+      "維生素C",
+      "维生素C"
+    ]
+  },
+  {
+    "id": "vitamin_b",
+    "kind": "micronutrient",
+    "en": "Vitamin B complex",
+    "zh": "維他命 B 群",
+    "defaultUnit": "tablet",
+    "defaultDose": 1,
+    "aliases": [
+      "b complex",
+      "vitamin b",
+      "vit b",
+      "b群",
+      "維生素B群",
+      "維他命B",
+      "维生素B群",
+      "维生素B"
+    ]
+  },
+  {
+    "id": "fish_oil",
+    "kind": "micronutrient",
+    "en": "Fish oil (Omega-3)",
+    "zh": "魚油 Omega-3",
+    "defaultUnit": "capsule",
+    "defaultDose": 2,
+    "aliases": [
+      "fish oil",
+      "omega 3",
+      "omega-3",
+      "epa dha",
+      "魚油",
+      "鱼油",
+      "深海魚油",
+      "深海鱼油"
+    ]
+  },
+  {
+    "id": "magnesium",
+    "kind": "micronutrient",
+    "en": "Magnesium",
+    "zh": "鎂",
+    "defaultUnit": "mg",
+    "defaultDose": 300,
+    "aliases": [
+      "magnesium glycinate",
+      "magnesium citrate",
+      "甘胺酸鎂",
+      "檸檬酸鎂",
+      "镁"
+    ]
+  },
+  {
+    "id": "zinc",
+    "kind": "micronutrient",
+    "en": "Zinc",
+    "zh": "鋅",
+    "defaultUnit": "mg",
+    "defaultDose": 15,
+    "aliases": [
+      "zinc picolinate",
+      "锌"
+    ]
+  },
+  {
+    "id": "zma",
+    "kind": "micronutrient",
+    "en": "ZMA",
+    "zh": "鋅鎂力",
+    "defaultUnit": "capsule",
+    "defaultDose": 3,
+    "aliases": [
+      "锌镁力"
+    ]
+  },
+  {
+    "id": "calcium",
+    "kind": "micronutrient",
+    "en": "Calcium",
+    "zh": "鈣",
+    "defaultUnit": "mg",
+    "defaultDose": 500,
+    "aliases": [
+      "鈣片",
+      "钙",
+      "钙片"
+    ]
+  },
+  {
+    "id": "iron",
+    "kind": "micronutrient",
+    "en": "Iron",
+    "zh": "鐵",
+    "defaultUnit": "mg",
+    "defaultDose": 18,
+    "aliases": [
+      "鐵質",
+      "铁",
+      "铁质"
+    ]
+  },
+  {
+    "id": "probiotics",
+    "kind": "micronutrient",
+    "en": "Probiotics",
+    "zh": "益生菌",
+    "defaultUnit": "capsule",
+    "defaultDose": 1,
+    "aliases": [
+      "probiotic"
+    ]
+  },
+  {
+    "id": "ashwagandha",
+    "kind": "other",
+    "en": "Ashwagandha",
+    "zh": "南非醉茄",
+    "defaultUnit": "mg",
+    "defaultDose": 600,
+    "aliases": [
+      "ksm-66",
+      "ksm66",
+      "印度人參",
+      "印度人参"
+    ]
+  },
+  {
+    "id": "melatonin",
+    "kind": "other",
+    "en": "Melatonin",
+    "zh": "褪黑激素",
+    "defaultUnit": "mg",
+    "defaultDose": 3,
+    "aliases": [
+      "褪黑素"
+    ]
+  },
+  {
+    "id": "glutamine",
+    "kind": "other",
+    "en": "L-Glutamine",
+    "zh": "麩醯胺酸",
+    "defaultUnit": "g",
+    "defaultDose": 5,
+    "aliases": [
+      "glutamine",
+      "谷氨酰胺"
+    ]
+  },
+  {
+    "id": "fiber",
+    "kind": "other",
+    "en": "Dietary fiber",
+    "zh": "膳食纖維",
+    "defaultUnit": "g",
+    "defaultDose": 5,
+    "aliases": [
+      "fiber",
+      "psyllium husk",
+      "洋車前子",
+      "膳食纤维"
+    ]
+  }
+]

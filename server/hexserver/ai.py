@@ -19,6 +19,7 @@ from collections import deque
 from dataclasses import dataclass, replace
 import ipaddress
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -184,7 +185,11 @@ _SUPPLEMENT_DIRECTIVE = (
     "(1) Manage dietary supplements via set_supplement and stop_supplement when the athlete reports "
     "starting, changing, switching, or stopping one. Check existing supplements ids in "
     "<coach_context> first; pass id to update an active item, and emit stop_supplement + "
-    "set_supplement when switching products. "
+    "set_supplement when switching products (never change presetId on an existing id). "
+    "Set presetId to one of the known catalog IDs below whenever the supplement matches a catalog "
+    "entry (never invent a new presetId). For custom supplements not in the catalog, set "
+    "presetId=null and populate both nameEn and nameZh so the app displays localized names in both "
+    "English and Traditional Chinese. "
     "(2) Double-count guard: Before emitting set_supplement with kind='macro' and non-zero macros "
     "(e.g. protein powder, mass gainer), ask whether the athlete already logs that shake/product "
     "as a meal in Hexplate or another synced nutrition app (unless they already stated they do not "
@@ -211,6 +216,24 @@ SUPPLEMENT_MAX_MACRO_G = 300.0
 SUPPLEMENT_KINDS = frozenset({"macro", "performance", "micronutrient", "other"})
 SUPPLEMENT_UNITS = frozenset({"g", "mg", "mcg", "IU", "ml", "capsule", "tablet", "scoop"})
 SUPPLEMENT_CAP_EXCEEDED_MESSAGE = "Supplement list cannot exceed 30 items."
+SUPPLEMENT_CATALOG_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "app"
+    / "HexplateCore"
+    / "Sources"
+    / "HexplateCore"
+    / "Resources"
+    / "supplements-catalog.json"
+)
+_LOGGER = logging.getLogger(__name__)
+_SUPPLEMENT_CATALOG_STATE: dict[str, Any] = {
+    "loaded_once": False,
+    "warned": False,
+    "loaded": False,
+    "presets": (),
+    "by_id": {},
+    "by_key": {},
+}
 
 
 def sanitize_supplement_text(raw: str) -> str:
@@ -239,6 +262,222 @@ def sanitize_supplement_text(raw: str) -> str:
     return "".join(out)
 
 
+def is_zh_language(lang: str | None) -> bool:
+    return isinstance(lang, str) and lang.strip().lower().startswith("zh")
+
+
+def normalize_supplement_key(raw: str) -> str:
+    """NFKC -> sanitize -> lowercase normalization (mirrors Swift `Supplements.normalizeKey`)."""
+    return sanitize_supplement_text(unicodedata.normalize("NFKC", raw)).lower()
+
+
+def _ensure_supplement_catalog() -> dict[str, Any]:
+    if _SUPPLEMENT_CATALOG_STATE["loaded_once"]:
+        return _SUPPLEMENT_CATALOG_STATE
+    _SUPPLEMENT_CATALOG_STATE["loaded_once"] = True
+    presets: list[dict[str, Any]] = []
+    by_id: dict[str, dict[str, Any]] = {}
+    by_key: dict[str, dict[str, Any]] = {}
+    try:
+        raw = json.loads(SUPPLEMENT_CATALOG_PATH.read_text(encoding="utf-8"))
+        if not isinstance(raw, list):
+            raise ValueError("supplements-catalog.json must be a JSON array")
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            pid = entry.get("id")
+            en = entry.get("en")
+            zh = entry.get("zh")
+            kind = entry.get("kind")
+            if (
+                not isinstance(pid, str)
+                or not pid
+                or not isinstance(en, str)
+                or not en
+                or not isinstance(zh, str)
+                or not zh
+                or kind not in SUPPLEMENT_KINDS
+            ):
+                continue
+            aliases = [a for a in (entry.get("aliases") or []) if isinstance(a, str)]
+            preset = {
+                "id": pid,
+                "kind": kind,
+                "en": en,
+                "zh": zh,
+                "defaultUnit": entry.get("defaultUnit") if entry.get("defaultUnit") in SUPPLEMENT_UNITS else None,
+                "defaultDose": entry.get("defaultDose") if isinstance(entry.get("defaultDose"), (int, float)) and not isinstance(entry.get("defaultDose"), bool) else None,
+                "aliases": tuple(aliases),
+            }
+            presets.append(preset)
+            by_id[pid] = preset
+            for cand in (pid, en, zh, *aliases):
+                norm = normalize_supplement_key(cand)
+                if norm and norm not in by_key:
+                    by_key[norm] = preset
+        _SUPPLEMENT_CATALOG_STATE["loaded"] = bool(presets)
+    except Exception as exc:
+        if not _SUPPLEMENT_CATALOG_STATE["warned"]:
+            _SUPPLEMENT_CATALOG_STATE["warned"] = True
+            _LOGGER.warning(
+                "Could not load supplements catalog at %s (%s); falling back to degraded preset matching.",
+                SUPPLEMENT_CATALOG_PATH,
+                exc,
+            )
+        _SUPPLEMENT_CATALOG_STATE["loaded"] = False
+    _SUPPLEMENT_CATALOG_STATE["presets"] = tuple(presets)
+    _SUPPLEMENT_CATALOG_STATE["by_id"] = by_id
+    _SUPPLEMENT_CATALOG_STATE["by_key"] = by_key
+    return _SUPPLEMENT_CATALOG_STATE
+
+
+def reload_supplement_catalog(path: Path | None = None) -> None:
+    """Resets cached catalog state (primarily for tests)."""
+    global SUPPLEMENT_CATALOG_PATH
+    if path is not None:
+        SUPPLEMENT_CATALOG_PATH = path
+    _SUPPLEMENT_CATALOG_STATE.update({
+        "loaded_once": False,
+        "warned": False,
+        "loaded": False,
+        "presets": (),
+        "by_id": {},
+        "by_key": {},
+    })
+
+
+def supplement_catalog() -> tuple[dict[str, Any], ...]:
+    return _ensure_supplement_catalog()["presets"]
+
+
+def supplement_catalog_loaded() -> bool:
+    return bool(_ensure_supplement_catalog()["loaded"])
+
+
+def supplement_preset(preset_id: str | None) -> dict[str, Any] | None:
+    if not isinstance(preset_id, str) or not preset_id:
+        return None
+    return _ensure_supplement_catalog()["by_id"].get(preset_id)
+
+
+def match_supplement_preset(raw: str | None) -> dict[str, Any] | None:
+    if not isinstance(raw, str):
+        return None
+    key = normalize_supplement_key(raw)
+    if not key:
+        return None
+    return _ensure_supplement_catalog()["by_key"].get(key)
+
+
+def infer_supplement_preset_id(
+    name: str,
+    name_en: str | None = None,
+    name_zh: str | None = None,
+) -> str | None:
+    for cand in (name, name_en, name_zh):
+        matched = match_supplement_preset(cand)
+        if matched is not None:
+            return matched["id"]
+    return None
+
+
+def effective_supplement_preset_id(item: dict[str, Any]) -> str | None:
+    pid = item.get("presetId")
+    if isinstance(pid, str) and supplement_preset(pid) is not None:
+        return pid
+    if pid is None and item.get("nameEn") is None and item.get("nameZh") is None:
+        matched = match_supplement_preset(item.get("name"))
+        if matched is not None:
+            return matched["id"]
+    return None
+
+
+def supplement_display_name(item: dict[str, Any], lang: str | None) -> str:
+    """4-step localized display name resolution (exact mirror of Swift `Supplements.Item.displayName`):
+    1. Explicit `nameZh`/`nameEn` for the current language.
+    2. Linked catalog `presetId` localized name.
+    3. Legacy-only exact-alias auto-match on `name` (when no `presetId`, `nameEn`, or `nameZh`).
+    4. Fallback `name`."""
+    zh = is_zh_language(lang)
+    name_zh = item.get("nameZh")
+    if zh and isinstance(name_zh, str) and name_zh:
+        return name_zh
+    name_en = item.get("nameEn")
+    if not zh and isinstance(name_en, str) and name_en:
+        return name_en
+    pid = item.get("presetId")
+    preset = supplement_preset(pid)
+    if preset is not None:
+        return preset["zh"] if zh else preset["en"]
+    if pid is None and name_en is None and name_zh is None:
+        matched = match_supplement_preset(item.get("name"))
+        if matched is not None:
+            return matched["zh"] if zh else matched["en"]
+    return str(item.get("name", ""))
+
+
+def supplement_identity_keys(
+    *,
+    preset_id: str | None,
+    name: str,
+    name_en: str | None = None,
+    name_zh: str | None = None,
+) -> set[str]:
+    keys: set[str] = set()
+    for cand in (name, name_en, name_zh):
+        if isinstance(cand, str):
+            norm = normalize_supplement_key(cand)
+            if norm:
+                keys.add(norm)
+    preset = supplement_preset(preset_id)
+    if preset is not None:
+        keys.add(normalize_supplement_key(preset["en"]))
+        keys.add(normalize_supplement_key(preset["zh"]))
+    return keys
+
+
+def supplement_conflicts_with_active(
+    items: list[dict[str, Any]],
+    *,
+    excluding_id: str | None,
+    preset_id: str | None,
+    name: str,
+    name_en: str | None = None,
+    name_zh: str | None = None,
+) -> bool:
+    cand_keys = supplement_identity_keys(
+        preset_id=preset_id,
+        name=name,
+        name_en=name_en,
+        name_zh=name_zh,
+    )
+    for existing in items:
+        is_active = existing.get("active") if "active" in existing else (existing.get("stoppedOn") is None)
+        if not is_active or existing.get("id") == excluding_id:
+            continue
+        existing_preset = effective_supplement_preset_id(existing)
+        if preset_id is not None and existing_preset == preset_id:
+            return True
+        existing_keys = supplement_identity_keys(
+            preset_id=existing_preset,
+            name=str(existing.get("name", "")),
+            name_en=existing.get("nameEn"),
+            name_zh=existing.get("nameZh"),
+        )
+        if not cand_keys.isdisjoint(existing_keys):
+            return True
+    return False
+
+
+def _build_supplement_directive() -> str:
+    presets = supplement_catalog()
+    if not presets:
+        return _SUPPLEMENT_DIRECTIVE
+    # Strictly English-only catalog listing in the LLM system prompt.
+    listing = ", ".join(f"{p['id']} ({p['en']})" for p in presets)
+    return f"{_SUPPLEMENT_DIRECTIVE} Known supplement presetIds: {listing}."
+
+
 _WEEKDAY_NAMES = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
 _NULLABLE_OP_KEYS: dict[str, frozenset[str]] = {
     "move_day": frozenset({"reason"}),
@@ -248,7 +487,10 @@ _NULLABLE_OP_KEYS: dict[str, frozenset[str]] = {
     "add": frozenset({"reps", "slotIndex", "reason"}),
     "set_nutrition_goals": frozenset({"kcal", "protein", "carbs", "fat", "proteinPerKg", "clear", "reason"}),
     "set_week_schedule": frozenset({"clearFutureOverrides", "reason"}),
-    "set_supplement": frozenset({"id", "dose", "unit", "kcal", "protein", "carbs", "fat", "startedOn", "note", "reason"}),
+    "set_supplement": frozenset({
+        "id", "presetId", "nameEn", "nameZh",
+        "dose", "unit", "kcal", "protein", "carbs", "fat", "startedOn", "note", "reason",
+    }),
     "stop_supplement": frozenset({"stoppedOn", "reason"}),
 }
 
@@ -400,7 +642,10 @@ COACH_RESPONSE_SCHEMA: dict[str, Any] = {
                             "required": [
                                 "type",
                                 "id",
+                                "presetId",
                                 "name",
+                                "nameEn",
+                                "nameZh",
                                 "dose",
                                 "unit",
                                 "kind",
@@ -415,7 +660,10 @@ COACH_RESPONSE_SCHEMA: dict[str, Any] = {
                             "properties": {
                                 "type": {"type": "string", "enum": ["set_supplement"]},
                                 "id": {"type": ["string", "null"]},
+                                "presetId": {"type": ["string", "null"]},
                                 "name": {"type": "string"},
+                                "nameEn": {"type": ["string", "null"]},
+                                "nameZh": {"type": ["string", "null"]},
                                 "dose": {"type": ["number", "null"]},
                                 "unit": {
                                     "type": ["string", "null"],
@@ -2297,6 +2545,16 @@ def extract_semantic_context(
                 "active": active,
                 "startedOn": _iso_from_day_number(today_num - started_ago),
             }
+            if isinstance(s.get("presetId"), str) and s["presetId"].strip():
+                entry["presetId"] = s["presetId"].strip()
+            if isinstance(s.get("nameEn"), str):
+                cleaned_en = sanitize_supplement_text(s["nameEn"])
+                if 1 <= len(cleaned_en) <= SUPPLEMENT_MAX_NAME_CHARS:
+                    entry["nameEn"] = cleaned_en
+            if isinstance(s.get("nameZh"), str):
+                cleaned_zh = sanitize_supplement_text(s["nameZh"])
+                if 1 <= len(cleaned_zh) <= SUPPLEMENT_MAX_NAME_CHARS:
+                    entry["nameZh"] = cleaned_zh
             if isinstance(s.get("kind"), str) and s["kind"] in SUPPLEMENT_KINDS:
                 entry["kind"] = s["kind"]
             if (
@@ -2416,7 +2674,10 @@ def validate_coach_ops_semantic(
             continue
         sim_supplements.append({
             "id": s["id"],
+            "presetId": s.get("presetId") if isinstance(s.get("presetId"), str) else None,
             "name": sanitize_supplement_text(str(s.get("name", ""))),
+            "nameEn": sanitize_supplement_text(s["nameEn"]) if isinstance(s.get("nameEn"), str) else None,
+            "nameZh": sanitize_supplement_text(s["nameZh"]) if isinstance(s.get("nameZh"), str) else None,
             "active": bool(s.get("active", True)),
             "startedOn": str(s.get("startedOn", today_iso)),
             "addedOn": s.get("addedOn") if isinstance(s.get("addedOn"), str) else None,
@@ -2774,6 +3035,45 @@ def validate_coach_ops_semantic(
                     "invalid_supplement",
                     f"Supplement name must be 1...{SUPPLEMENT_MAX_NAME_CHARS} characters.",
                 )
+            raw_preset_id = op.get("presetId")
+            supplied_preset_id: str | None = None
+            if raw_preset_id is not None:
+                if not isinstance(raw_preset_id, str) or not raw_preset_id.strip():
+                    return False, "invalid_supplement", "Supplement presetId must be a non-empty string."
+                pid_clean = raw_preset_id.strip()
+                if supplement_catalog_loaded():
+                    if supplement_preset(pid_clean) is None:
+                        return False, "invalid_supplement", f"Unknown supplement presetId '{pid_clean}'."
+                    supplied_preset_id = pid_clean
+                else:
+                    # Graceful runtime fallback if catalog file is missing on a misdeployed host.
+                    supplied_preset_id = None
+            raw_name_en = op.get("nameEn")
+            supplied_name_en: str | None = None
+            if raw_name_en is not None:
+                if not isinstance(raw_name_en, str):
+                    return False, "invalid_supplement", "Supplement nameEn must be a string."
+                cleaned_en = sanitize_supplement_text(raw_name_en)
+                if not 1 <= len(cleaned_en) <= SUPPLEMENT_MAX_NAME_CHARS:
+                    return (
+                        False,
+                        "invalid_supplement",
+                        f"Supplement nameEn must be 1...{SUPPLEMENT_MAX_NAME_CHARS} characters.",
+                    )
+                supplied_name_en = cleaned_en
+            raw_name_zh = op.get("nameZh")
+            supplied_name_zh: str | None = None
+            if raw_name_zh is not None:
+                if not isinstance(raw_name_zh, str):
+                    return False, "invalid_supplement", "Supplement nameZh must be a string."
+                cleaned_zh = sanitize_supplement_text(raw_name_zh)
+                if not 1 <= len(cleaned_zh) <= SUPPLEMENT_MAX_NAME_CHARS:
+                    return (
+                        False,
+                        "invalid_supplement",
+                        f"Supplement nameZh must be 1...{SUPPLEMENT_MAX_NAME_CHARS} characters.",
+                    )
+                supplied_name_zh = cleaned_zh
             raw_note = op.get("note")
             if raw_note is not None:
                 if not isinstance(raw_note, str):
@@ -2813,7 +3113,6 @@ def validate_coach_ops_semantic(
                         f"startedOn must be within the last {SUPPLEMENT_MAX_BACKDATE_DAYS} days and not in the future.",
                     )
 
-            lowered = name.lower()
             sup_id = op.get("id")
             if sup_id is not None:
                 idx = next((i for i, item in enumerate(sim_supplements) if item["id"] == sup_id), None)
@@ -2822,8 +3121,40 @@ def validate_coach_ops_semantic(
                 existing = sim_supplements[idx]
                 if not existing["active"]:
                     return False, "invalid_supplement", f"Supplement '{sup_id}' is already stopped."
-                if any(it["active"] and it["id"] != sup_id and it["name"].lower() == lowered for it in sim_supplements):
-                    return False, "invalid_supplement", f"An active supplement named '{name}' already exists."
+                # Identity rule (R5): cannot switch presetId on an existing item (stop + set instead).
+                existing_preset = existing.get("presetId")
+                if existing_preset is not None:
+                    if supplied_preset_id is not None and supplied_preset_id != existing_preset:
+                        return (
+                            False,
+                            "invalid_supplement",
+                            "Cannot change supplement identity; stop the existing supplement and add a new one instead.",
+                        )
+                    eff_preset_id: str | None = existing_preset
+                elif supplied_preset_id is not None:
+                    if effective_supplement_preset_id(existing) != supplied_preset_id:
+                        return (
+                            False,
+                            "invalid_supplement",
+                            "Cannot change supplement identity; stop the existing supplement and add a new one instead.",
+                        )
+                    eff_preset_id = supplied_preset_id
+                else:
+                    eff_preset_id = None
+                eff_name_en = supplied_name_en if supplied_name_en is not None else existing.get("nameEn")
+                eff_name_zh = supplied_name_zh if supplied_name_zh is not None else existing.get("nameZh")
+                preset_obj = supplement_preset(eff_preset_id)
+                eff_name = preset_obj["en"] if preset_obj is not None else name
+
+                if supplement_conflicts_with_active(
+                    sim_supplements,
+                    excluding_id=sup_id,
+                    preset_id=eff_preset_id,
+                    name=eff_name,
+                    name_en=eff_name_en,
+                    name_zh=eff_name_zh,
+                ):
+                    return False, "invalid_supplement", f"An active supplement named '{eff_name}' already exists."
                 # On update by id, omitted optional fields retain their existing values.
                 eff_dose = dose if dose is not None else existing.get("dose")
                 eff_unit = unit if unit is not None else existing.get("unit")
@@ -2866,7 +3197,10 @@ def validate_coach_ops_semantic(
                     synthetic_sup_counter += 1
                     sim_supplements.append({
                         "id": f"__split_{synthetic_sup_counter}",
-                        "name": name,
+                        "presetId": eff_preset_id,
+                        "name": eff_name,
+                        "nameEn": eff_name_en,
+                        "nameZh": eff_name_zh,
                         "active": True,
                         "startedOn": today_iso,
                         "addedOn": today_iso,
@@ -2879,7 +3213,10 @@ def validate_coach_ops_semantic(
                         "fat": eff_fat,
                     })
                 else:
-                    sim_supplements[idx]["name"] = name
+                    sim_supplements[idx]["presetId"] = eff_preset_id
+                    sim_supplements[idx]["name"] = eff_name
+                    sim_supplements[idx]["nameEn"] = eff_name_en
+                    sim_supplements[idx]["nameZh"] = eff_name_zh
                     sim_supplements[idx]["dose"] = eff_dose
                     sim_supplements[idx]["unit"] = eff_unit
                     sim_supplements[idx]["kind"] = kind
@@ -2906,18 +3243,33 @@ def validate_coach_ops_semantic(
                         return False, "invalid_supplement", "Macro supplements must include at least one positive macro value."
                 elif has_supplied_macro:
                     return False, "invalid_supplement", "Macros are only allowed when kind is 'macro'."
-                if any(it["active"] and it["name"].lower() == lowered for it in sim_supplements):
+                eff_preset_id = supplied_preset_id or infer_supplement_preset_id(
+                    name, supplied_name_en, supplied_name_zh
+                )
+                preset_obj = supplement_preset(eff_preset_id)
+                eff_name = preset_obj["en"] if preset_obj is not None else name
+                if supplement_conflicts_with_active(
+                    sim_supplements,
+                    excluding_id=None,
+                    preset_id=eff_preset_id,
+                    name=eff_name,
+                    name_en=supplied_name_en,
+                    name_zh=supplied_name_zh,
+                ):
                     return (
                         False,
                         "invalid_supplement",
-                        f"An active supplement named '{name}' already exists; pass its id to update it.",
+                        f"An active supplement named '{eff_name}' already exists; pass its id to update it.",
                     )
                 if len(sim_supplements) >= SUPPLEMENT_MAX_ITEMS:
                     return False, "supplement_cap_exceeded", SUPPLEMENT_CAP_EXCEEDED_MESSAGE
                 synthetic_sup_counter += 1
                 sim_supplements.append({
                     "id": f"__new_{synthetic_sup_counter}",
-                    "name": name,
+                    "presetId": eff_preset_id,
+                    "name": eff_name,
+                    "nameEn": supplied_name_en,
+                    "nameZh": supplied_name_zh,
                     "active": True,
                     "startedOn": started_on or today_iso,
                     "addedOn": today_iso,
@@ -3231,6 +3583,21 @@ def _sanitize_context_for_llm(context: dict[str, Any]) -> dict[str, Any]:
                 "active": active,
                 "startedDaysAgo": started_ago,
             }
+            raw_pid = s.get("presetId")
+            if isinstance(raw_pid, str) and raw_pid.strip():
+                pid_clean = raw_pid.strip()
+                if supplement_preset(pid_clean) is not None:
+                    s_out["presetId"] = pid_clean
+            raw_en = s.get("nameEn")
+            if isinstance(raw_en, str):
+                clean_en = _escape_untrusted(sanitize_supplement_text(raw_en), max_len=SUPPLEMENT_MAX_NAME_CHARS)
+                if clean_en:
+                    s_out["nameEn"] = clean_en
+            raw_zh = s.get("nameZh")
+            if isinstance(raw_zh, str):
+                clean_zh = _escape_untrusted(sanitize_supplement_text(raw_zh), max_len=SUPPLEMENT_MAX_NAME_CHARS)
+                if clean_zh:
+                    s_out["nameZh"] = clean_zh
             dose = s.get("dose")
             unit = s.get("unit")
             if (
@@ -3366,7 +3733,7 @@ def build_coach_messages(
         extra_blocks.append(_COACH_GOAL_DIRECTIVE)
     allowed_ops = context.get("allowedOps") if isinstance(context.get("allowedOps"), list) else []
     if "set_supplement" in allowed_ops or "stop_supplement" in allowed_ops or "supplements" in llm_context:
-        extra_blocks.append(_SUPPLEMENT_DIRECTIVE)
+        extra_blocks.append(_build_supplement_directive())
     system_prompt = (
         base_system_prompt
         + ((" ".join(extra_blocks) + " ") if extra_blocks else "")

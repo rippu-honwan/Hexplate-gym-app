@@ -971,7 +971,7 @@ export function CoachView({
                                           <Badge variant="outline" className="px-1.5 py-0 text-[10.5px]">
                                             {badgeLabel}
                                           </Badge>
-                                          <span className="font-medium text-foreground">{chg.name}</span>
+                                          <span className="font-medium text-foreground">{chg.displayName ?? chg.name}</span>
                                         </div>
                                         {detail && (
                                           <span className="text-[11.5px] text-muted-foreground">{detail}</span>

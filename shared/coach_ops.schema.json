@@ -189,7 +189,10 @@
       "properties": {
         "type": { "const": "set_supplement" },
         "id": { "$ref": "#/$defs/entityId" },
+        "presetId": { "$ref": "#/$defs/entityId" },
         "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "nameEn": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "nameZh": { "type": "string", "minLength": 1, "maxLength": 60 },
         "dose": { "type": "number", "exclusiveMinimum": 0, "maximum": 10000 },
         "unit": { "$ref": "#/$defs/supplementUnit" },
         "kind": { "$ref": "#/$defs/supplementKind" },

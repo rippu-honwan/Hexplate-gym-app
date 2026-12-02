@@ -1185,6 +1185,13 @@ def nutrition_goals_digest(root: Object) -> str:
 
 # MARK: - Supplements (exact port of Supplements.swift)
 
+_KNOWN_SUPPLEMENT_KEYS = frozenset({
+    "id", "presetId", "name", "nameEn", "nameZh",
+    "dose", "unit", "kind", "kcal", "protein", "carbs", "fat",
+    "startedOn", "addedOn", "stoppedOn", "note",
+})
+
+
 def _clean_supp_macro(val: Any, hi: float) -> int | float | None:
     if _is_num(val) and math.isfinite(val) and 0 <= float(val) <= hi:
         return _out(float(val))
@@ -1196,6 +1203,7 @@ def parse_supplements(state: Object) -> list[Object]:
     raw_items = _arr((_obj(state.get("supplements")) or {}).get("items")) or []
     out: list[Object] = []
     seen_ids: set[str] = set()
+    catalog_loaded = ai.supplement_catalog_loaded()
     for raw in raw_items:
         if not isinstance(raw, dict):
             continue
@@ -1221,6 +1229,27 @@ def parse_supplements(state: Object) -> list[Object]:
         added_on = raw_added if isinstance(raw_added, str) and _valid_iso(raw_added) else started_on
         raw_stopped = raw.get("stoppedOn")
         stopped_on = raw_stopped if isinstance(raw_stopped, str) and _valid_iso(raw_stopped) else None
+
+        preset_id: str | None = None
+        raw_preset = raw.get("presetId")
+        if isinstance(raw_preset, str) and raw_preset.strip():
+            pid_clean = raw_preset.strip()
+            if not catalog_loaded or ai.supplement_preset(pid_clean) is not None:
+                preset_id = pid_clean
+
+        name_en: str | None = None
+        raw_en = raw.get("nameEn")
+        if isinstance(raw_en, str):
+            cleaned_en = ai.sanitize_supplement_text(raw_en)
+            if 1 <= len(cleaned_en) <= ai.SUPPLEMENT_MAX_NAME_CHARS:
+                name_en = cleaned_en
+
+        name_zh: str | None = None
+        raw_zh = raw.get("nameZh")
+        if isinstance(raw_zh, str):
+            cleaned_zh = ai.sanitize_supplement_text(raw_zh)
+            if 1 <= len(cleaned_zh) <= ai.SUPPLEMENT_MAX_NAME_CHARS:
+                name_zh = cleaned_zh
 
         raw_dose = raw.get("dose")
         raw_unit = raw.get("unit")
@@ -1250,10 +1279,19 @@ def parse_supplements(state: Object) -> list[Object]:
             cleaned_note = ai.sanitize_supplement_text(raw_note)[: ai.SUPPLEMENT_MAX_NOTE_CHARS].strip()
             note = cleaned_note or None
 
+        extra = {
+            k: copy.deepcopy(v)
+            for k, v in raw.items()
+            if k not in _KNOWN_SUPPLEMENT_KEYS
+        }
+
         seen_ids.add(sid)
         out.append({
             "id": sid,
+            "presetId": preset_id,
             "name": name,
+            "nameEn": name_en,
+            "nameZh": name_zh,
             "dose": dose,
             "unit": unit,
             "kind": kind,
@@ -1265,18 +1303,29 @@ def parse_supplements(state: Object) -> list[Object]:
             "addedOn": added_on,
             "stoppedOn": stopped_on,
             "note": note,
+            "_extra": extra,
         })
     return out
 
 
 def _encode_supplement_item(item: Object) -> Object:
-    obj: Object = {
-        "id": item["id"],
-        "name": item["name"],
-        "kind": item["kind"],
-        "startedOn": item["startedOn"],
-        "addedOn": item["addedOn"],
-    }
+    obj: Object = {}
+    extra = item.get("_extra")
+    if isinstance(extra, dict):
+        for k, v in extra.items():
+            if k not in _KNOWN_SUPPLEMENT_KEYS:
+                obj[k] = copy.deepcopy(v)
+    obj["id"] = item["id"]
+    if item.get("presetId") is not None:
+        obj["presetId"] = item["presetId"]
+    obj["name"] = item["name"]
+    if item.get("nameEn") is not None:
+        obj["nameEn"] = item["nameEn"]
+    if item.get("nameZh") is not None:
+        obj["nameZh"] = item["nameZh"]
+    obj["kind"] = item["kind"]
+    obj["startedOn"] = item["startedOn"]
+    obj["addedOn"] = item["addedOn"]
     if item.get("dose") is not None and item.get("unit") is not None:
         obj["dose"] = _out(float(item["dose"]))
         obj["unit"] = item["unit"]
@@ -1301,7 +1350,8 @@ def prune_stopped_supplements(items: list[Object], today: str) -> list[Object]:
 
 
 def supplements_digest(root: Object) -> str:
-    """Supplements.digest: 16 hex chars over sorted canonical normalized `supplements.items`."""
+    """Supplements.digest: 16 hex chars over sorted canonical normalized `supplements.items`.
+    Excludes `_extra` unknown fields so forward-compat keys do not destabilize digests."""
     items = sorted(parse_supplements(root), key=lambda it: it["id"])
     canon = []
     for it in items:
@@ -1316,7 +1366,10 @@ def supplements_digest(root: Object) -> str:
             "kcal": it.get("kcal") if is_macro else None,
             "kind": it["kind"],
             "name": it["name"],
+            "nameEn": it.get("nameEn"),
+            "nameZh": it.get("nameZh"),
             "note": it.get("note"),
+            "presetId": it.get("presetId"),
             "protein": it.get("protein") if is_macro else None,
             "startedOn": it["startedOn"],
             "stoppedOn": it.get("stoppedOn"),
@@ -1850,7 +1903,10 @@ def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms:
                 continue
             sup_stopped.append(((stopped_on, it["id"]), _drop_none({
                 "id": it["id"],
+                "presetId": it.get("presetId"),
                 "name": it["name"],
+                "nameEn": it.get("nameEn"),
+                "nameZh": it.get("nameZh"),
                 "dose": it.get("dose"),
                 "unit": it.get("unit"),
                 "kind": it["kind"],
@@ -1863,7 +1919,10 @@ def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms:
         else:
             sup_active.append(((it["startedOn"], it["id"]), _drop_none({
                 "id": it["id"],
+                "presetId": it.get("presetId"),
                 "name": it["name"],
+                "nameEn": it.get("nameEn"),
+                "nameZh": it.get("nameZh"),
                 "dose": it.get("dose"),
                 "unit": it.get("unit"),
                 "kind": it["kind"],
@@ -2136,6 +2195,32 @@ def preview_coach_ops(
             name = ai.sanitize_supplement_text(op["name"])
             if not 1 <= len(name) <= ai.SUPPLEMENT_MAX_NAME_CHARS:
                 raise AIBadRequestError("Invalid supplement name.", code="invalid_supplement")
+            raw_preset_id = op.get("presetId")
+            supplied_preset_id: str | None = None
+            if raw_preset_id is not None:
+                pid_clean = str(raw_preset_id).strip()
+                if ai.supplement_catalog_loaded():
+                    if ai.supplement_preset(pid_clean) is None:
+                        raise AIBadRequestError(
+                            f"Unknown supplement presetId '{pid_clean}'.",
+                            code="invalid_supplement",
+                        )
+                    supplied_preset_id = pid_clean
+                else:
+                    supplied_preset_id = None
+            raw_name_en = op.get("nameEn")
+            supplied_name_en: str | None = None
+            if isinstance(raw_name_en, str):
+                cleaned_en = ai.sanitize_supplement_text(raw_name_en)
+                if 1 <= len(cleaned_en) <= ai.SUPPLEMENT_MAX_NAME_CHARS:
+                    supplied_name_en = cleaned_en
+            raw_name_zh = op.get("nameZh")
+            supplied_name_zh: str | None = None
+            if isinstance(raw_name_zh, str):
+                cleaned_zh = ai.sanitize_supplement_text(raw_name_zh)
+                if 1 <= len(cleaned_zh) <= ai.SUPPLEMENT_MAX_NAME_CHARS:
+                    supplied_name_zh = cleaned_zh
+
             has_note_key = "note" in op and op["note"] is not None
             raw_note = op.get("note")
             sup_kind = op["kind"]
@@ -2146,7 +2231,6 @@ def preview_coach_ops(
             raw_carbs = _out(float(op["carbs"])) if sup_kind == "macro" and op.get("carbs") is not None else None
             raw_fat = _out(float(op["fat"])) if sup_kind == "macro" and op.get("fat") is not None else None
             started_on = op.get("startedOn")
-            lowered = name.lower()
             sup_id = op.get("id")
             if sup_id is not None:
                 idx = next((i for i, it in enumerate(sim_supplements) if it["id"] == sup_id), None)
@@ -2155,8 +2239,37 @@ def preview_coach_ops(
                 existing = sim_supplements[idx]
                 if existing.get("stoppedOn") is not None:
                     raise AIBadRequestError(f"Supplement '{sup_id}' is already stopped.", code="invalid_supplement")
-                if any(it.get("stoppedOn") is None and it["id"] != sup_id and it["name"].lower() == lowered for it in sim_supplements):
-                    raise AIBadRequestError(f"An active supplement named '{name}' already exists.", code="invalid_supplement")
+                existing_preset = existing.get("presetId")
+                if existing_preset is not None:
+                    if supplied_preset_id is not None and supplied_preset_id != existing_preset:
+                        raise AIBadRequestError(
+                            "Cannot change supplement identity; stop the existing supplement and add a new one instead.",
+                            code="invalid_supplement",
+                        )
+                    eff_preset_id: str | None = existing_preset
+                elif supplied_preset_id is not None:
+                    if ai.effective_supplement_preset_id(existing) != supplied_preset_id:
+                        raise AIBadRequestError(
+                            "Cannot change supplement identity; stop the existing supplement and add a new one instead.",
+                            code="invalid_supplement",
+                        )
+                    eff_preset_id = supplied_preset_id
+                else:
+                    eff_preset_id = None
+                eff_name_en = supplied_name_en if supplied_name_en is not None else existing.get("nameEn")
+                eff_name_zh = supplied_name_zh if supplied_name_zh is not None else existing.get("nameZh")
+                preset_obj = ai.supplement_preset(eff_preset_id)
+                eff_name = preset_obj["en"] if preset_obj is not None else name
+
+                if ai.supplement_conflicts_with_active(
+                    sim_supplements,
+                    excluding_id=sup_id,
+                    preset_id=eff_preset_id,
+                    name=eff_name,
+                    name_en=eff_name_en,
+                    name_zh=eff_name_zh,
+                ):
+                    raise AIBadRequestError(f"An active supplement named '{eff_name}' already exists.", code="invalid_supplement")
                 # Omitted optional fields preserve existing values on update by id.
                 dose = raw_dose if raw_dose is not None else existing.get("dose")
                 unit = raw_unit if raw_unit is not None else existing.get("unit")
@@ -2196,7 +2309,10 @@ def preview_coach_ops(
                     new_id = _next_sup_id()
                     new_item: Object = {
                         "id": new_id,
-                        "name": name,
+                        "presetId": eff_preset_id,
+                        "name": eff_name,
+                        "nameEn": eff_name_en,
+                        "nameZh": eff_name_zh,
                         "dose": dose,
                         "unit": unit,
                         "kind": sup_kind,
@@ -2208,13 +2324,15 @@ def preview_coach_ops(
                         "addedOn": today,
                         "stoppedOn": None,
                         "note": note,
+                        "_extra": copy.deepcopy(existing.get("_extra") or {}),
                     }
                     sim_supplements.append(new_item)
                     sup_changes.append(_drop_none({
                         "action": "split",
                         "itemId": new_id,
                         "replacedId": existing["id"],
-                        "name": name,
+                        "name": eff_name,
+                        "displayName": ai.supplement_display_name(new_item, lang),
                         "before": _encode_supplement_item(prev_snap),
                         "after": _encode_supplement_item(new_item),
                         "reason": reason,
@@ -2223,7 +2341,10 @@ def preview_coach_ops(
                     prev_snap = copy.deepcopy(existing)
                     updated: Object = {
                         "id": existing["id"],
-                        "name": name,
+                        "presetId": eff_preset_id,
+                        "name": eff_name,
+                        "nameEn": eff_name_en,
+                        "nameZh": eff_name_zh,
                         "dose": dose,
                         "unit": unit,
                         "kind": sup_kind,
@@ -2235,13 +2356,15 @@ def preview_coach_ops(
                         "addedOn": existing["addedOn"],
                         "stoppedOn": None,
                         "note": note,
+                        "_extra": copy.deepcopy(existing.get("_extra") or {}),
                     }
                     if updated != existing:
                         sim_supplements[idx] = updated
                         sup_changes.append(_drop_none({
                             "action": "update",
                             "itemId": existing["id"],
-                            "name": name,
+                            "name": eff_name,
+                            "displayName": ai.supplement_display_name(updated, lang),
                             "before": _encode_supplement_item(prev_snap),
                             "after": _encode_supplement_item(updated),
                             "reason": reason,
@@ -2253,9 +2376,21 @@ def preview_coach_ops(
                 dose = raw_dose
                 unit = raw_unit if dose is not None else None
                 kcal, protein, carbs, fat = raw_kcal, raw_protein, raw_carbs, raw_fat
-                if any(it.get("stoppedOn") is None and it["name"].lower() == lowered for it in sim_supplements):
+                eff_preset_id = supplied_preset_id or ai.infer_supplement_preset_id(
+                    name, supplied_name_en, supplied_name_zh
+                )
+                preset_obj = ai.supplement_preset(eff_preset_id)
+                eff_name = preset_obj["en"] if preset_obj is not None else name
+                if ai.supplement_conflicts_with_active(
+                    sim_supplements,
+                    excluding_id=None,
+                    preset_id=eff_preset_id,
+                    name=eff_name,
+                    name_en=supplied_name_en,
+                    name_zh=supplied_name_zh,
+                ):
                     raise AIBadRequestError(
-                        f"An active supplement named '{name}' already exists; pass its id to update it.",
+                        f"An active supplement named '{eff_name}' already exists; pass its id to update it.",
                         code="invalid_supplement",
                     )
                 if len(sim_supplements) >= ai.SUPPLEMENT_MAX_ITEMS:
@@ -2263,7 +2398,10 @@ def preview_coach_ops(
                 new_id = _next_sup_id()
                 new_item = {
                     "id": new_id,
-                    "name": name,
+                    "presetId": eff_preset_id,
+                    "name": eff_name,
+                    "nameEn": supplied_name_en,
+                    "nameZh": supplied_name_zh,
                     "dose": dose,
                     "unit": unit,
                     "kind": sup_kind,
@@ -2275,12 +2413,14 @@ def preview_coach_ops(
                     "addedOn": today,
                     "stoppedOn": None,
                     "note": note,
+                    "_extra": {},
                 }
                 sim_supplements.append(new_item)
                 sup_changes.append(_drop_none({
                     "action": "add",
                     "itemId": new_id,
-                    "name": name,
+                    "name": eff_name,
+                    "displayName": ai.supplement_display_name(new_item, lang),
                     "after": _encode_supplement_item(new_item),
                     "reason": reason,
                 }))
@@ -2307,6 +2447,7 @@ def preview_coach_ops(
                 "action": "stop",
                 "itemId": existing["id"],
                 "name": existing["name"],
+                "displayName": ai.supplement_display_name(sim_supplements[idx], lang),
                 "before": _encode_supplement_item(prev_snap),
                 "after": _encode_supplement_item(sim_supplements[idx]),
                 "reason": reason,

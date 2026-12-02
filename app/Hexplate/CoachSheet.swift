@@ -101,6 +101,9 @@ final class CoachChatStore {
                 if key == CoachContext.weekDigestKey {
                     return CoachContext.weekDigest(root) != digest
                 }
+                if key == CoachContext.supplementsDigestKey {
+                    return Supplements.digest(root) != digest
+                }
                 return CoachContext.dayDigest(root, date: key, today: today) != digest
             }
             if drifted {
@@ -363,9 +366,15 @@ final class CoachChatStore {
                 )
             }
         } catch let validationError as CoachOps.ValidationError {
-            let code = (validationError.code == "stale_plan" || validationError.code == "today_shifted")
-                ? validationError.code
-                : "no_valid_plan_change"
+            let code: String
+            if case .stalePlan(changedDates: let dates) = validationError,
+               dates == [CoachContext.supplementsDigestKey] {
+                code = "stale_supplements"
+            } else if validationError.code == "stale_plan" || validationError.code == "today_shifted" {
+                code = validationError.code
+            } else {
+                code = "no_valid_plan_change"
+            }
             messages[idx].text = response.answer
             messages[idx].kind = .text
             messages[idx].note = nil
@@ -942,7 +951,8 @@ struct CoachSheet: View {
                 }
             }
 
-            proposalFooter(messageId: messageId, status: proposal.status)
+            let isSupplementsOnly = !hasWeek && !hasSchedule && !hasNutrition && hasSupplements
+            proposalFooter(messageId: messageId, status: proposal.status, isSupplementsOnly: isSupplementsOnly)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -957,7 +967,11 @@ struct CoachSheet: View {
     }
 
     @ViewBuilder
-    private func proposalFooter(messageId: UUID, status: CoachChatStore.ProposalStatus) -> some View {
+    private func proposalFooter(
+        messageId: UUID,
+        status: CoachChatStore.ProposalStatus,
+        isSupplementsOnly: Bool
+    ) -> some View {
         switch status {
         case .pending, .applying:
             let isApplying = (status == .applying)
@@ -1009,7 +1023,10 @@ struct CoachSheet: View {
             }
 
         case .stale:
-            Label("Plan changed — ask again", systemImage: "clock.arrow.circlepath")
+            let staleLabel: LocalizedStringKey = isSupplementsOnly
+                ? "Supplements changed since this suggestion — ask again."
+                : "Plan changed — ask again"
+            Label(staleLabel, systemImage: "clock.arrow.circlepath")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
 
@@ -1506,7 +1523,7 @@ private struct CoachSupplementsDiffCard: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(badge.1.opacity(0.14), in: Capsule())
-                        Text(verbatim: change.name)
+                        Text(verbatim: change.after.displayName(language: Theme.language))
                             .font(.footnote.weight(.semibold))
                     }
                     if let detail = detailLine(for: change) {

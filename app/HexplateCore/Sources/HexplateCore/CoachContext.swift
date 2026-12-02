@@ -203,7 +203,10 @@ public enum CoachContext {
     /// Relative-day summary of a tracked supplement sent to AI Coach (zero calendar dates).
     public struct SupplementSnapshot: Codable, Equatable, Sendable {
         public let id: String
+        public let presetId: String?
         public let name: String
+        public let nameEn: String?
+        public let nameZh: String?
         public let dose: Double?
         public let unit: String?
         public let kind: String
@@ -215,7 +218,10 @@ public enum CoachContext {
 
         public init(
             id: String,
+            presetId: String? = nil,
             name: String,
+            nameEn: String? = nil,
+            nameZh: String? = nil,
             dose: Double?,
             unit: String?,
             kind: String,
@@ -226,7 +232,10 @@ public enum CoachContext {
             note: String? = nil
         ) {
             self.id = id
+            self.presetId = presetId
             self.name = name
+            self.nameEn = nameEn
+            self.nameZh = nameZh
             self.dose = dose
             self.unit = unit
             self.kind = kind
@@ -465,7 +474,10 @@ public enum CoachContext {
                     list.map { s in
                         CoachOps.SemanticSupplement(
                             id: s.id,
+                            presetId: s.presetId,
                             name: s.name,
+                            nameEn: s.nameEn,
+                            nameZh: s.nameZh,
                             active: s.active,
                             startedOn: Day.adding(-s.startedDaysAgo, to: today) ?? today,
                             addedOn: nil,
@@ -1110,7 +1122,10 @@ public enum CoachContext {
                     guard stoppedAgo <= Supplements.recentStoppedContextDays else { continue }
                     stoppedList.append((item, SupplementSnapshot(
                         id: item.id,
+                        presetId: item.presetId,
                         name: item.name,
+                        nameEn: item.nameEn,
+                        nameZh: item.nameZh,
                         dose: item.dose,
                         unit: item.unit?.rawValue,
                         kind: item.kind.rawValue,
@@ -1123,7 +1138,10 @@ public enum CoachContext {
                 } else {
                     activeList.append((item, SupplementSnapshot(
                         id: item.id,
+                        presetId: item.presetId,
                         name: item.name,
+                        nameEn: item.nameEn,
+                        nameZh: item.nameZh,
                         dose: item.dose,
                         unit: item.unit?.rawValue,
                         kind: item.kind.rawValue,

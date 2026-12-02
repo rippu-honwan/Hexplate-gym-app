@@ -18,6 +18,8 @@ struct NutritionView: View {
         case addScan(day: String?)
         case healthSources
         case coach
+        case addSupplement
+        case editSupplement(Supplements.Item)
 
         var id: String {
             switch self {
@@ -29,6 +31,8 @@ struct NutritionView: View {
             case .addScan(let day): "addScan-\(day ?? "new")"
             case .healthSources: "healthSources"
             case .coach: "coach"
+            case .addSupplement: "addSupplement"
+            case .editSupplement(let item): "editSupplement-\(item.id)"
             }
         }
     }
@@ -46,6 +50,7 @@ struct NutritionView: View {
     @State private var deferWeighIn = false
     @State private var initializedDay = false
     @State private var supplementsExpanded = false
+    @State private var pendingDeleteSupplement: Supplements.Item?
 
     private var healthEnabled: Bool {
         _ = healthEnabledStorage
@@ -111,7 +116,9 @@ struct NutritionView: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 2) {
                         if dayTotals.supplements.isNonZero && !countedMacroSupplements.isEmpty {
-                            let names = countedMacroSupplements.map(\.name).joined(separator: ", ")
+                            let names = countedMacroSupplements
+                                .map { $0.displayName(language: Theme.language) }
+                                .joined(separator: ", ")
                             Text("Includes \(names).")
                         }
                         if healthEnabled && health.externalUnavailable {
@@ -122,18 +129,18 @@ struct NutritionView: View {
                     }
                 }
 
-                // MARK: Supplements (Low-Emphasis, AI-Managed)
+                // MARK: Supplements (Low-Emphasis, Manual + Coach)
 
                 Section {
                     if activeSupplements.isEmpty {
                         Button {
-                            present(.coach)
+                            present(.addSupplement)
                         } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: "sparkles")
+                                Image(systemName: "plus.circle")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
-                                Text("Tell Hexplate Coach what supplements you take.")
+                                Text("Add supplement")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                                 Spacer(minLength: 4)
@@ -146,12 +153,34 @@ struct NutritionView: View {
                     } else {
                         DisclosureGroup(isExpanded: $supplementsExpanded) {
                             ForEach(activeSupplements) { item in
-                                supplementRow(item, counted: item.countsMacros(on: selectedDay) && item.dailyMacros.isNonZero)
+                                Button {
+                                    present(.editSupplement(item))
+                                } label: {
+                                    supplementRow(item, counted: item.countsMacros(on: selectedDay) && item.dailyMacros.isNonZero)
+                                }
+                                .buttonStyle(.plain)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button("Stop") {
+                                        try? model.stopSupplement(id: item.id)
+                                    }
+                                    .tint(.orange)
+                                    Button("Delete", role: .destructive) {
+                                        pendingDeleteSupplement = item
+                                    }
+                                    .tint(.red)
+                                }
+                            }
+                            Button {
+                                present(.addSupplement)
+                            } label: {
+                                Label("Add supplement", systemImage: "plus")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
                             }
                             Button {
                                 present(.coach)
                             } label: {
-                                Label("Ask Coach to update", systemImage: "sparkles")
+                                Label("Ask Coach", systemImage: "sparkles")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
@@ -389,7 +418,34 @@ struct NutritionView: View {
                     }
                 case .coach:
                     CoachSheet()
+                case .addSupplement:
+                    SupplementEditorSheet(existing: nil)
+                case .editSupplement(let item):
+                    SupplementEditorSheet(existing: item)
                 }
+            }
+            .confirmationDialog(
+                "Delete supplement?",
+                isPresented: Binding(
+                    get: { pendingDeleteSupplement != nil },
+                    set: { if !$0 { pendingDeleteSupplement = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingDeleteSupplement
+            ) { item in
+                Button("Delete", role: .destructive) {
+                    model.deleteSupplement(id: item.id)
+                    pendingDeleteSupplement = nil
+                }
+                Button("Stop taking instead") {
+                    try? model.stopSupplement(id: item.id)
+                    pendingDeleteSupplement = nil
+                }
+                Button("Cancel", role: .cancel) {
+                    pendingDeleteSupplement = nil
+                }
+            } message: { _ in
+                Text("Removes it from past nutrition totals too. Use Stop if you took it.")
             }
             .onAppear {
                 if !initializedDay {
@@ -514,10 +570,11 @@ struct NutritionView: View {
 
     private func supplementRow(_ item: Supplements.Item, counted: Bool) -> some View {
         let doseText = Supplements.formatDose(dose: item.dose, unit: item.unit)
+        let title = item.displayName(language: Theme.language)
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(verbatim: item.name)
+                    Text(verbatim: title)
                         .font(.subheadline)
                         .foregroundStyle(counted ? .primary : .secondary)
                     if let doseText {
@@ -525,6 +582,7 @@ struct NutritionView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
+                            .accessibilityLabel(doseText)
                     }
                 }
                 if counted {
@@ -541,6 +599,12 @@ struct NutritionView: View {
                             .foregroundStyle(.tertiary)
                             .monospacedDigit()
                     }
+                }
+                if let note = item.note, !note.isEmpty {
+                    Text(verbatim: note)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
                 }
             }
             Spacer(minLength: 6)

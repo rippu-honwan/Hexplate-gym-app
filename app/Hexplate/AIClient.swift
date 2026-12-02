@@ -381,6 +381,8 @@ final class AIClient {
             String(localized: "No valid plan change could be created from this reply. Your schedule is unchanged.")
         case "stale_plan":
             String(localized: "Your schedule changed while reviewing this suggestion. Ask again to get an updated plan.")
+        case "stale_supplements":
+            String(localized: "Supplements changed since this suggestion — ask again.")
         case "today_shifted":
             String(localized: "The date rolled over to a new day. Ask again to review changes for today.")
         case "net_zero_change":
@@ -407,12 +409,18 @@ final class AIClient {
         }
 
         if supplements {
-            let activeNames = Set((snapshot.supplements ?? []).filter(\.active).map { $0.name.lowercased() })
+            let activeSupps = (snapshot.supplements ?? []).filter(\.active)
+            let activePresets = Set(activeSupps.compactMap { s -> String? in
+                if let pid = s.presetId { return pid }
+                return Supplements.matchPreset(for: s.name)?.id
+            })
+            let activeNames = Set(activeSupps.map { Supplements.normalizeKey($0.name) })
             var ops: [JSONValue] = []
-            if !activeNames.contains("whey isolate") {
+            if !activePresets.contains("whey_isolate") && !activeNames.contains("whey isolate") {
                 ops.append(.object([
                     "type": .string("set_supplement"),
-                    "name": .string("Whey Isolate"),
+                    "presetId": .string("whey_isolate"),
+                    "name": .string("Whey isolate"),
                     "dose": .number(30),
                     "unit": .string("g"),
                     "kind": .string("macro"),
@@ -423,10 +431,11 @@ final class AIClient {
                     "reason": .string(String(localized: "Count daily whey protein toward nutrition totals.")),
                 ]))
             }
-            if !activeNames.contains("creatine monohydrate") {
+            if !activePresets.contains("creatine") && !activeNames.contains("creatine") && !activeNames.contains("creatine monohydrate") {
                 ops.append(.object([
                     "type": .string("set_supplement"),
-                    "name": .string("Creatine monohydrate"),
+                    "presetId": .string("creatine"),
+                    "name": .string("Creatine"),
                     "dose": .number(5),
                     "unit": .string("g"),
                     "kind": .string("performance"),

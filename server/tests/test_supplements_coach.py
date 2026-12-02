@@ -387,3 +387,222 @@ def test_partial_update_by_id_preserves_omitted_fields_for_note_and_macro_split(
     assert dchg["after"]["fat"] == 1
     assert dchg["after"]["note"] == "Post-workout"
 
+
+def test_catalog_integrity_display_name_four_step_and_extra_field_passthrough():
+    catalog = ai.supplement_catalog()
+    assert ai.supplement_catalog_loaded()
+    assert len(catalog) >= 25
+    seen_ids: set[str] = set()
+    seen_keys: dict[str, str] = {}
+    for preset in catalog:
+        pid = preset["id"]
+        assert pid not in seen_ids
+        seen_ids.add(pid)
+        assert preset["en"] and preset["zh"]
+        assert preset["kind"] in ai.SUPPLEMENT_KINDS
+        for cand in (pid, preset["en"], preset["zh"], *preset["aliases"]):
+            norm = ai.normalize_supplement_key(cand)
+            assert norm
+            if norm in seen_keys:
+                assert seen_keys[norm] == pid, f"Alias collision on '{norm}': {seen_keys[norm]} vs {pid}"
+            seen_keys[norm] = pid
+
+    creatine = ai.supplement_preset("creatine")
+    assert creatine is not None
+
+    # Step 1: explicit nameZh/nameEn override wins over preset name.
+    overridden = {
+        "id": "sup-1",
+        "presetId": "creatine",
+        "name": "Creatine",
+        "nameEn": "My Creatine",
+        "nameZh": "\u6211\u7684\u808c\u9178",
+        "kind": "performance",
+        "startedOn": "2026-11-01",
+        "addedOn": "2026-11-01",
+    }
+    assert ai.supplement_display_name(overridden, "en") == "My Creatine"
+    assert ai.supplement_display_name(overridden, "zh") == "\u6211\u7684\u808c\u9178"
+    assert ai.supplement_display_name(overridden, "zh-Hant") == "\u6211\u7684\u808c\u9178"
+
+    # Step 2: preset localized name when no explicit language override.
+    linked = {
+        "id": "sup-2",
+        "presetId": "creatine",
+        "name": "Creatine",
+        "kind": "performance",
+        "startedOn": "2026-11-01",
+        "addedOn": "2026-11-01",
+    }
+    assert ai.supplement_display_name(linked, "en") == creatine["en"]
+    assert ai.supplement_display_name(linked, "zh-Hant") == creatine["zh"]
+
+    # Step 3: legacy exact alias auto-match (no presetId/nameEn/nameZh).
+    whey = ai.supplement_preset("whey_protein")
+    assert whey is not None
+    legacy_zh = {
+        "id": "sup-3",
+        "name": "\u86cb\u767d\u8cea",
+        "kind": "macro",
+        "startedOn": "2026-11-01",
+        "addedOn": "2026-11-01",
+    }
+    assert ai.supplement_display_name(legacy_zh, "en") == whey["en"]
+    assert ai.supplement_display_name(legacy_zh, "zh") == whey["zh"]
+
+    # Step 4: custom item with one language falls back to raw `name`.
+    custom = {
+        "id": "sup-4",
+        "name": "Beetroot extract",
+        "nameEn": "Beetroot extract",
+        "kind": "other",
+        "startedOn": "2026-11-01",
+        "addedOn": "2026-11-01",
+    }
+    assert ai.supplement_display_name(custom, "en") == "Beetroot extract"
+    assert ai.supplement_display_name(custom, "zh") == "Beetroot extract"
+
+    # Unknown forward-compat fields survive parse -> encode -> update without altering digest.
+    doc_plain = {
+        "supplements": {
+            "items": [
+                {
+                    "id": "sup-extra",
+                    "presetId": "creatine",
+                    "name": "Creatine",
+                    "dose": 5,
+                    "unit": "g",
+                    "kind": "performance",
+                    "startedOn": "2026-11-01",
+                    "addedOn": "2026-11-01",
+                }
+            ]
+        }
+    }
+    doc_extra = {
+        "supplements": {
+            "items": [
+                {
+                    **doc_plain["supplements"]["items"][0],
+                    "futureField": {"brand": "X", "scoops": 2},
+                }
+            ]
+        }
+    }
+    assert cw.supplements_digest(doc_plain) == cw.supplements_digest(doc_extra)
+    encoded_item = cw._encode_supplement_item(cw.parse_supplements(doc_extra)[0])
+    assert encoded_item["futureField"] == {"brand": "X", "scoops": 2}
+
+
+def test_bilingual_preview_display_name_immutable_preset_and_missing_catalog_fallback(tmp_path):
+    today = dt.date.today().isoformat()
+    earlier = (dt.date.today() - dt.timedelta(days=10)).isoformat()
+    state = {
+        "unit": "kg",
+        "routines": {},
+        "supplements": {
+            "items": [
+                {
+                    "id": "sup-1",
+                    "presetId": "creatine",
+                    "name": "Creatine",
+                    "dose": 5,
+                    "unit": "g",
+                    "kind": "performance",
+                    "startedOn": earlier,
+                    "addedOn": earlier,
+                    "futureTag": "keep-me",
+                }
+            ]
+        },
+    }
+    built_zh = cw.build_web_coach_context(state, today=today, timezone="UTC", lang="zh")
+    creatine_zh = ai.supplement_preset("creatine")["zh"]
+    whey_zh = ai.supplement_preset("whey_protein")["zh"]
+
+    # Adding a supplement via ZH alias auto-infers presetId and sets localized displayName.
+    add_preview = cw.preview_coach_ops(
+        state,
+        [
+            {
+                "type": "set_supplement",
+                "name": "\u86cb\u767d\u8cea",
+                "dose": 30,
+                "unit": "g",
+                "kind": "macro",
+                "kcal": 120,
+                "protein": 24,
+            }
+        ],
+        snapshot=built_zh["context"],
+        today=today,
+        lang="zh",
+        supplement_id_gen=lambda: "sup-whey",
+    )
+    add_chg = add_preview["supplementsDiff"]["changes"][0]
+    assert add_chg["after"]["presetId"] == "whey_protein"
+    assert add_chg["displayName"] == whey_zh
+
+    # Updating an existing preset item preserves futureTag and localizes displayName.
+    upd_preview = cw.preview_coach_ops(
+        state,
+        [
+            {
+                "type": "set_supplement",
+                "id": "sup-1",
+                "presetId": "creatine",
+                "name": "Creatine",
+                "kind": "performance",
+                "note": "Daily",
+            }
+        ],
+        snapshot=built_zh["context"],
+        today=today,
+        lang="zh",
+    )
+    upd_chg = upd_preview["supplementsDiff"]["changes"][0]
+    assert upd_chg["displayName"] == creatine_zh
+    assert upd_chg["after"]["futureTag"] == "keep-me"
+
+    # Switching presetId on an existing id is rejected (R5).
+    with pytest.raises(ai.AIBadRequestError) as exc_info:
+        cw.preview_coach_ops(
+            state,
+            [
+                {
+                    "type": "set_supplement",
+                    "id": "sup-1",
+                    "presetId": "beta_alanine",
+                    "name": "Beta-alanine",
+                    "kind": "performance",
+                }
+            ],
+            snapshot=built_zh["context"],
+            today=today,
+            lang="zh",
+        )
+    assert exc_info.value.code == "invalid_supplement"
+
+    # Missing catalog file at runtime degrades gracefully without crashing or hard-rejecting presetId (R9).
+    orig_path = ai.SUPPLEMENT_CATALOG_PATH
+    try:
+        ai.reload_supplement_catalog(tmp_path / "missing-supplements-catalog.json")
+        assert not ai.supplement_catalog_loaded()
+        assert ai.supplement_catalog() == ()
+        ok, code, detail = ai.validate_coach_ops_semantic(
+            [{"type": "set_supplement", "presetId": "creatine", "name": "Creatine", "kind": "performance"}],
+            {
+                "today": today,
+                "mode": "week",
+                "days": [],
+                "routineAliases": [],
+                "exerciseAliases": [],
+                "supplements": [],
+            },
+        )
+        assert ok, f"Expected graceful fallback when catalog missing, got {code}: {detail}"
+    finally:
+        ai.reload_supplement_catalog(orig_path)
+        assert ai.supplement_catalog_loaded()
+
+
