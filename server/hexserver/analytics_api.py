@@ -186,13 +186,14 @@ def _nutrition_series(state: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
     for d in sorted(by_day):
         row = by_day[d]
+        sup = coach_web.supplement_macros(state, d)
         out.append({
             "d": d,
             "totals": {
-                "kcal": round(row["kcal"]),
-                "protein": round(row["protein"], 1),
-                "carbs": round(row["carbs"], 1),
-                "fat": round(row["fat"], 1),
+                "kcal": round(row["kcal"] + sup["kcal"]),
+                "protein": round(row["protein"] + sup["protein"], 1),
+                "carbs": round(row["carbs"] + sup["carbs"], 1),
+                "fat": round(row["fat"] + sup["fat"], 1),
             },
             "meals": row["meals"],
         })

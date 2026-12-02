@@ -55,6 +55,7 @@ final class AIClient {
     private let fakeCoachNoChange: Bool
     private let fakeCoachErrorOnce: Bool
     private let fakeCoachWeekSchedule: Bool
+    private let fakeCoachSupplements: Bool
     private var fakeCoachErrorConsumed = false
     #endif
 
@@ -87,10 +88,12 @@ final class AIClient {
         let fakeCoachNoChg = args.contains("-hexplate-fake-coach-no-change")
         let fakeCoachErr = args.contains("-hexplate-fake-coach-error")
         let fakeCoachWeek = args.contains("-hexplate-fake-coach-week")
-        self.isFakeCoachMode = fakeCoach || fakeCoachNoChg || fakeCoachErr || fakeCoachWeek
+        let fakeCoachSupps = args.contains("-hexplate-fake-coach-supplements")
+        self.isFakeCoachMode = fakeCoach || fakeCoachNoChg || fakeCoachErr || fakeCoachWeek || fakeCoachSupps
         self.fakeCoachNoChange = fakeCoachNoChg
         self.fakeCoachErrorOnce = fakeCoachErr
         self.fakeCoachWeekSchedule = fakeCoachWeek
+        self.fakeCoachSupplements = fakeCoachSupps
         #endif
     }
 
@@ -234,10 +237,17 @@ final class AIClient {
                 fakeCoachErrorConsumed = true
                 throw AIWire.ErrorKind.networkLost
             }
+            let lowerMsg = message.lowercased()
+            let wantsSupps = fakeCoachSupplements
+                || lowerMsg.contains("supplement")
+                || lowerMsg.contains("creatine")
+                || lowerMsg.contains("whey")
+                || lowerMsg.contains("vitamin")
             let fakeData = try Self.fakeCoachResponseData(
                 snapshot: snapshot,
                 noChange: fakeCoachNoChange,
-                weekSchedule: fakeCoachWeekSchedule
+                weekSchedule: fakeCoachWeekSchedule,
+                supplements: wantsSupps
             )
             return try AIWire.decodeCoachResponse(from: fakeData)
         }
@@ -384,13 +394,49 @@ final class AIClient {
     private static func fakeCoachResponseData(
         snapshot: CoachContext.Snapshot,
         noChange: Bool,
-        weekSchedule: Bool = false
+        weekSchedule: Bool = false,
+        supplements: Bool = false
     ) throws -> Data {
         if noChange {
             let payload: JSONValue = .object([
                 "answer": .string(String(localized: "Your current plan already balances fatigue well, so no safe schedule adjustment was applied.")),
                 "changes": .array([]),
                 "note": .string("no_valid_plan_change"),
+            ])
+            return try JSONEncoder().encode(payload)
+        }
+
+        if supplements {
+            let activeNames = Set((snapshot.supplements ?? []).filter(\.active).map { $0.name.lowercased() })
+            var ops: [JSONValue] = []
+            if !activeNames.contains("whey isolate") {
+                ops.append(.object([
+                    "type": .string("set_supplement"),
+                    "name": .string("Whey Isolate"),
+                    "dose": .number(30),
+                    "unit": .string("g"),
+                    "kind": .string("macro"),
+                    "kcal": .number(120),
+                    "protein": .number(25),
+                    "carbs": .number(2),
+                    "fat": .number(1),
+                    "reason": .string(String(localized: "Count daily whey protein toward nutrition totals.")),
+                ]))
+            }
+            if !activeNames.contains("creatine monohydrate") {
+                ops.append(.object([
+                    "type": .string("set_supplement"),
+                    "name": .string("Creatine monohydrate"),
+                    "dose": .number(5),
+                    "unit": .string("g"),
+                    "kind": .string("performance"),
+                    "reason": .string(String(localized: "Track daily creatine for body-water trend context.")),
+                ]))
+            }
+            let payload: JSONValue = .object([
+                "answer": .string(String(localized: "I suggest saving Whey Isolate (30 g/day, counted in daily macros) and Creatine monohydrate (5 g/day) to your supplement regimen.")),
+                "changes": .array(ops),
+                "note": .null,
             ])
             return try JSONEncoder().encode(payload)
         }

@@ -250,6 +250,9 @@ final class CoachChatStore {
             case "stale_plan", "locked_date", "today_shifted":
                 proposal.status = .stale
                 proposal.errorMessage = nil
+            case "supplement_cap_exceeded":
+                proposal.status = .pending
+                proposal.errorMessage = String(localized: "Supplement list cannot exceed 30 items.")
             default:
                 proposal.status = .pending
                 proposal.errorMessage = AIClient.coachNoteMessage(for: "no_valid_plan_change")
@@ -886,13 +889,16 @@ struct CoachSheet: View {
     private func proposalCard(messageId: UUID, proposal: CoachChatStore.ProposalState) -> some View {
         let hasSchedule = !proposal.preview.dayDiffs.isEmpty
         let hasNutrition = proposal.preview.nutritionGoalsDiff != nil
+        let supDiff = proposal.preview.supplementsDiff
+        let hasSupplements = !(supDiff?.changes.isEmpty ?? true)
         let weekDiff = proposal.preview.weekScheduleDiff
         let hasWeek = weekDiff != nil && (!(weekDiff?.days.isEmpty ?? true) || !(weekDiff?.clearedOverrideDates.isEmpty ?? true))
-        let headerTitle: LocalizedStringKey = switch (hasWeek, hasSchedule, hasNutrition) {
-        case (true, _, _): "Proposed weekly schedule changes"
-        case (false, true, true): "Proposed changes"
-        case (false, false, true): "Proposed nutrition goal changes"
-        default: "Proposed schedule changes"
+        let headerTitle: LocalizedStringKey = switch (hasWeek, hasSchedule, hasNutrition, hasSupplements) {
+        case (true, _, _, _): "Proposed weekly schedule changes"
+        case (false, false, false, true): "Proposed supplement changes"
+        case (false, false, true, false): "Proposed nutrition goal changes"
+        case (false, true, false, false): "Proposed schedule changes"
+        default: "Proposed changes"
         }
 
         VStack(alignment: .leading, spacing: 10) {
@@ -903,20 +909,27 @@ struct CoachSheet: View {
 
             if let weekDiff, hasWeek {
                 CoachWeekScheduleDiffCard(diff: weekDiff, snapshot: proposal.snapshot)
-                if hasSchedule || hasNutrition {
+                if hasSchedule || hasNutrition || hasSupplements {
                     Divider()
                 }
             }
 
             ForEach(proposal.preview.dayDiffs) { diff in
                 CoachDayDiffCard(diff: diff, snapshot: proposal.snapshot)
-                if diff.id != proposal.preview.dayDiffs.last?.id || hasNutrition {
+                if diff.id != proposal.preview.dayDiffs.last?.id || hasNutrition || hasSupplements {
                     Divider()
                 }
             }
 
             if let ngDiff = proposal.preview.nutritionGoalsDiff {
                 CoachNutritionGoalsDiffCard(diff: ngDiff)
+                if hasSupplements {
+                    Divider()
+                }
+            }
+
+            if let supDiff, hasSupplements {
+                CoachSupplementsDiffCard(diff: supDiff, today: proposal.preview.today)
             }
 
             if let errMsg = proposal.errorMessage {
@@ -1388,6 +1401,126 @@ private struct CoachNutritionGoalsDiffCard: View {
                 Text(verbatim: reason)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+// MARK: - Before / After Supplements Diff Card
+
+private struct CoachSupplementsDiffCard: View {
+    let diff: CoachOps.SupplementsDiff
+    let today: String
+
+    private func badgeInfo(for action: CoachOps.SupplementChange.Action) -> (LocalizedStringKey, Color) {
+        switch action {
+        case .add: ("Add", .green)
+        case .update, .split: ("Update", Theme.accent)
+        case .stop: ("Stop", .orange)
+        }
+    }
+
+    private func macroSummary(_ item: Supplements.Item) -> String? {
+        guard item.kind == .macro, item.dailyMacros.isNonZero else { return nil }
+        let m = item.dailyMacros
+        let parts = [
+            m.kcal > 0 ? "\(Format.number(m.kcal, decimals: 0)) kcal" : nil,
+            m.protein > 0 ? "\(Format.number(m.protein, decimals: 0)) g P" : nil,
+            m.carbs > 0 ? "\(Format.number(m.carbs, decimals: 0)) g C" : nil,
+            m.fat > 0 ? "\(Format.number(m.fat, decimals: 0)) g F" : nil,
+        ].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private func detailLine(for change: CoachOps.SupplementChange) -> String? {
+        switch change.action {
+        case .add:
+            var parts: [String] = []
+            if let dose = Supplements.formatDose(dose: change.after.dose, unit: change.after.unit) {
+                parts.append(String(localized: "\(dose)/day"))
+            }
+            if let macros = macroSummary(change.after) {
+                parts.append(macros)
+            }
+            if change.after.startedOn != today {
+                parts.append(String(localized: "from \(change.after.startedOn)"))
+            }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+
+        case .split:
+            let beforeDose = change.before.flatMap { Supplements.formatDose(dose: $0.dose, unit: $0.unit) }
+            let afterDose = Supplements.formatDose(dose: change.after.dose, unit: change.after.unit)
+            var parts: [String] = []
+            if let beforeDose, let afterDose, beforeDose != afterDose {
+                parts.append(String(localized: "\(beforeDose) → \(afterDose) (from today)"))
+            } else if let afterDose {
+                parts.append(String(localized: "\(afterDose)/day (from today)"))
+            } else {
+                parts.append(String(localized: "from today"))
+            }
+            if let macros = macroSummary(change.after) {
+                parts.append(macros)
+            }
+            return parts.joined(separator: " · ")
+
+        case .update:
+            var parts: [String] = []
+            let beforeDose = change.before.flatMap { Supplements.formatDose(dose: $0.dose, unit: $0.unit) }
+            let afterDose = Supplements.formatDose(dose: change.after.dose, unit: change.after.unit)
+            if let beforeDose, let afterDose, beforeDose != afterDose {
+                parts.append("\(beforeDose) → \(afterDose)")
+            } else if let afterDose {
+                parts.append(String(localized: "\(afterDose)/day"))
+            }
+            if let macros = macroSummary(change.after) {
+                parts.append(macros)
+            }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+
+        case .stop:
+            if let stoppedOn = change.after.stoppedOn, stoppedOn != today {
+                return String(localized: "stopped \(stoppedOn)")
+            }
+            return String(localized: "from today")
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "pills.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                Text("Daily supplements")
+                    .font(.subheadline.weight(.semibold))
+            }
+
+            ForEach(diff.changes) { change in
+                let badge = badgeInfo(for: change.action)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(badge.0)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(badge.1)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(badge.1.opacity(0.14), in: Capsule())
+                        Text(verbatim: change.name)
+                            .font(.footnote.weight(.semibold))
+                    }
+                    if let detail = detailLine(for: change) {
+                        Text(verbatim: detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    if let reason = change.reason, !reason.isEmpty {
+                        Text(verbatim: reason)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         }
         .padding(.vertical, 4)

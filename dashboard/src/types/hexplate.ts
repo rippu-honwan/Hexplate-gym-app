@@ -382,6 +382,7 @@ export interface CoachUndoStatus {
   touchedDates: string[]
   createdCloneIds: string[]
   touchedNutritionGoals?: boolean
+  touchedSupplements?: boolean
   touchedWeek?: boolean
   touchedWeekdays?: number[]
   status: 'available' | 'blockedByActive' | 'blockedByLoggedWorkout' | 'expired'
@@ -493,12 +494,44 @@ export interface CoachChatTurn {
   content: string
 }
 
+export interface CoachSupplementItem {
+  id: string
+  name: string
+  dose?: number
+  unit?: string
+  kind: 'macro' | 'performance' | 'micronutrient' | 'other'
+  kcal?: number
+  protein?: number
+  carbs?: number
+  fat?: number
+  startedOn: string
+  addedOn: string
+  stoppedOn?: string
+  note?: string
+}
+
+export interface CoachSupplementChange {
+  action: 'add' | 'update' | 'split' | 'stop'
+  itemId: string
+  replacedId?: string
+  name: string
+  before?: CoachSupplementItem
+  after: CoachSupplementItem
+  reason?: string
+}
+
+export interface CoachSupplementsDiff {
+  changes: CoachSupplementChange[]
+  reasons: string[]
+}
+
 export interface CoachProposal {
   answer: string
   note: string | null
   changes: Record<string, unknown>[]
   dayDiffs: CoachDayDiff[]
   nutritionGoalsDiff: CoachNutritionGoalsDiff | null
+  supplementsDiff?: CoachSupplementsDiff | null
   weekScheduleDiff?: CoachWeekScheduleDiff | null
   touchedDates: string[]
   expectedDigests: Record<string, string>

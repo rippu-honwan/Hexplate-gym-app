@@ -12,6 +12,8 @@ public enum CoachContext {
     public static let nutritionGoalsDigestKey = "nutritionGoals"
     /// `expectedDigests` key guarding the recurring weekly template (`root["week"]`).
     public static let weekDigestKey = "week"
+    /// `expectedDigests` key guarding the daily supplements regimen (`root["supplements"]`).
+    public static let supplementsDigestKey = "supplements"
 
     private static let syncMetaKeys: Set<String> = ["_ts", "_f", "_u"]
 
@@ -175,10 +177,65 @@ public enum CoachContext {
 
     public struct NutritionSnapshot: Codable, Equatable, Sendable {
         public let hexplate: Nutrition.Macros
+        /// Active daily macro-bearing supplements counted on `today` (never blurs with meals).
+        /// Optional for backward compatibility with pre-supplements wire fixtures and snapshots.
+        public let supplements: Nutrition.Macros?
         /// `nil` when Apple Health is off, unavailable, or locked (never coerced to zero).
         public let external: Nutrition.Macros?
         public let total: Nutrition.Macros
         public let goals: NutritionGoalsSnapshot
+
+        public init(
+            hexplate: Nutrition.Macros,
+            supplements: Nutrition.Macros? = nil,
+            external: Nutrition.Macros?,
+            total: Nutrition.Macros,
+            goals: NutritionGoalsSnapshot
+        ) {
+            self.hexplate = hexplate
+            self.supplements = supplements
+            self.external = external
+            self.total = total
+            self.goals = goals
+        }
+    }
+
+    /// Relative-day summary of a tracked supplement sent to AI Coach (zero calendar dates).
+    public struct SupplementSnapshot: Codable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let dose: Double?
+        public let unit: String?
+        public let kind: String
+        public let macros: Nutrition.Macros?
+        public let active: Bool
+        public let startedDaysAgo: Int
+        public let stoppedDaysAgo: Int?
+        public let note: String?
+
+        public init(
+            id: String,
+            name: String,
+            dose: Double?,
+            unit: String?,
+            kind: String,
+            macros: Nutrition.Macros?,
+            active: Bool,
+            startedDaysAgo: Int,
+            stoppedDaysAgo: Int?,
+            note: String? = nil
+        ) {
+            self.id = id
+            self.name = name
+            self.dose = dose
+            self.unit = unit
+            self.kind = kind
+            self.macros = macros
+            self.active = active
+            self.startedDaysAgo = startedDaysAgo
+            self.stoppedDaysAgo = stoppedDaysAgo
+            self.note = note
+        }
     }
 
     public struct ProgrammeSummary: Codable, Equatable, Sendable {
@@ -221,24 +278,70 @@ public enum CoachContext {
 
     /// Numeric-only body composition summary sent to AI Coach (never includes dates, notes, or photo IDs).
     public struct BodyProfileSnapshot: Codable, Equatable, Sendable {
+        public struct ScanPoint: Codable, Equatable, Sendable {
+            public let daysAgo: Int
+            public let weightKg: Double?
+            public let bodyFatPct: Double?
+            public let waterKg: Double?
+            public let skeletalMuscleKg: Double?
+            public let fatMassKg: Double?
+
+            public init(
+                daysAgo: Int,
+                weightKg: Double? = nil,
+                bodyFatPct: Double? = nil,
+                waterKg: Double? = nil,
+                skeletalMuscleKg: Double? = nil,
+                fatMassKg: Double? = nil
+            ) {
+                self.daysAgo = daysAgo
+                self.weightKg = weightKg
+                self.bodyFatPct = bodyFatPct
+                self.waterKg = waterKg
+                self.skeletalMuscleKg = skeletalMuscleKg
+                self.fatMassKg = fatMassKg
+            }
+        }
+
         public let latestWeightKg: Double?
         public let weightDelta30dKg: Double?
         public let weightGoalKg: Double?
         public let latestBodyFatPct: Double?
         public let latestMuscleMassKg: Double?
+        public let latestWaterKg: Double?
+        public let latestSkeletalMuscleKg: Double?
+        public let latestFatMassKg: Double?
+        public let waterDelta30dKg: Double?
+        public let skeletalMuscleDelta30dKg: Double?
+        public let fatMassDelta30dKg: Double?
+        public let recentScans: [ScanPoint]?
 
         public init(
             latestWeightKg: Double?,
             weightDelta30dKg: Double?,
             weightGoalKg: Double?,
             latestBodyFatPct: Double?,
-            latestMuscleMassKg: Double?
+            latestMuscleMassKg: Double?,
+            latestWaterKg: Double? = nil,
+            latestSkeletalMuscleKg: Double? = nil,
+            latestFatMassKg: Double? = nil,
+            waterDelta30dKg: Double? = nil,
+            skeletalMuscleDelta30dKg: Double? = nil,
+            fatMassDelta30dKg: Double? = nil,
+            recentScans: [ScanPoint]? = nil
         ) {
             self.latestWeightKg = latestWeightKg
             self.weightDelta30dKg = weightDelta30dKg
             self.weightGoalKg = weightGoalKg
             self.latestBodyFatPct = latestBodyFatPct
             self.latestMuscleMassKg = latestMuscleMassKg
+            self.latestWaterKg = latestWaterKg
+            self.latestSkeletalMuscleKg = latestSkeletalMuscleKg
+            self.latestFatMassKg = latestFatMassKg
+            self.waterDelta30dKg = waterDelta30dKg
+            self.skeletalMuscleDelta30dKg = skeletalMuscleDelta30dKg
+            self.fatMassDelta30dKg = fatMassDelta30dKg
+            self.recentScans = recentScans
         }
     }
 
@@ -260,9 +363,12 @@ public enum CoachContext {
         public let nutritionHistory7d: NutritionHistory7d?
         public let bodyProfile: BodyProfileSnapshot?
         public let coachProfile: CoachProfile.Snapshot?
+        public let supplements: [SupplementSnapshot]?
         public let nutritionGoalsDigest: String?
         /// `weekDigest(root)` at build time; optional so snapshots encoded before Phase 4 still decode.
         public let weekDigest: String?
+        /// `supplementsDigest(root)` at build time; optional for backward-compatible snapshot decode.
+        public let supplementsDigest: String?
         public let plan: [DayPlanEntry]
         public let routineAliases: [RoutineAlias]
         public let exerciseAliases: [ExerciseAlias]
@@ -289,7 +395,9 @@ public enum CoachContext {
             weekTemplate: [WeekTemplateDay]? = nil,
             nutritionHistory7d: NutritionHistory7d? = nil,
             bodyProfile: BodyProfileSnapshot? = nil,
-            coachProfile: CoachProfile.Snapshot? = nil
+            coachProfile: CoachProfile.Snapshot? = nil,
+            supplements: [SupplementSnapshot]? = nil,
+            supplementsDigest: String? = nil
         ) {
             self.today = today
             self.timezone = timezone
@@ -308,8 +416,10 @@ public enum CoachContext {
             self.nutritionHistory7d = nutritionHistory7d
             self.bodyProfile = bodyProfile
             self.coachProfile = coachProfile
+            self.supplements = supplements
             self.nutritionGoalsDigest = nutritionGoalsDigest
             self.weekDigest = weekDigest
+            self.supplementsDigest = supplementsDigest
             self.plan = plan
             self.routineAliases = routineAliases
             self.exerciseAliases = exerciseAliases
@@ -350,7 +460,25 @@ public enum CoachContext {
                     )
                 },
                 routineAliases: routineAliases.map { CoachOps.SemanticRoutineAlias(alias: $0.alias, id: $0.id) },
-                exerciseAliases: exerciseAliases.map { CoachOps.SemanticExerciseAlias(alias: $0.alias, id: $0.id, mode: $0.mode) }
+                exerciseAliases: exerciseAliases.map { CoachOps.SemanticExerciseAlias(alias: $0.alias, id: $0.id, mode: $0.mode) },
+                supplements: supplements.map { list in
+                    list.map { s in
+                        CoachOps.SemanticSupplement(
+                            id: s.id,
+                            name: s.name,
+                            active: s.active,
+                            startedOn: Day.adding(-s.startedDaysAgo, to: today) ?? today,
+                            addedOn: nil,
+                            dose: s.dose,
+                            unit: s.unit.flatMap(Supplements.Unit.init(rawValue:)),
+                            kind: Supplements.Kind(rawValue: s.kind),
+                            kcal: s.macros?.kcal,
+                            protein: s.macros?.protein,
+                            carbs: s.macros?.carbs,
+                            fat: s.macros?.fat
+                        )
+                    }
+                }
             )
         }
 
@@ -463,6 +591,16 @@ public enum CoachContext {
         return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Deterministic 16-hex-char SHA-256 digest of normalized `supplements.items`.
+    public nonisolated static func supplementsDigest(_ root: Object) -> String {
+        Supplements.digest(root)
+    }
+
+    private nonisolated static func civilDaysBetween(_ from: String, _ to: String) -> Int {
+        guard let d1 = Day.date(from), let d2 = Day.date(to) else { return 0 }
+        return Calendar(identifier: .gregorian).dateComponents([.day], from: d1, to: d2).day ?? 0
+    }
+
     /// Evaluates the lock status of `date` in `root` using strict precedence `active > logged > multi > orphan`.
     public nonisolated static func lockReason(_ root: Object, on date: String, today: String) -> LockReason? {
         if root["active"]?.object?["d"] == .string(date) { return .active }
@@ -501,8 +639,8 @@ public enum CoachContext {
         let settings = ProfileSettings(root)
         let scheduleMode = Schedule.scheduleMode(root)
         let allowedOps = scheduleMode == "rotation"
-            ? ["skip", "swap_exercise", "set_sets", "add", "set_nutrition_goals"]
-            : ["move_day", "skip", "swap_exercise", "set_sets", "add", "set_nutrition_goals", "set_week_schedule"]
+            ? ["skip", "swap_exercise", "set_sets", "add", "set_nutrition_goals", "set_supplement", "stop_supplement"]
+            : ["move_day", "skip", "swap_exercise", "set_sets", "add", "set_nutrition_goals", "set_week_schedule", "set_supplement", "stop_supplement"]
 
         let allRoutines = (root["routines"]?.arrayValue ?? []).compactMap(\.object)
         let routinesById = Dictionary(allRoutines.compactMap { r in
@@ -823,6 +961,7 @@ public enum CoachContext {
         let goals = Nutrition.effectiveGoals(root)
         let nutritionSnapshot = NutritionSnapshot(
             hexplate: dayTotals.hexplate,
+            supplements: dayTotals.supplements,
             external: liveExternalNutrition,
             total: dayTotals.total,
             goals: NutritionGoalsSnapshot(
@@ -848,6 +987,8 @@ public enum CoachContext {
         }
 
         // 12. 7-day nutrition history averaged strictly over logged days (>= 1 live meal).
+        // Active macro-bearing supplements for each logged day (day >= max(startedOn, addedOn)) are
+        // added to that day's totals without creating meal-less days.
         let nutritionHistory7d: NutritionHistory7d? = {
             let startDay = Day.adding(-6, to: today) ?? today
             let recentMeals = Nutrition.meals(root, from: startDay, to: today)
@@ -862,6 +1003,9 @@ public enum CoachContext {
                 )
             }
             guard !byDay.isEmpty else { return nil }
+            for day in byDay.keys {
+                byDay[day] = (byDay[day] ?? .zero) + Supplements.macros(root, on: day)
+            }
             let count = Double(byDay.count)
             let sum = byDay.values.reduce(.zero, +)
             return NutritionHistory7d(
@@ -873,15 +1017,15 @@ public enum CoachContext {
             )
         }()
 
-        // 13. Numeric-only body profile (zero dates, notes, or photo IDs).
+        // 13. Numeric-only body profile (zero calendar dates, notes, or photo IDs; relative daysAgo only).
         let bodyProfile: BodyProfileSnapshot? = {
             let toKg: (Double) -> Double = settings.unit == "lb" ? { $0 * 0.45359237 } : { $0 }
             let round1: (Double) -> Double = { ($0 * 10).rounded() / 10 }
+            let cutoff30 = Day.adding(-30, to: today) ?? today
             let weights = BodyData.weights(root).filter { $0.day <= today && $0.weight > 0 }
             let latestWeightKg = weights.last.map { round1(toKg($0.weight)) }
             let weightDelta30dKg: Double? = {
-                let cutoff = Day.adding(-30, to: today) ?? today
-                let inWindow = weights.filter { $0.day >= cutoff }
+                let inWindow = weights.filter { $0.day >= cutoff30 }
                 guard inWindow.count >= 2, let first = inWindow.first, let last = inWindow.last else { return nil }
                 return round1(toKg(last.weight) - toKg(first.weight))
             }()
@@ -890,13 +1034,49 @@ public enum CoachContext {
                 return round1(toKg(rawGoal))
             }()
             let scans = BodyData.scanHistory(root).filter { $0.day <= today }
+            func delta30(_ extract: (BodyData.Scan) -> Double?) -> Double? {
+                let vals = scans.compactMap { s -> Double? in
+                    guard s.day >= cutoff30, let v = extract(s), v > 0 else { return nil }
+                    return v
+                }
+                guard vals.count >= 2, let first = vals.first, let last = vals.last else { return nil }
+                return round1(last - first)
+            }
             let latestBodyFatPct = scans.last(where: { ($0.bodyFat ?? 0) > 0 })?.bodyFat.map(round1)
             let latestMuscleMassKg = scans
                 .last(where: { ($0.muscleMass ?? $0.skeletalMuscle ?? 0) > 0 })
                 .flatMap { $0.muscleMass ?? $0.skeletalMuscle }
                 .map(round1)
+            let latestWaterKg = scans.last(where: { ($0.bodyWater ?? 0) > 0 })?.bodyWater.map(round1)
+            let latestSkeletalMuscleKg = scans.last(where: { ($0.skeletalMuscle ?? 0) > 0 })?.skeletalMuscle.map(round1)
+            let latestFatMassKg = scans.last(where: { ($0.fatMass ?? 0) > 0 })?.fatMass.map(round1)
+            let waterDelta30dKg = delta30(\.bodyWater)
+            let skeletalMuscleDelta30dKg = delta30(\.skeletalMuscle)
+            let fatMassDelta30dKg = delta30(\.fatMass)
+
+            let recentScansList: [BodyProfileSnapshot.ScanPoint] = scans.compactMap { s in
+                let wKg = s.weight.flatMap { $0 > 0 ? round1(toKg($0)) : nil }
+                let bf = s.bodyFat.flatMap { $0 > 0 ? round1($0) : nil }
+                let water = s.bodyWater.flatMap { $0 > 0 ? round1($0) : nil }
+                let skel = s.skeletalMuscle.flatMap { $0 > 0 ? round1($0) : nil }
+                let fat = s.fatMass.flatMap { $0 > 0 ? round1($0) : nil }
+                guard wKg != nil || bf != nil || water != nil || skel != nil || fat != nil else { return nil }
+                return BodyProfileSnapshot.ScanPoint(
+                    daysAgo: max(0, civilDaysBetween(s.day, today)),
+                    weightKg: wKg,
+                    bodyFatPct: bf,
+                    waterKg: water,
+                    skeletalMuscleKg: skel,
+                    fatMassKg: fat
+                )
+            }
+            let recentScans: [BodyProfileSnapshot.ScanPoint]? = recentScansList.isEmpty
+                ? nil
+                : Array(recentScansList.suffix(6).reversed())
+
             guard latestWeightKg != nil || weightDelta30dKg != nil || weightGoalKg != nil
-                || latestBodyFatPct != nil || latestMuscleMassKg != nil else {
+                || latestBodyFatPct != nil || latestMuscleMassKg != nil
+                || latestWaterKg != nil || latestSkeletalMuscleKg != nil || latestFatMassKg != nil else {
                 return nil
             }
             return BodyProfileSnapshot(
@@ -904,8 +1084,61 @@ public enum CoachContext {
                 weightDelta30dKg: weightDelta30dKg,
                 weightGoalKg: weightGoalKg,
                 latestBodyFatPct: latestBodyFatPct,
-                latestMuscleMassKg: latestMuscleMassKg
+                latestMuscleMassKg: latestMuscleMassKg,
+                latestWaterKg: latestWaterKg,
+                latestSkeletalMuscleKg: latestSkeletalMuscleKg,
+                latestFatMassKg: latestFatMassKg,
+                waterDelta30dKg: waterDelta30dKg,
+                skeletalMuscleDelta30dKg: skeletalMuscleDelta30dKg,
+                fatMassDelta30dKg: fatMassDelta30dKg,
+                recentScans: recentScans
             )
+        }()
+
+        // 14. Active + recently stopped (<= 90d) supplements (relative days only, zero calendar dates).
+        let supplementsSnapshot: [SupplementSnapshot]? = {
+            let all = Supplements.items(root)
+            var activeList: [(Supplements.Item, SupplementSnapshot)] = []
+            var stoppedList: [(Supplements.Item, SupplementSnapshot)] = []
+            for item in all where item.startedOn <= today {
+                let startedAgo = max(0, civilDaysBetween(item.startedOn, today))
+                let macros: Nutrition.Macros? = (item.kind == .macro && item.dailyMacros.isNonZero)
+                    ? item.dailyMacros
+                    : nil
+                if let stoppedOn = item.stoppedOn, stoppedOn <= today {
+                    let stoppedAgo = max(0, civilDaysBetween(stoppedOn, today))
+                    guard stoppedAgo <= Supplements.recentStoppedContextDays else { continue }
+                    stoppedList.append((item, SupplementSnapshot(
+                        id: item.id,
+                        name: item.name,
+                        dose: item.dose,
+                        unit: item.unit?.rawValue,
+                        kind: item.kind.rawValue,
+                        macros: macros,
+                        active: false,
+                        startedDaysAgo: startedAgo,
+                        stoppedDaysAgo: stoppedAgo,
+                        note: item.note
+                    )))
+                } else {
+                    activeList.append((item, SupplementSnapshot(
+                        id: item.id,
+                        name: item.name,
+                        dose: item.dose,
+                        unit: item.unit?.rawValue,
+                        kind: item.kind.rawValue,
+                        macros: macros,
+                        active: true,
+                        startedDaysAgo: startedAgo,
+                        stoppedDaysAgo: nil,
+                        note: item.note
+                    )))
+                }
+            }
+            activeList.sort { ($0.0.startedOn, $0.0.id) < ($1.0.startedOn, $1.0.id) }
+            stoppedList.sort { ($0.0.stoppedOn ?? "", $1.0.id) > ($1.0.stoppedOn ?? "", $0.0.id) }
+            let combined = activeList.map(\.1) + stoppedList.map(\.1)
+            return combined.isEmpty ? nil : combined
         }()
 
         return Snapshot(
@@ -930,7 +1163,9 @@ public enum CoachContext {
             weekTemplate: weekTemplate,
             nutritionHistory7d: nutritionHistory7d,
             bodyProfile: bodyProfile,
-            coachProfile: CoachProfile.snapshot(from: CoachProfile.read(root))
+            coachProfile: CoachProfile.snapshot(from: CoachProfile.read(root)),
+            supplements: supplementsSnapshot,
+            supplementsDigest: supplementsDigest(root)
         )
     }
 }

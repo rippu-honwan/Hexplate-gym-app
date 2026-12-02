@@ -43,6 +43,9 @@ UNDO_FILE = "ai-undo.json"
 MAX_TODAY_SKEW_DAYS = 1
 NUTRITION_GOALS_DIGEST_KEY = "nutritionGoals"
 WEEK_DIGEST_KEY = "week"
+SUPPLEMENTS_DIGEST_KEY = "supplements"
+SUPPLEMENT_PRUNE_DAYS = 180
+SUPPLEMENT_RECENT_STOPPED_DAYS = 90
 DEFAULT_PROTEIN_PER_KG = 2.0
 _SYNC_META = ("_ts", "_f", "_u")
 _WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
@@ -1180,6 +1183,170 @@ def nutrition_goals_digest(root: Object) -> str:
     return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()[:16]
 
 
+# MARK: - Supplements (exact port of Supplements.swift)
+
+def _clean_supp_macro(val: Any, hi: float) -> int | float | None:
+    if _is_num(val) and math.isfinite(val) and 0 <= float(val) <= hi:
+        return _out(float(val))
+    return None
+
+
+def parse_supplements(state: Object) -> list[Object]:
+    """Reads and normalizes all valid supplement items from `state['supplements']['items']`."""
+    raw_items = _arr((_obj(state.get("supplements")) or {}).get("items")) or []
+    out: list[Object] = []
+    seen_ids: set[str] = set()
+    for raw in raw_items:
+        if not isinstance(raw, dict):
+            continue
+        raw_id = raw.get("id")
+        if not isinstance(raw_id, str):
+            continue
+        sid = raw_id.strip()
+        if not sid or len(sid) > 64 or sid in seen_ids:
+            continue
+        raw_name = raw.get("name")
+        if not isinstance(raw_name, str):
+            continue
+        name = ai.sanitize_supplement_text(raw_name)
+        if not 1 <= len(name) <= ai.SUPPLEMENT_MAX_NAME_CHARS:
+            continue
+        kind = raw.get("kind")
+        if not isinstance(kind, str) or kind not in ai.SUPPLEMENT_KINDS:
+            continue
+        started_on = raw.get("startedOn")
+        if not isinstance(started_on, str) or not _valid_iso(started_on):
+            continue
+        raw_added = raw.get("addedOn")
+        added_on = raw_added if isinstance(raw_added, str) and _valid_iso(raw_added) else started_on
+        raw_stopped = raw.get("stoppedOn")
+        stopped_on = raw_stopped if isinstance(raw_stopped, str) and _valid_iso(raw_stopped) else None
+
+        raw_dose = raw.get("dose")
+        raw_unit = raw.get("unit")
+        if (
+            _is_num(raw_dose)
+            and math.isfinite(raw_dose)
+            and 0 < float(raw_dose) <= ai.SUPPLEMENT_MAX_DOSE
+            and isinstance(raw_unit, str)
+            and raw_unit in ai.SUPPLEMENT_UNITS
+        ):
+            dose: int | float | None = _out(float(raw_dose))
+            unit: str | None = raw_unit
+        else:
+            dose, unit = None, None
+
+        if kind == "macro":
+            kcal = _clean_supp_macro(raw.get("kcal"), ai.SUPPLEMENT_MAX_KCAL)
+            protein = _clean_supp_macro(raw.get("protein"), ai.SUPPLEMENT_MAX_MACRO_G)
+            carbs = _clean_supp_macro(raw.get("carbs"), ai.SUPPLEMENT_MAX_MACRO_G)
+            fat = _clean_supp_macro(raw.get("fat"), ai.SUPPLEMENT_MAX_MACRO_G)
+        else:
+            kcal = protein = carbs = fat = None
+
+        raw_note = raw.get("note")
+        note: str | None = None
+        if isinstance(raw_note, str):
+            cleaned_note = ai.sanitize_supplement_text(raw_note)[: ai.SUPPLEMENT_MAX_NOTE_CHARS].strip()
+            note = cleaned_note or None
+
+        seen_ids.add(sid)
+        out.append({
+            "id": sid,
+            "name": name,
+            "dose": dose,
+            "unit": unit,
+            "kind": kind,
+            "kcal": kcal,
+            "protein": protein,
+            "carbs": carbs,
+            "fat": fat,
+            "startedOn": started_on,
+            "addedOn": added_on,
+            "stoppedOn": stopped_on,
+            "note": note,
+        })
+    return out
+
+
+def _encode_supplement_item(item: Object) -> Object:
+    obj: Object = {
+        "id": item["id"],
+        "name": item["name"],
+        "kind": item["kind"],
+        "startedOn": item["startedOn"],
+        "addedOn": item["addedOn"],
+    }
+    if item.get("dose") is not None and item.get("unit") is not None:
+        obj["dose"] = _out(float(item["dose"]))
+        obj["unit"] = item["unit"]
+    if item["kind"] == "macro":
+        for k in ("kcal", "protein", "carbs", "fat"):
+            if item.get(k) is not None:
+                obj[k] = _out(float(item[k]))
+    if item.get("stoppedOn") is not None:
+        obj["stoppedOn"] = item["stoppedOn"]
+    if item.get("note") is not None:
+        obj["note"] = item["note"]
+    return obj
+
+
+def _encode_supplements(items: list[Object]) -> Object:
+    return {"items": [_encode_supplement_item(it) for it in items]}
+
+
+def prune_stopped_supplements(items: list[Object], today: str) -> list[Object]:
+    cutoff = schedule.adding(-SUPPLEMENT_PRUNE_DAYS, today)
+    return [it for it in items if it.get("stoppedOn") is None or it["stoppedOn"] >= cutoff]
+
+
+def supplements_digest(root: Object) -> str:
+    """Supplements.digest: 16 hex chars over sorted canonical normalized `supplements.items`."""
+    items = sorted(parse_supplements(root), key=lambda it: it["id"])
+    canon = []
+    for it in items:
+        is_macro = it["kind"] == "macro"
+        has_du = it.get("dose") is not None and it.get("unit") is not None
+        canon.append({
+            "addedOn": it["addedOn"],
+            "carbs": it.get("carbs") if is_macro else None,
+            "dose": it.get("dose") if has_du else None,
+            "fat": it.get("fat") if is_macro else None,
+            "id": it["id"],
+            "kcal": it.get("kcal") if is_macro else None,
+            "kind": it["kind"],
+            "name": it["name"],
+            "note": it.get("note"),
+            "protein": it.get("protein") if is_macro else None,
+            "startedOn": it["startedOn"],
+            "stoppedOn": it.get("stoppedOn"),
+            "unit": it.get("unit") if has_du else None,
+        })
+    return hashlib.sha256(_canonical_json(canon).encode("utf-8")).hexdigest()[:16]
+
+
+def supplement_macros(state: Object, day: str) -> dict[str, float]:
+    """Sum of active macro-bearing supplements on `day` (`day >= max(startedOn, addedOn)`)."""
+    total = {"kcal": 0.0, "protein": 0.0, "carbs": 0.0, "fat": 0.0}
+    for it in parse_supplements(state):
+        if it["kind"] != "macro":
+            continue
+        eff_start = max(it["startedOn"], it["addedOn"])
+        if day < eff_start:
+            continue
+        if it.get("stoppedOn") is not None and day >= it["stoppedOn"]:
+            continue
+        for k in total:
+            v = it.get(k)
+            if _is_num(v) and math.isfinite(v) and v > 0:
+                total[k] += float(v)
+    return total
+
+
+def _make_supplement_id() -> str:
+    return f"sup-{secrets.token_hex(4)}"
+
+
 def _nutrition_goals_summary(state: Object) -> Object:
     stored = _stored_nutrition_goals(state)
     per_kg = float(stored["proteinPerKg"]) if "proteinPerKg" in stored else DEFAULT_PROTEIN_PER_KG
@@ -1273,10 +1440,13 @@ def _nutrition(state: Object, today: str) -> Object:
     if protein is None and weight_kg is not None:
         protein, derived = _round(weight_kg * per_kg), True
     hexplate = _meal_macros(state, today)
+    supps = supplement_macros(state, today)
+    total = {k: hexplate[k] + supps[k] for k in ("kcal", "protein", "carbs", "fat")}
     # ponytail: Apple Health nutrition lives on the phone only, so `external` is always absent here.
     return {
         "hexplate": hexplate,
-        "total": dict(hexplate),
+        "supplements": supps,
+        "total": total,
         "goals": _drop_none({
             "kcal": positive("kcal"), "protein": protein, "proteinIsDerived": derived, "carbs": positive("carbs"),
             "fat": positive("fat"), "proteinPerKg": per_kg, "weightKgUsed": weight_kg,
@@ -1342,9 +1512,12 @@ def _recent_workouts(state: Object, today: str) -> list[Object]:
 def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms: float) -> Object:
     mode = schedule.schedule_mode(state)
     allowed = (
-        ["skip", "swap_exercise", "set_sets", "add", "set_nutrition_goals"]
+        ["skip", "swap_exercise", "set_sets", "add", "set_nutrition_goals", "set_supplement", "stop_supplement"]
         if mode == "rotation"
-        else ["move_day", "skip", "swap_exercise", "set_sets", "add", "set_nutrition_goals", "set_week_schedule"]
+        else [
+            "move_day", "skip", "swap_exercise", "set_sets", "add",
+            "set_nutrition_goals", "set_week_schedule", "set_supplement", "stop_supplement",
+        ]
     )
     routines = [r for r in _arr(state.get("routines")) or [] if isinstance(r, dict)]
     by_id = _routines_by_id(state)
@@ -1530,6 +1703,10 @@ def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms:
                 bucket[k] += float(v)
     nutrition_history_7d: Object | None = None
     if nut_by_day:
+        for d, bucket in nut_by_day.items():
+            sup = supplement_macros(state, d)
+            for k in bucket:
+                bucket[k] += sup[k]
         n_days = len(nut_by_day)
         nutrition_history_7d = {
             "daysLogged": n_days,
@@ -1539,7 +1716,7 @@ def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms:
             "avgFat": _out(_round(sum(b["fat"] for b in nut_by_day.values()) / n_days, 1)),
         }
 
-    # Numeric-only body profile.
+    # Numeric-only body profile (zero calendar dates; relative daysAgo only).
     is_lb = state.get("unit") == "lb"
     to_kg = (lambda w: w * _LB_TO_KG) if is_lb else (lambda w: w)
     bw_rows = sorted(
@@ -1556,6 +1733,7 @@ def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms:
         ),
         key=lambda row: row[0],
     )
+    weight_by_day = {d: w for d, w in bw_rows}
     latest_w_kg = _out(_round(to_kg(bw_rows[-1][1]), 1)) if bw_rows else None
     bw_cutoff = schedule.adding(-30, today)
     bw_30d = [row for row in bw_rows if row[0] >= bw_cutoff]
@@ -1574,31 +1752,129 @@ def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms:
         ),
         key=lambda e: e["d"],
     )
+    today_num = ai._parse_iso_day_number(today) or 0
     latest_bf = None
     latest_mm = None
+    latest_water = None
+    latest_skel = None
+    latest_fat = None
+    water_30d: list[float] = []
+    skel_30d: list[float] = []
+    fat_30d: list[float] = []
+    recent_scans_all: list[Object] = []
     for entry in meas_rows:
+        d = entry["d"]
         bf = entry.get("bodyFat")
-        if _is_num(bf) and math.isfinite(bf) and bf > 0:
-            latest_bf = _out(_round(float(bf), 1))
-        mm_map: dict[str, float] = {}
+        bf_val = float(bf) if _is_num(bf) and math.isfinite(bf) and bf > 0 else None
+        if bf_val is not None:
+            latest_bf = _out(_round(bf_val, 1))
+        comp: dict[str, float] = {}
         for o in _arr(entry.get("other")) or []:
             if not isinstance(o, dict):
                 continue
             oid, oval = o.get("id"), o.get("value")
-            if oid in ("scale-muscleMass", "scale-muscle") and _is_num(oval) and math.isfinite(oval) and oval > 0:
-                mm_map[oid] = float(oval)
-        mm_val = mm_map.get("scale-muscleMass") or mm_map.get("scale-muscle")
+            if (
+                oid in ("scale-muscleMass", "scale-muscle", "scale-water", "scale-fatMass")
+                and _is_num(oval)
+                and math.isfinite(oval)
+                and oval > 0
+            ):
+                comp[oid] = float(oval)
+        mm_val = comp.get("scale-muscleMass") or comp.get("scale-muscle")
         if mm_val is not None:
             latest_mm = _out(_round(mm_val, 1))
+        water_val = comp.get("scale-water")
+        if water_val is not None:
+            latest_water = _out(_round(water_val, 1))
+            if d >= bw_cutoff:
+                water_30d.append(water_val)
+        skel_val = comp.get("scale-muscle")
+        if skel_val is not None:
+            latest_skel = _out(_round(skel_val, 1))
+            if d >= bw_cutoff:
+                skel_30d.append(skel_val)
+        fat_val = comp.get("scale-fatMass")
+        if fat_val is not None:
+            latest_fat = _out(_round(fat_val, 1))
+            if d >= bw_cutoff:
+                fat_30d.append(fat_val)
+        w_val = weight_by_day.get(d)
+        if bf_val is not None or comp:
+            pt = _drop_none({
+                "daysAgo": max(0, today_num - (ai._parse_iso_day_number(d) or today_num)),
+                "weightKg": _out(_round(to_kg(w_val), 1)) if w_val is not None and w_val > 0 else None,
+                "bodyFatPct": _out(_round(bf_val, 1)) if bf_val is not None else None,
+                "waterKg": _out(_round(water_val, 1)) if water_val is not None else None,
+                "skeletalMuscleKg": _out(_round(skel_val, 1)) if skel_val is not None else None,
+                "fatMassKg": _out(_round(fat_val, 1)) if fat_val is not None else None,
+            })
+            if len(pt) > 1:
+                recent_scans_all.append(pt)
+    water_delta_30d = _out(_round(water_30d[-1] - water_30d[0], 1)) if len(water_30d) >= 2 else None
+    skel_delta_30d = _out(_round(skel_30d[-1] - skel_30d[0], 1)) if len(skel_30d) >= 2 else None
+    fat_delta_30d = _out(_round(fat_30d[-1] - fat_30d[0], 1)) if len(fat_30d) >= 2 else None
+    recent_scans = list(reversed(recent_scans_all[-6:])) if recent_scans_all else None
     body_profile_raw = _drop_none({
         "latestWeightKg": latest_w_kg,
         "weightDelta30dKg": delta_30d,
         "weightGoalKg": goal_kg,
         "latestBodyFatPct": latest_bf,
         "latestMuscleMassKg": latest_mm,
+        "latestWaterKg": latest_water,
+        "latestSkeletalMuscleKg": latest_skel,
+        "latestFatMassKg": latest_fat,
+        "waterDelta30dKg": water_delta_30d,
+        "skeletalMuscleDelta30dKg": skel_delta_30d,
+        "fatMassDelta30dKg": fat_delta_30d,
+        "recentScans": recent_scans,
     })
     body_profile = body_profile_raw or None
     coach_profile = coach_profile_snapshot(state)
+
+    # Active + recently stopped (<= 90d) supplements with relative days only.
+    sup_active: list[tuple[tuple[str, str], Object]] = []
+    sup_stopped: list[tuple[tuple[str, str], Object]] = []
+    for it in parse_supplements(state):
+        if it["startedOn"] > today:
+            continue
+        started_ago = max(0, today_num - (ai._parse_iso_day_number(it["startedOn"]) or today_num))
+        macros_out: Object | None = None
+        if it["kind"] == "macro":
+            m = {k: float(it[k]) if _is_num(it.get(k)) and float(it[k]) > 0 else 0.0 for k in ("kcal", "protein", "carbs", "fat")}
+            if any(v > 0 for v in m.values()):
+                macros_out = m
+        stopped_on = it.get("stoppedOn")
+        if stopped_on is not None and stopped_on <= today:
+            stopped_ago = max(0, today_num - (ai._parse_iso_day_number(stopped_on) or today_num))
+            if stopped_ago > SUPPLEMENT_RECENT_STOPPED_DAYS:
+                continue
+            sup_stopped.append(((stopped_on, it["id"]), _drop_none({
+                "id": it["id"],
+                "name": it["name"],
+                "dose": it.get("dose"),
+                "unit": it.get("unit"),
+                "kind": it["kind"],
+                "macros": macros_out,
+                "active": False,
+                "startedDaysAgo": started_ago,
+                "stoppedDaysAgo": stopped_ago,
+                "note": it.get("note"),
+            })))
+        else:
+            sup_active.append(((it["startedOn"], it["id"]), _drop_none({
+                "id": it["id"],
+                "name": it["name"],
+                "dose": it.get("dose"),
+                "unit": it.get("unit"),
+                "kind": it["kind"],
+                "macros": macros_out,
+                "active": True,
+                "startedDaysAgo": started_ago,
+                "note": it.get("note"),
+            })))
+    sup_active.sort(key=lambda pair: pair[0])
+    sup_stopped.sort(key=lambda pair: pair[0], reverse=True)
+    supplements_snap = [x[1] for x in sup_active] + [x[1] for x in sup_stopped]
 
     # ponytail: programmes (`activeProgramme`) and HealthKit readiness are phone-only; both absent.
     return _drop_none({
@@ -1617,8 +1893,10 @@ def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms:
         "nutritionHistory7d": nutrition_history_7d,
         "bodyProfile": body_profile,
         "coachProfile": coach_profile,
+        "supplements": supplements_snap or None,
         "nutritionGoalsDigest": nutrition_goals_digest(state),
         "weekDigest": week_digest(state),
+        "supplementsDigest": supplements_digest(state),
         "plan": plan,
         "routineAliases": routine_aliases,
         "exerciseAliases": exercise_aliases,
@@ -1675,7 +1953,7 @@ def _validate_ops(ops: Any, snapshot: Object) -> list[Object]:
 
 
 def _touched(op: Object) -> list[str]:
-    if op["type"] in ("set_nutrition_goals", "set_week_schedule"):
+    if op["type"] in ("set_nutrition_goals", "set_week_schedule", "set_supplement", "stop_supplement"):
         return []
     return [op["from"], op["to"]] if op["type"] == "move_day" else [op["date"]]
 
@@ -1760,7 +2038,15 @@ def _new_token() -> str:
     return (digits or "0") + "".join(secrets.choice(alphabet) for _ in range(5))
 
 
-def preview_coach_ops(state: Object, ops: list[Object], *, snapshot: Object, today: str, lang: str = "en") -> Object:
+def preview_coach_ops(
+    state: Object,
+    ops: list[Object],
+    *,
+    snapshot: Object,
+    today: str,
+    lang: str = "en",
+    supplement_id_gen=None,
+) -> Object:
     """Validates canonical `ops` (schema + semantics, against `snapshot`), checks every touched
     day's digest against the live `state`, simulates the window, and compiles the minimal
     `dayPlan` pins and `aiClone` routines. Raises `AIBadRequestError` for invalid ops and
@@ -1772,6 +2058,7 @@ def preview_coach_ops(state: Object, ops: list[Object], *, snapshot: Object, tod
         return _preview_week_schedule(state, ops[0], snapshot=snapshot, today=today)
     touched = sorted({d for op in ops for d in _touched(op)})
     touches_nutrition = any(op["type"] == "set_nutrition_goals" for op in ops)
+    touches_supplements = any(op["type"] in ("set_supplement", "stop_supplement") for op in ops)
     snap_days = {p.get("date"): p for p in snapshot.get("plan") or [] if isinstance(p, dict)}
     expected_digests: dict[str, str] = {}
     stale = []
@@ -1791,6 +2078,16 @@ def preview_coach_ops(state: Object, ops: list[Object], *, snapshot: Object, tod
                 stale.append(NUTRITION_GOALS_DIGEST_KEY)
         else:
             expected_nutrition_digest = live_ng
+    expected_supplements_digest: str | None = None
+    if touches_supplements:
+        live_sup = supplements_digest(state)
+        snap_sup = snapshot.get("supplementsDigest")
+        if isinstance(snap_sup, str) and snap_sup:
+            expected_supplements_digest = snap_sup
+            if live_sup != snap_sup:
+                stale.append(SUPPLEMENTS_DIGEST_KEY)
+        else:
+            expected_supplements_digest = live_sup
     if stale:
         raise CoachConflictError(f"The plan changed on {', '.join(stale)}; ask the Coach again.", code="stale-preview")
 
@@ -1798,6 +2095,23 @@ def preview_coach_ops(state: Object, ops: list[Object], *, snapshot: Object, tod
     sim = {d: _sim_day(state, d, today, by_id) for d in _window(today)}
     sim_nutrition = _stored_nutrition_goals(state)
     nutrition_reasons: list[str] = []
+
+    initial_supplements = parse_supplements(state)
+    sim_supplements = prune_stopped_supplements(copy.deepcopy(initial_supplements), today)
+    existing_sup_ids = {it["id"] for it in initial_supplements}
+    sup_changes: list[Object] = []
+    sup_reasons: list[str] = []
+    id_gen = supplement_id_gen or _make_supplement_id
+
+    def _next_sup_id() -> str:
+        for _ in range(128):
+            cand = id_gen()
+            if isinstance(cand, str) and cand and cand not in existing_sup_ids:
+                existing_sup_ids.add(cand)
+                return cand
+        fallback = _make_supplement_id()
+        existing_sup_ids.add(fallback)
+        return fallback
 
     for op in ops:
         kind, reason = op["type"], op.get("reason")
@@ -1817,6 +2131,188 @@ def preview_coach_ops(state: Object, ops: list[Object], *, snapshot: Object, tod
                 sim_nutrition.pop("protein", None)
             if reason:
                 nutrition_reasons.append(reason)
+            continue
+        if kind == "set_supplement":
+            name = ai.sanitize_supplement_text(op["name"])
+            if not 1 <= len(name) <= ai.SUPPLEMENT_MAX_NAME_CHARS:
+                raise AIBadRequestError("Invalid supplement name.", code="invalid_supplement")
+            has_note_key = "note" in op and op["note"] is not None
+            raw_note = op.get("note")
+            sup_kind = op["kind"]
+            raw_dose = _out(float(op["dose"])) if op.get("dose") is not None else None
+            raw_unit = op.get("unit") if op.get("unit") is not None else None
+            raw_kcal = _out(float(op["kcal"])) if sup_kind == "macro" and op.get("kcal") is not None else None
+            raw_protein = _out(float(op["protein"])) if sup_kind == "macro" and op.get("protein") is not None else None
+            raw_carbs = _out(float(op["carbs"])) if sup_kind == "macro" and op.get("carbs") is not None else None
+            raw_fat = _out(float(op["fat"])) if sup_kind == "macro" and op.get("fat") is not None else None
+            started_on = op.get("startedOn")
+            lowered = name.lower()
+            sup_id = op.get("id")
+            if sup_id is not None:
+                idx = next((i for i, it in enumerate(sim_supplements) if it["id"] == sup_id), None)
+                if idx is None:
+                    raise AIBadRequestError(f"Unknown supplement id '{sup_id}'.", code="invalid_supplement")
+                existing = sim_supplements[idx]
+                if existing.get("stoppedOn") is not None:
+                    raise AIBadRequestError(f"Supplement '{sup_id}' is already stopped.", code="invalid_supplement")
+                if any(it.get("stoppedOn") is None and it["id"] != sup_id and it["name"].lower() == lowered for it in sim_supplements):
+                    raise AIBadRequestError(f"An active supplement named '{name}' already exists.", code="invalid_supplement")
+                # Omitted optional fields preserve existing values on update by id.
+                dose = raw_dose if raw_dose is not None else existing.get("dose")
+                unit = raw_unit if raw_unit is not None else existing.get("unit")
+                if (dose is not None) != (unit is not None):
+                    raise AIBadRequestError("Dose and unit must be provided together.", code="invalid_supplement")
+                if sup_kind == "macro":
+                    kcal = raw_kcal if raw_kcal is not None else existing.get("kcal")
+                    protein = raw_protein if raw_protein is not None else existing.get("protein")
+                    carbs = raw_carbs if raw_carbs is not None else existing.get("carbs")
+                    fat = raw_fat if raw_fat is not None else existing.get("fat")
+                    if not any((float(v) > 0) for v in (kcal, protein, carbs, fat) if v is not None):
+                        raise AIBadRequestError(
+                            "Macro supplements must include at least one positive macro value.",
+                            code="invalid_supplement",
+                        )
+                else:
+                    kcal = protein = carbs = fat = None
+                if has_note_key and isinstance(raw_note, str):
+                    cleaned_note = ai.sanitize_supplement_text(raw_note)
+                    note: str | None = cleaned_note or None
+                else:
+                    note = existing.get("note")
+                dose_or_macro_changed = (
+                    existing.get("dose") != dose
+                    or existing.get("unit") != unit
+                    or existing.get("kind") != sup_kind
+                    or existing.get("kcal") != kcal
+                    or existing.get("protein") != protein
+                    or existing.get("carbs") != carbs
+                    or existing.get("fat") != fat
+                )
+                if dose_or_macro_changed and existing["addedOn"] < today:
+                    if len(sim_supplements) >= ai.SUPPLEMENT_MAX_ITEMS:
+                        raise AIBadRequestError(ai.SUPPLEMENT_CAP_EXCEEDED_MESSAGE, code="supplement_cap_exceeded")
+                    prev_snap = copy.deepcopy(existing)
+                    sim_supplements[idx]["stoppedOn"] = today
+                    new_id = _next_sup_id()
+                    new_item: Object = {
+                        "id": new_id,
+                        "name": name,
+                        "dose": dose,
+                        "unit": unit,
+                        "kind": sup_kind,
+                        "kcal": kcal,
+                        "protein": protein,
+                        "carbs": carbs,
+                        "fat": fat,
+                        "startedOn": today,
+                        "addedOn": today,
+                        "stoppedOn": None,
+                        "note": note,
+                    }
+                    sim_supplements.append(new_item)
+                    sup_changes.append(_drop_none({
+                        "action": "split",
+                        "itemId": new_id,
+                        "replacedId": existing["id"],
+                        "name": name,
+                        "before": _encode_supplement_item(prev_snap),
+                        "after": _encode_supplement_item(new_item),
+                        "reason": reason,
+                    }))
+                else:
+                    prev_snap = copy.deepcopy(existing)
+                    updated: Object = {
+                        "id": existing["id"],
+                        "name": name,
+                        "dose": dose,
+                        "unit": unit,
+                        "kind": sup_kind,
+                        "kcal": kcal,
+                        "protein": protein,
+                        "carbs": carbs,
+                        "fat": fat,
+                        "startedOn": started_on or existing["startedOn"],
+                        "addedOn": existing["addedOn"],
+                        "stoppedOn": None,
+                        "note": note,
+                    }
+                    if updated != existing:
+                        sim_supplements[idx] = updated
+                        sup_changes.append(_drop_none({
+                            "action": "update",
+                            "itemId": existing["id"],
+                            "name": name,
+                            "before": _encode_supplement_item(prev_snap),
+                            "after": _encode_supplement_item(updated),
+                            "reason": reason,
+                        }))
+            else:
+                note = ai.sanitize_supplement_text(raw_note) if isinstance(raw_note, str) else None
+                if note == "":
+                    note = None
+                dose = raw_dose
+                unit = raw_unit if dose is not None else None
+                kcal, protein, carbs, fat = raw_kcal, raw_protein, raw_carbs, raw_fat
+                if any(it.get("stoppedOn") is None and it["name"].lower() == lowered for it in sim_supplements):
+                    raise AIBadRequestError(
+                        f"An active supplement named '{name}' already exists; pass its id to update it.",
+                        code="invalid_supplement",
+                    )
+                if len(sim_supplements) >= ai.SUPPLEMENT_MAX_ITEMS:
+                    raise AIBadRequestError(ai.SUPPLEMENT_CAP_EXCEEDED_MESSAGE, code="supplement_cap_exceeded")
+                new_id = _next_sup_id()
+                new_item = {
+                    "id": new_id,
+                    "name": name,
+                    "dose": dose,
+                    "unit": unit,
+                    "kind": sup_kind,
+                    "kcal": kcal,
+                    "protein": protein,
+                    "carbs": carbs,
+                    "fat": fat,
+                    "startedOn": started_on or today,
+                    "addedOn": today,
+                    "stoppedOn": None,
+                    "note": note,
+                }
+                sim_supplements.append(new_item)
+                sup_changes.append(_drop_none({
+                    "action": "add",
+                    "itemId": new_id,
+                    "name": name,
+                    "after": _encode_supplement_item(new_item),
+                    "reason": reason,
+                }))
+            if reason:
+                sup_reasons.append(reason)
+            continue
+        if kind == "stop_supplement":
+            sup_id = op["id"]
+            idx = next((i for i, it in enumerate(sim_supplements) if it["id"] == sup_id), None)
+            if idx is None:
+                raise AIBadRequestError(f"Unknown supplement id '{sup_id}'.", code="invalid_supplement")
+            existing = sim_supplements[idx]
+            if existing.get("stoppedOn") is not None:
+                raise AIBadRequestError(f"Supplement '{sup_id}' is already stopped.", code="invalid_supplement")
+            stop_date = op.get("stoppedOn") or today
+            if stop_date > today or stop_date < existing["startedOn"]:
+                raise AIBadRequestError(
+                    f"stoppedOn must be between startedOn ({existing['startedOn']}) and today ({today}).",
+                    code="invalid_supplement",
+                )
+            prev_snap = copy.deepcopy(existing)
+            sim_supplements[idx]["stoppedOn"] = stop_date
+            sup_changes.append(_drop_none({
+                "action": "stop",
+                "itemId": existing["id"],
+                "name": existing["name"],
+                "before": _encode_supplement_item(prev_snap),
+                "after": _encode_supplement_item(sim_supplements[idx]),
+                "reason": reason,
+            }))
+            if reason:
+                sup_reasons.append(reason)
             continue
         if kind == "move_day":
             src, dst = sim.get(op["from"]), sim.get(op["to"])
@@ -1977,10 +2473,21 @@ def preview_coach_ops(state: Object, ops: list[Object], *, snapshot: Object, tod
             if expected_nutrition_digest is not None:
                 effective_expected[NUTRITION_GOALS_DIGEST_KEY] = expected_nutrition_digest
 
+    compiled_supplements: list[Object] | None = None
+    supplements_diff: Object | None = None
+    if touches_supplements and sup_changes:
+        compiled_supplements = prune_stopped_supplements(sim_supplements, today)
+        supplements_diff = {
+            "changes": sup_changes,
+            "reasons": sup_reasons,
+        }
+        if expected_supplements_digest is not None:
+            effective_expected[SUPPLEMENTS_DIGEST_KEY] = expected_supplements_digest
+
     if compiled:
         _verify_post_compile(state, compiled, clones, expected_final, today)
     return {
-        "hasChanges": bool(compiled or compiled_nutrition_goals is not None),
+        "hasChanges": bool(compiled or compiled_nutrition_goals is not None or compiled_supplements is not None),
         "touchedDates": sorted(compiled),
         "expectedDigests": effective_expected,
         "dayDiffs": day_diffs,
@@ -1988,6 +2495,8 @@ def preview_coach_ops(state: Object, ops: list[Object], *, snapshot: Object, tod
         "createdClones": clones,
         "nutritionGoalsDiff": nutrition_goals_diff,
         "compiledNutritionGoals": compiled_nutrition_goals,
+        "supplementsDiff": supplements_diff,
+        "compiledSupplements": compiled_supplements,
         "weekScheduleDiff": None,
         "compiledWeek": {},
         "clearedOverrideDates": [],
@@ -2121,6 +2630,8 @@ def _preview_week_schedule(state: Object, op: Object, *, snapshot: Object, today
         },
         "compiledWeek": compiled_week,
         "clearedOverrideDates": cleared,
+        "supplementsDiff": None,
+        "compiledSupplements": None,
     }
 
 
@@ -2418,6 +2929,7 @@ async def propose_coach_change(
         "expectedDigests": {},
         "dayDiffs": [],
         "nutritionGoalsDiff": None,
+        "supplementsDiff": None,
         "weekScheduleDiff": None,
     }
     if changes:
@@ -2431,6 +2943,7 @@ async def propose_coach_change(
         "changes": changes,
         "dayDiffs": preview["dayDiffs"],
         "nutritionGoalsDiff": preview.get("nutritionGoalsDiff"),
+        "supplementsDiff": preview.get("supplementsDiff"),
         "weekScheduleDiff": preview.get("weekScheduleDiff"),
         "touchedDates": preview["touchedDates"],
         "expectedDigests": preview["expectedDigests"],
@@ -2460,6 +2973,7 @@ def apply_coach_preview(
     today: str,
     timezone: str,
     lang: str = "en",
+    supplement_id_gen=None,
 ) -> Object:
     """Re-validates `ops` against the live document, writes the compiled plan through the
     optimistic lock, and records `<data_dir>/ai-undo.json` (never inside the document)."""
@@ -2481,9 +2995,14 @@ def apply_coach_preview(
         elif key == WEEK_DIGEST_KEY:
             if week_digest(state) != digest:
                 raise CoachConflictError("Your weekly plan changed since this preview; ask the Coach again.", code="stale-preview")
+        elif key == SUPPLEMENTS_DIGEST_KEY:
+            if supplements_digest(state) != digest:
+                raise CoachConflictError("Your supplements changed since this preview; ask the Coach again.", code="stale-preview")
         elif day_digest(state, key, today) != digest:
             raise CoachConflictError("Your plan changed since this preview; ask the Coach again.", code="stale-preview")
-    preview = preview_coach_ops(state, ops, snapshot=snapshot, today=today, lang=lang)
+    preview = preview_coach_ops(
+        state, ops, snapshot=snapshot, today=today, lang=lang, supplement_id_gen=supplement_id_gen
+    )
     if preview["expectedDigests"] != expected_digests:
         raise CoachConflictError("This preview no longer matches the plan; ask the Coach again.", code="stale-preview")
     if not preview["hasChanges"]:
@@ -2493,6 +3012,7 @@ def apply_coach_preview(
             "wid": state.get("_wid"),
             "dayDiffs": [],
             "nutritionGoalsDiff": None,
+            "supplementsDiff": None,
             "weekScheduleDiff": None,
             "undo": None,
         }
@@ -2522,6 +3042,14 @@ def apply_coach_preview(
             "before": before_raw,
             "after": copy.deepcopy(nxt["nutritionGoals"]),
         }
+    supplements_undo_diff = None
+    if preview.get("compiledSupplements") is not None:
+        before_sup = copy.deepcopy(state["supplements"]) if "supplements" in state else None
+        nxt["supplements"] = _encode_supplements(preview["compiledSupplements"])
+        supplements_undo_diff = {
+            "before": before_sup,
+            "after": copy.deepcopy(nxt["supplements"]),
+        }
     wall_ms = time.time() * 1000
     nxt["_ts"] = stamp_change(state, nxt, wall_ms)
     saved = _put(store, nxt, rev, state.get("_wid"))
@@ -2537,6 +3065,8 @@ def apply_coach_preview(
     }
     if nutrition_goals_undo_diff is not None:
         record["nutritionGoalsDiff"] = nutrition_goals_undo_diff
+    if supplements_undo_diff is not None:
+        record["supplementsDiff"] = supplements_undo_diff
     if week_undo_diff:
         record["weekDiff"] = week_undo_diff
     try:
@@ -2550,6 +3080,7 @@ def apply_coach_preview(
         "wid": saved["_wid"],
         "dayDiffs": preview["dayDiffs"],
         "nutritionGoalsDiff": preview["nutritionGoalsDiff"],
+        "supplementsDiff": preview.get("supplementsDiff"),
         "weekScheduleDiff": preview.get("weekScheduleDiff"),
         "undo": undo,
     }
@@ -2589,6 +3120,7 @@ def _undo_summary(rec: Object, status: str) -> Object:
         "touchedDates": sorted(rec["dayPlanDiffs"]),
         "createdCloneIds": sorted(rec["createdClones"]),
         "touchedNutritionGoals": isinstance(rec.get("nutritionGoalsDiff"), dict),
+        "touchedSupplements": isinstance(rec.get("supplementsDiff"), dict),
         "touchedWeek": bool(_week_diff(rec)),
         "touchedWeekdays": sorted(int(k) for k in _week_diff(rec)),
         "status": status,
@@ -2703,8 +3235,27 @@ def undo_coach_batch(store, backup, folder: Path, *, token_id: str, today: str, 
         else:
             skipped_nutrition_goals = True
 
+    restored_supplements = False
+    skipped_supplements = False
+    sup_diff = rec.get("supplementsDiff")
+    if isinstance(sup_diff, dict):
+        if _eq(_g(nxt, "supplements"), sup_diff.get("after", _MISSING)):
+            # Write concrete `{"items": []}` when restoring an originally absent key so whole-key LWW propagates cleanly.
+            nxt["supplements"] = (
+                copy.deepcopy(sup_diff["before"]) if sup_diff.get("before") is not None else {"items": []}
+            )
+            restored_supplements = True
+        else:
+            skipped_supplements = True
+
     saved_rev = rev
-    if restored or restored_weekdays or len(routines) != len(_arr(state.get("routines")) or []) or restored_nutrition_goals:
+    if (
+        restored
+        or restored_weekdays
+        or len(routines) != len(_arr(state.get("routines")) or [])
+        or restored_nutrition_goals
+        or restored_supplements
+    ):
         nxt["_ts"] = stamp_change(state, nxt, time.time() * 1000)
         saved_rev = _put(store, nxt, rev, state.get("_wid"))["_rev"]
         if backup is not None:
@@ -2722,6 +3273,8 @@ def undo_coach_batch(store, backup, folder: Path, *, token_id: str, today: str, 
         "skippedCloneIds": kept,
         "restoredNutritionGoals": restored_nutrition_goals,
         "skippedNutritionGoals": skipped_nutrition_goals,
+        "restoredSupplements": restored_supplements,
+        "skippedSupplements": skipped_supplements,
         "restoredWeekdays": restored_weekdays,
         "skippedWeekdays": skipped_weekdays,
     }

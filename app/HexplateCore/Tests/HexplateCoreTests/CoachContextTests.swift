@@ -86,7 +86,7 @@ final class CoachContextTests: XCTestCase {
         XCTAssertEqual(snap.today, today)
         XCTAssertEqual(snap.timezone, "Asia/Tokyo")
         XCTAssertEqual(snap.scheduleMode, "week")
-        XCTAssertEqual(snap.allowedOps, ["move_day", "skip", "swap_exercise", "set_sets", "add", "set_nutrition_goals", "set_week_schedule"])
+        XCTAssertEqual(snap.allowedOps, ["move_day", "skip", "swap_exercise", "set_sets", "add", "set_nutrition_goals", "set_week_schedule", "set_supplement", "stop_supplement"])
         XCTAssertEqual(snap.nutritionGoalsDigest, CoachContext.nutritionGoalsDigest(root))
         XCTAssertEqual(CoachContext.nutritionGoalsDigest([:]), CoachContext.nutritionGoalsDigest(["nutritionGoals": .object([:])]))
         XCTAssertNotEqual(CoachContext.nutritionGoalsDigest([:]), CoachContext.nutritionGoalsDigest(["nutritionGoals": .object(["kcal": .number(2200)])]))

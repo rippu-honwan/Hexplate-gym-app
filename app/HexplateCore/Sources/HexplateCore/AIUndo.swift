@@ -24,6 +24,18 @@ public struct NutritionGoalsUndoDiff: Codable, Equatable, Sendable {
     }
 }
 
+/// Top-level `supplements` transition recorded at AI Coach Accept time.
+/// `before == nil` represents an originally absent `supplements` key.
+public struct SupplementsUndoDiff: Codable, Equatable, Sendable {
+    public let before: JSONValue?
+    public let after: JSONValue?
+
+    public init(before: JSONValue?, after: JSONValue?) {
+        self.before = before
+        self.after = after
+    }
+}
+
 /// Device-local undo record capturing an accepted AI Coach batch.
 /// Never persisted inside `state.json`; stored locally by the app (Stage 7a).
 public struct AIUndoRecord: Codable, Equatable, Sendable {
@@ -41,12 +53,15 @@ public struct AIUndoRecord: Codable, Equatable, Sendable {
     /// Optional per-weekday `week["0"..."6"]` transitions from `set_week_schedule`
     /// (`after == nil`: the key was deleted for a rest day). Absent in records written before Phase 4.
     public let weekDiff: [String: DayPlanDiff]?
+    /// Optional `supplements` transition if the batch added, updated, split, or stopped supplements.
+    public let supplementsDiff: SupplementsUndoDiff?
 
     public var touchedDates: Set<String> { Set(dayPlanDiffs.keys) }
     public var createdCloneIds: Set<String> { Set(createdClones.keys) }
     public var touchedNutritionGoals: Bool { nutritionGoalsDiff != nil }
     public var touchedWeek: Bool { !(weekDiff ?? [:]).isEmpty }
     public var touchedWeekdays: [Int] { (weekDiff ?? [:]).keys.compactMap { Int($0) }.sorted() }
+    public var touchedSupplements: Bool { supplementsDiff != nil }
 
     public init(
         tokenId: String,
@@ -55,7 +70,8 @@ public struct AIUndoRecord: Codable, Equatable, Sendable {
         dayPlanDiffs: [String: DayPlanDiff],
         createdClones: [String: [String: JSONValue]],
         nutritionGoalsDiff: NutritionGoalsUndoDiff? = nil,
-        weekDiff: [String: DayPlanDiff]? = nil
+        weekDiff: [String: DayPlanDiff]? = nil,
+        supplementsDiff: SupplementsUndoDiff? = nil
     ) {
         self.tokenId = tokenId
         self.acceptedAt = acceptedAt
@@ -64,6 +80,7 @@ public struct AIUndoRecord: Codable, Equatable, Sendable {
         self.createdClones = createdClones
         self.nutritionGoalsDiff = nutritionGoalsDiff
         self.weekDiff = weekDiff
+        self.supplementsDiff = supplementsDiff
     }
 }
 
@@ -88,6 +105,8 @@ public enum AIUndo {
         public let skippedNutritionGoals: Bool
         public let restoredWeekdays: [Int]
         public let skippedWeekdays: [Int]
+        public let restoredSupplements: Bool
+        public let skippedSupplements: Bool
 
         public init(
             status: Status,
@@ -98,7 +117,9 @@ public enum AIUndo {
             restoredNutritionGoals: Bool = false,
             skippedNutritionGoals: Bool = false,
             restoredWeekdays: [Int] = [],
-            skippedWeekdays: [Int] = []
+            skippedWeekdays: [Int] = [],
+            restoredSupplements: Bool = false,
+            skippedSupplements: Bool = false
         ) {
             self.status = status
             self.restoredDates = restoredDates
@@ -109,6 +130,8 @@ public enum AIUndo {
             self.skippedNutritionGoals = skippedNutritionGoals
             self.restoredWeekdays = restoredWeekdays
             self.skippedWeekdays = skippedWeekdays
+            self.restoredSupplements = restoredSupplements
+            self.skippedSupplements = skippedSupplements
         }
     }
 
@@ -230,6 +253,20 @@ public enum AIUndo {
             }
         }
 
+        // Phase 4: restore supplements if its current value still equals the batch's written value.
+        // Write concrete `{"items": []}` when restoring an originally absent key so whole-key LWW
+        // propagates the undo across synced devices.
+        var restoredSupplements = false
+        var skippedSupplements = false
+        if let supDiff = record.supplementsDiff {
+            if s["supplements"] == supDiff.after {
+                s["supplements"] = supDiff.before ?? .object(["items": .array([])])
+                restoredSupplements = true
+            } else {
+                skippedSupplements = true
+            }
+        }
+
         return Outcome(
             status: .available,
             restoredDates: restoredDates,
@@ -239,7 +276,9 @@ public enum AIUndo {
             restoredNutritionGoals: restoredNutritionGoals,
             skippedNutritionGoals: skippedNutritionGoals,
             restoredWeekdays: restoredWeekdays,
-            skippedWeekdays: skippedWeekdays
+            skippedWeekdays: skippedWeekdays,
+            restoredSupplements: restoredSupplements,
+            skippedSupplements: skippedSupplements
         )
     }
 

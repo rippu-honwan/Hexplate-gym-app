@@ -1498,3 +1498,24 @@
 "Based on your current load and recovery metrics:" = "根據你目前的訓練負荷與恢復數據：";
 "For your %@ goal (%lld d/wk):" = "針對你的「%@」目標（每週 %lld 天）：";
 "For your %@ goal:" = "針對你的「%@」目標：";
+
+/* AI-managed daily supplements */
+"Supplements" = "補給品";
+"Daily supplements" = "每日補給品";
+"Counted" = "計入營養";
+"Includes %@." = "已計入 %@。";
+"Tell Hexplate Coach what supplements you take." = "告訴 Hexplate 教練你每日攝取哪些補給品。";
+"Ask Coach to update" = "請教練更新";
+"Proposed supplement changes" = "建議的補給品變更";
+"Update" = "更新";
+"%@/day" = "每日 %@";
+"from %@" = "自 %@ 起";
+"%@ → %@ (from today)" = "%@ → %@（自今日起）";
+"%@/day (from today)" = "每日 %@（自今日起）";
+"from today" = "自今日起";
+"stopped %@" = "於 %@ 停用";
+"Supplement list cannot exceed 30 items." = "補給品紀錄上限為 30 項。";
+"AI supplement adjustment active" = "AI 補給品調整已套用";
+"Daily supplements updated by AI Coach today." = "AI 教練今天已更新每日補給品。";
+"Plan and supplements updated by AI Coach today." = "AI 教練今天已更新課表與補給品。";
+"Supplements were kept because they changed after the AI edit." = "補給品在 AI 調整後曾被修改，因此已保留目前設定。";

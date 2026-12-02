@@ -718,6 +718,7 @@ def test_web_coach_set_week_schedule_propose_apply_undo_and_i5_queue_parity(tmp_
         "weightGoalKg": 75,
         "latestBodyFatPct": 15.5,
         "latestMuscleMassKg": 61,
+        "recentScans": [{"bodyFatPct": 15.5, "daysAgo": 1, "weightKg": 77.5}],
     }
     assert cw.week_digest(base_state) == cw.week_digest({
         "week": {"1": ["r-push"], "3": "r-pull", "5": ["r-push"], "2": []},

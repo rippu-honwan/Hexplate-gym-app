@@ -17,6 +17,7 @@ struct NutritionView: View {
         case goals
         case addScan(day: String?)
         case healthSources
+        case coach
 
         var id: String {
             switch self {
@@ -27,6 +28,7 @@ struct NutritionView: View {
             case .goals: "goals"
             case .addScan(let day): "addScan-\(day ?? "new")"
             case .healthSources: "healthSources"
+            case .coach: "coach"
             }
         }
     }
@@ -43,6 +45,7 @@ struct NutritionView: View {
     @State private var sheet: NutritionSheet?
     @State private var deferWeighIn = false
     @State private var initializedDay = false
+    @State private var supplementsExpanded = false
 
     private var healthEnabled: Bool {
         _ = healthEnabledStorage
@@ -64,6 +67,8 @@ struct NutritionView: View {
         let externalForDay: Nutrition.Macros? = health.externalByDay.map { $0[selectedDay] ?? .zero }
         let dayTotals = Nutrition.dailyTotals(model.root, day: selectedDay, external: externalForDay)
         let dayMeals = Nutrition.meals(model.root, on: selectedDay)
+        let activeSupplements = Supplements.active(model.root, on: selectedDay)
+        let countedMacroSupplements = Supplements.countedMacroItems(model.root, on: selectedDay)
         let externalMeals = health.externalItemsByDay[selectedDay] ?? []
         let series = Nutrition.dailySeries(model.root, period: period, today: model.today, externalByDay: health.externalByDay)
         let scans = BodyData.scanHistory(model.root)
@@ -104,10 +109,64 @@ struct NutritionView: View {
                     macroSummaryRow(title: "Carbs", unit: "g", value: dayTotals.total.carbs, goal: goals.carbs, subtitle: nil, decimals: 0)
                     macroSummaryRow(title: "Fat", unit: "g", value: dayTotals.total.fat, goal: goals.fat, subtitle: nil, decimals: 0)
                 } footer: {
-                    if healthEnabled && health.externalUnavailable {
-                        Text("Health data unavailable. Showing Hexplate meals only.")
-                    } else if let ext = dayTotals.external, ext.isNonZero {
-                        Text("Includes \(Format.number(ext.kcal, decimals: 0)) kcal from Apple Health.")
+                    VStack(alignment: .leading, spacing: 2) {
+                        if dayTotals.supplements.isNonZero && !countedMacroSupplements.isEmpty {
+                            let names = countedMacroSupplements.map(\.name).joined(separator: ", ")
+                            Text("Includes \(names).")
+                        }
+                        if healthEnabled && health.externalUnavailable {
+                            Text("Health data unavailable. Showing Hexplate meals only.")
+                        } else if let ext = dayTotals.external, ext.isNonZero {
+                            Text("Includes \(Format.number(ext.kcal, decimals: 0)) kcal from Apple Health.")
+                        }
+                    }
+                }
+
+                // MARK: Supplements (Low-Emphasis, AI-Managed)
+
+                Section {
+                    if activeSupplements.isEmpty {
+                        Button {
+                            present(.coach)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "sparkles")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                Text("Tell Hexplate Coach what supplements you take.")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        DisclosureGroup(isExpanded: $supplementsExpanded) {
+                            ForEach(activeSupplements) { item in
+                                supplementRow(item, counted: item.countsMacros(on: selectedDay) && item.dailyMacros.isNonZero)
+                            }
+                            Button {
+                                present(.coach)
+                            } label: {
+                                Label("Ask Coach to update", systemImage: "sparkles")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text("Supplements")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 8)
+                                Text("\(activeSupplements.count)")
+                                    .font(.footnote)
+                                    .foregroundStyle(.tertiary)
+                                    .monospacedDigit()
+                            }
+                        }
                     }
                 }
 
@@ -328,6 +387,8 @@ struct NutritionView: View {
                                 }
                             }
                     }
+                case .coach:
+                    CoachSheet()
                 }
             }
             .onAppear {
@@ -449,6 +510,50 @@ struct NutritionView: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func supplementRow(_ item: Supplements.Item, counted: Bool) -> some View {
+        let doseText = Supplements.formatDose(dose: item.dose, unit: item.unit)
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(verbatim: item.name)
+                        .font(.subheadline)
+                        .foregroundStyle(counted ? .primary : .secondary)
+                    if let doseText {
+                        Text(verbatim: "· \(doseText)")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+                if counted {
+                    let m = item.dailyMacros
+                    let parts = [
+                        m.kcal > 0 ? "\(Format.number(m.kcal, decimals: 0)) kcal" : nil,
+                        m.protein > 0 ? "\(Format.number(m.protein, decimals: 0)) g P" : nil,
+                        m.carbs > 0 ? "\(Format.number(m.carbs, decimals: 0)) g C" : nil,
+                        m.fat > 0 ? "\(Format.number(m.fat, decimals: 0)) g F" : nil,
+                    ].compactMap { $0 }
+                    if !parts.isEmpty {
+                        Text(verbatim: parts.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .monospacedDigit()
+                    }
+                }
+            }
+            Spacer(minLength: 6)
+            if counted {
+                Text("Counted")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.secondary.opacity(0.14), in: Capsule())
+            }
+        }
+        .padding(.vertical, 1)
     }
 
     private func mealRow(_ meal: Nutrition.Meal) -> some View {

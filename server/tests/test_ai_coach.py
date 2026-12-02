@@ -69,8 +69,8 @@ def _mock_client(handler):
 # 1. Shared schema & semantic fixtures parity (39 schema + 31 semantic) with Swift CoachOpsTests.
 def test_shared_coach_ops_fixtures_match_swift_parity():
     fixtures = json.loads(SHARED_FIXTURES_PATH.read_text(encoding="utf-8"))
-    assert len(fixtures["schema"]) == 39
-    assert len(fixtures["semantic"]) == 31
+    assert len(fixtures["schema"]) == 46
+    assert len(fixtures["semantic"]) == 44
 
     for case in fixtures["schema"]:
         errs = ai.validate_coach_ops_schema(case["ops"])
@@ -89,6 +89,15 @@ def test_shared_coach_ops_fixtures_match_swift_parity():
         else:
             assert not ok, f"Semantic fixture {case['name']} expected error {expect['error']}, got ok"
             assert code == expect["error"], f"Semantic fixture {case['name']} expected {expect['error']}, got {code}"
+
+    # Supplement sanitizer (ZWJ/Cc/Cf) and canonical digest parity (fractional & integral doses).
+    parity = fixtures["supplementParity"]
+    for case in parity["sanitizeCases"]:
+        assert ai.sanitize_supplement_text(case["input"]) == case["expected"]
+    from hexserver import coach_web
+    for case in parity["digestCases"]:
+        doc = {"supplements": {"items": case["items"]}}
+        assert coach_web.supplements_digest(doc) == case["expectedDigest"], f"Digest mismatch for {case['name']}"
 
 
 # 2. Golden Swift-encoded request sample parity + sample ops verification (R4, BN4).
@@ -185,7 +194,7 @@ def test_coach_response_schema_is_openai_strict_compliant():
             _walk(node["items"], f"{path}.items")
         if "anyOf" in node:
             variants = node["anyOf"]
-            assert isinstance(variants, list) and len(variants) == 7
+            assert isinstance(variants, list) and len(variants) == 9
             seen_types = set()
             for idx, variant in enumerate(variants):
                 _walk(variant, f"{path}.anyOf[{idx}]")
@@ -193,7 +202,17 @@ def test_coach_response_schema_is_openai_strict_compliant():
                 assert t_prop.get("type") == "string"
                 assert isinstance(t_prop.get("enum"), list) and len(t_prop["enum"]) == 1
                 seen_types.add(t_prop["enum"][0])
-            assert seen_types == {"move_day", "skip", "swap_exercise", "set_sets", "add", "set_nutrition_goals", "set_week_schedule"}
+            assert seen_types == {
+                "move_day",
+                "skip",
+                "swap_exercise",
+                "set_sets",
+                "add",
+                "set_nutrition_goals",
+                "set_week_schedule",
+                "set_supplement",
+                "stop_supplement",
+            }
 
     _walk(root)
 

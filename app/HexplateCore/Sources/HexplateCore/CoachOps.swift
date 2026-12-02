@@ -88,6 +88,49 @@ public enum CoachOps {
         }
     }
 
+    public struct SemanticSupplement: Codable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let active: Bool
+        public let startedOn: String
+        public let addedOn: String?
+        public let dose: Double?
+        public let unit: Supplements.Unit?
+        public let kind: Supplements.Kind?
+        public let kcal: Double?
+        public let protein: Double?
+        public let carbs: Double?
+        public let fat: Double?
+
+        public init(
+            id: String,
+            name: String,
+            active: Bool,
+            startedOn: String,
+            addedOn: String? = nil,
+            dose: Double? = nil,
+            unit: Supplements.Unit? = nil,
+            kind: Supplements.Kind? = nil,
+            kcal: Double? = nil,
+            protein: Double? = nil,
+            carbs: Double? = nil,
+            fat: Double? = nil
+        ) {
+            self.id = id
+            self.name = name
+            self.active = active
+            self.startedOn = startedOn
+            self.addedOn = addedOn
+            self.dose = dose
+            self.unit = unit
+            self.kind = kind
+            self.kcal = kcal
+            self.protein = protein
+            self.carbs = carbs
+            self.fat = fat
+        }
+    }
+
     public struct SemanticContext: Codable, Equatable, Sendable {
         public let today: String
         public let mode: String
@@ -95,6 +138,7 @@ public enum CoachOps {
         public let days: [SemanticDay]
         public let routineAliases: [SemanticRoutineAlias]
         public let exerciseAliases: [SemanticExerciseAlias]
+        public let supplements: [SemanticSupplement]?
 
         public init(
             today: String,
@@ -102,7 +146,8 @@ public enum CoachOps {
             rotationOnDate: String?,
             days: [SemanticDay],
             routineAliases: [SemanticRoutineAlias],
-            exerciseAliases: [SemanticExerciseAlias]
+            exerciseAliases: [SemanticExerciseAlias],
+            supplements: [SemanticSupplement]? = nil
         ) {
             self.today = today
             self.mode = mode
@@ -110,6 +155,7 @@ public enum CoachOps {
             self.days = days
             self.routineAliases = routineAliases
             self.exerciseAliases = exerciseAliases
+            self.supplements = supplements
         }
     }
 
@@ -185,6 +231,25 @@ public enum CoachOps {
             clearFutureOverrides: Bool,
             reason: String?
         )
+        case setSupplement(
+            id: String?,
+            name: String,
+            dose: Double?,
+            unit: Supplements.Unit?,
+            kind: Supplements.Kind,
+            kcal: Double?,
+            protein: Double?,
+            carbs: Double?,
+            fat: Double?,
+            startedOn: String?,
+            note: String?,
+            reason: String?
+        )
+        case stopSupplement(
+            id: String,
+            stoppedOn: String?,
+            reason: String?
+        )
 
         public var touchedDates: [String] {
             switch self {
@@ -193,7 +258,7 @@ public enum CoachOps {
             case .swapExercise(let date, _, _, _, _, _, _, _): [date]
             case .setSets(let date, _, _, _, _, _, _): [date]
             case .add(let date, _, _, _, _, _, _): [date]
-            case .setNutritionGoals, .setWeekSchedule: []
+            case .setNutritionGoals, .setWeekSchedule, .setSupplement, .stopSupplement: []
             }
         }
 
@@ -205,7 +270,9 @@ public enum CoachOps {
                  .setSets(_, _, _, _, _, _, let r),
                  .add(_, _, _, _, _, _, let r),
                  .setNutritionGoals(_, _, _, _, _, _, let r),
-                 .setWeekSchedule(_, _, let r):
+                 .setWeekSchedule(_, _, let r),
+                 .setSupplement(_, _, _, _, _, _, _, _, _, _, _, let r),
+                 .stopSupplement(_, _, let r):
                 return r
             }
         }
@@ -239,6 +306,8 @@ public enum CoachOps {
         case invalidNutritionGoals(String)
         case mixedWeekScheduleBatch
         case invalidWeekSchedule(String)
+        case invalidSupplement(String)
+        case supplementCapExceeded
 
         /// Stable machine-readable error code shared across Swift tests and Stage 7b Python fixtures.
         public var code: String {
@@ -270,6 +339,8 @@ public enum CoachOps {
             case .invalidNutritionGoals: "invalid_nutrition_goals"
             case .mixedWeekScheduleBatch: "mixed_week_schedule_batch"
             case .invalidWeekSchedule: "invalid_week_schedule"
+            case .invalidSupplement: "invalid_supplement"
+            case .supplementCapExceeded: "supplement_cap_exceeded"
             }
         }
     }
@@ -419,6 +490,53 @@ public enum CoachOps {
         }
     }
 
+    /// One supplement transition produced by `set_supplement` or `stop_supplement`.
+    public struct SupplementChange: Equatable, Sendable, Identifiable {
+        public enum Action: String, Codable, Equatable, Sendable {
+            case add
+            case update
+            case split
+            case stop
+        }
+
+        public var id: String { "\(action.rawValue)-\(itemId)-\(replacedId ?? "")" }
+        public let action: Action
+        public let itemId: String
+        public let replacedId: String?
+        public let name: String
+        public let before: Supplements.Item?
+        public let after: Supplements.Item
+        public let reason: String?
+
+        public init(
+            action: Action,
+            itemId: String,
+            replacedId: String? = nil,
+            name: String,
+            before: Supplements.Item?,
+            after: Supplements.Item,
+            reason: String? = nil
+        ) {
+            self.action = action
+            self.itemId = itemId
+            self.replacedId = replacedId
+            self.name = name
+            self.before = before
+            self.after = after
+            self.reason = reason
+        }
+    }
+
+    public struct SupplementsDiff: Equatable, Sendable {
+        public let changes: [SupplementChange]
+        public let reasons: [String]
+
+        public init(changes: [SupplementChange], reasons: [String]) {
+            self.changes = changes
+            self.reasons = reasons
+        }
+    }
+
     public struct Preview: Equatable, Sendable {
         public let ops: [Op]
         public let today: String
@@ -434,12 +552,15 @@ public enum CoachOps {
         public var compiledWeek: [String: [String]] = [:]
         /// Future `dayPlan` dates whose overrides are removed (`clearFutureOverrides`).
         public var clearedOverrideDates: [String] = []
+        public var supplementsDiff: SupplementsDiff? = nil
+        public var compiledSupplements: [Supplements.Item]? = nil
         /// Internal expected final state per touched date for post-compile re-verification in `apply`.
         let expectedFinalStates: [String: ExpectedDayState]
 
         public var hasChanges: Bool {
             !compiledDayPlan.isEmpty || compiledNutritionGoals != nil
                 || !compiledWeek.isEmpty || !clearedOverrideDates.isEmpty
+                || compiledSupplements != nil
         }
     }
 
@@ -635,6 +756,90 @@ public enum CoachOps {
                 let reason = try parseOptionalReason(obj["reason"], idx: idx)
                 out.append(.setWeekSchedule(days: days, clearFutureOverrides: clearFuture, reason: reason))
 
+            case "set_supplement":
+                try assertAllowedKeys(
+                    obj,
+                    allowed: [
+                        "type", "id", "name", "dose", "unit", "kind",
+                        "kcal", "protein", "carbs", "fat", "startedOn", "note", "reason",
+                    ],
+                    idx: idx
+                )
+                let id: String? = try obj["id"].map { try requireEntityId($0, field: "id", idx: idx) }
+                guard let rawName = obj["name"]?.stringValue else {
+                    throw ValidationError.invalidSchema("op[\(idx)].name must be a string")
+                }
+                let rawNameLen = rawName.unicodeScalars.count
+                guard rawNameLen >= 1 && rawNameLen <= Supplements.maxNameLength else {
+                    throw ValidationError.invalidSchema(
+                        "op[\(idx)].name length must be 1...\(Supplements.maxNameLength)"
+                    )
+                }
+                let dose: Double?
+                if let rawDose = obj["dose"] {
+                    guard case .number(let d) = rawDose, d.isFinite, d > 0, d <= Supplements.maxDose else {
+                        throw ValidationError.invalidSchema(
+                            "op[\(idx)].dose must be a finite number in (0, \(Supplements.maxDose)]"
+                        )
+                    }
+                    dose = d
+                } else {
+                    dose = nil
+                }
+                let unit: Supplements.Unit?
+                if let rawUnit = obj["unit"] {
+                    guard let s = rawUnit.stringValue, let parsed = Supplements.Unit(rawValue: s) else {
+                        throw ValidationError.invalidSchema("op[\(idx)].unit is invalid")
+                    }
+                    unit = parsed
+                } else {
+                    unit = nil
+                }
+                guard let kindRaw = obj["kind"]?.stringValue, let kind = Supplements.Kind(rawValue: kindRaw) else {
+                    throw ValidationError.invalidSchema("op[\(idx)].kind must be macro, performance, micronutrient, or other")
+                }
+                let kcal = try parseOptionalNumber(obj["kcal"], field: "kcal", min: 0, max: Supplements.maxKcal, idx: idx)
+                let protein = try parseOptionalNumber(obj["protein"], field: "protein", min: 0, max: Supplements.maxMacroGrams, idx: idx)
+                let carbs = try parseOptionalNumber(obj["carbs"], field: "carbs", min: 0, max: Supplements.maxMacroGrams, idx: idx)
+                let fat = try parseOptionalNumber(obj["fat"], field: "fat", min: 0, max: Supplements.maxMacroGrams, idx: idx)
+                let startedOn: String? = try obj["startedOn"].map { try requireISOPattern($0, field: "startedOn", idx: idx) }
+                let note: String?
+                if let rawNoteVal = obj["note"] {
+                    guard let rawNote = rawNoteVal.stringValue else {
+                        throw ValidationError.invalidSchema("op[\(idx)].note must be a string")
+                    }
+                    guard rawNote.unicodeScalars.count <= Supplements.maxNoteLength else {
+                        throw ValidationError.invalidSchema(
+                            "op[\(idx)].note exceeds \(Supplements.maxNoteLength) characters"
+                        )
+                    }
+                    note = rawNote
+                } else {
+                    note = nil
+                }
+                let reason = try parseOptionalReason(obj["reason"], idx: idx)
+                out.append(.setSupplement(
+                    id: id,
+                    name: rawName,
+                    dose: dose,
+                    unit: unit,
+                    kind: kind,
+                    kcal: kcal,
+                    protein: protein,
+                    carbs: carbs,
+                    fat: fat,
+                    startedOn: startedOn,
+                    note: note,
+                    reason: reason
+                ))
+
+            case "stop_supplement":
+                try assertAllowedKeys(obj, allowed: ["type", "id", "stoppedOn", "reason"], idx: idx)
+                let id = try requireEntityId(obj["id"], field: "id", idx: idx)
+                let stoppedOn: String? = try obj["stoppedOn"].map { try requireISOPattern($0, field: "stoppedOn", idx: idx) }
+                let reason = try parseOptionalReason(obj["reason"], idx: idx)
+                out.append(.stopSupplement(id: id, stoppedOn: stoppedOn, reason: reason))
+
             default:
                 throw ValidationError.invalidSchema("op[\(idx)].type '\(type)' is unknown")
             }
@@ -652,6 +857,21 @@ public enum CoachOps {
         var exercises: [(exerciseId: String, mode: String)]
     }
 
+    private struct MutableSemanticSupplement {
+        var id: String
+        var name: String
+        var active: Bool
+        var startedOn: String
+        var addedOn: String?
+        var dose: Double?
+        var unit: Supplements.Unit?
+        var kind: Supplements.Kind?
+        var kcal: Double?
+        var protein: Double?
+        var carbs: Double?
+        var fat: Double?
+    }
+
     /// Runs sequential all-or-nothing semantic validation against a portable `SemanticContext`.
     /// Called directly by `preview` AND by the shared `semantic` fixture test suite.
     public static func validateSemantic(_ ops: [Op], against context: SemanticContext) throws {
@@ -659,7 +879,8 @@ public enum CoachOps {
             throw ValidationError.tooManyOps(count: ops.count)
         }
         guard isValidCalendarISO(context.today),
-              let maxDate = Day.adding(maxWindowDays, to: context.today) else {
+              let maxDate = Day.adding(maxWindowDays, to: context.today),
+              let minStartedDate = Day.adding(-Supplements.maxStartedBackdateDays, to: context.today) else {
             throw ValidationError.invalidDate(context.today)
         }
 
@@ -670,6 +891,24 @@ public enum CoachOps {
 
         let validRoutines = Set(context.routineAliases.map(\.id))
         let exerciseModes = Dictionary(uniqueKeysWithValues: context.exerciseAliases.map { ($0.id, $0.mode) })
+
+        var simSupplements: [MutableSemanticSupplement] = (context.supplements ?? []).map {
+            MutableSemanticSupplement(
+                id: $0.id,
+                name: Supplements.sanitizeText($0.name),
+                active: $0.active,
+                startedOn: $0.startedOn,
+                addedOn: $0.addedOn,
+                dose: $0.dose,
+                unit: $0.unit,
+                kind: $0.kind,
+                kcal: $0.kcal,
+                protein: $0.protein,
+                carbs: $0.carbs,
+                fat: $0.fat
+            )
+        }
+        var syntheticSupCounter = 0
 
         var sim: [String: MutableSemanticDay] = [:]
         for d in context.days {
@@ -920,6 +1159,180 @@ public enum CoachOps {
                         throw ValidationError.unknownRoutine(rid)
                     }
                 }
+
+            case .setSupplement(
+                let id, let rawName, let dose, let unit, let kind,
+                let kcal, let protein, let carbs, let fat, let startedOn, let rawNote, _
+            ):
+                guard let name = Supplements.sanitizeName(rawName) else {
+                    throw ValidationError.invalidSupplement("Supplement name must be 1...\(Supplements.maxNameLength) characters.")
+                }
+                if let rawNote {
+                    let cleaned = Supplements.sanitizeText(rawNote)
+                    guard cleaned.unicodeScalars.count <= Supplements.maxNoteLength else {
+                        throw ValidationError.invalidSupplement("Supplement note exceeds \(Supplements.maxNoteLength) characters.")
+                    }
+                }
+                if let dose, (!dose.isFinite || dose <= 0 || dose > Supplements.maxDose) {
+                    throw ValidationError.invalidSupplement("Dose must be between 0 and \(Int(Supplements.maxDose)).")
+                }
+                if let startedOn {
+                    guard isValidCalendarISO(startedOn) else {
+                        throw ValidationError.invalidDate(startedOn)
+                    }
+                    guard startedOn <= context.today && startedOn >= minStartedDate else {
+                        throw ValidationError.invalidSupplement("startedOn must be within the last \(Supplements.maxStartedBackdateDays) days and not in the future.")
+                    }
+                }
+
+                let lowered = name.lowercased()
+                let hasSuppliedMacro = kcal != nil || protein != nil || carbs != nil || fat != nil
+
+                if let id {
+                    guard let idx = simSupplements.firstIndex(where: { $0.id == id }) else {
+                        throw ValidationError.invalidSupplement("Unknown supplement id '\(id)'.")
+                    }
+                    let existing = simSupplements[idx]
+                    guard existing.active else {
+                        throw ValidationError.invalidSupplement("Supplement '\(id)' is already stopped.")
+                    }
+                    if simSupplements.contains(where: { $0.active && $0.id != id && $0.name.lowercased() == lowered }) {
+                        throw ValidationError.invalidSupplement("An active supplement named '\(name)' already exists.")
+                    }
+                    // On update by id, omitted fields retain their existing values so partial updates
+                    // (e.g. note-only or dose-only) never silently wipe dose or macros.
+                    let effDose = dose ?? existing.dose
+                    let effUnit = unit ?? existing.unit
+                    guard (effDose != nil) == (effUnit != nil) else {
+                        throw ValidationError.invalidSupplement("Dose and unit must be provided together.")
+                    }
+                    let effKcal: Double?
+                    let effProtein: Double?
+                    let effCarbs: Double?
+                    let effFat: Double?
+                    if kind == .macro {
+                        effKcal = kcal ?? existing.kcal
+                        effProtein = protein ?? existing.protein
+                        effCarbs = carbs ?? existing.carbs
+                        effFat = fat ?? existing.fat
+                        if let effKcal, (!effKcal.isFinite || effKcal < 0 || effKcal > Supplements.maxKcal) {
+                            throw ValidationError.invalidSupplement("kcal out of range 0...\(Int(Supplements.maxKcal)).")
+                        }
+                        for (label, val) in [("protein", effProtein), ("carbs", effCarbs), ("fat", effFat)] {
+                            if let val, (!val.isFinite || val < 0 || val > Supplements.maxMacroGrams) {
+                                throw ValidationError.invalidSupplement("\(label) out of range 0...\(Int(Supplements.maxMacroGrams)).")
+                            }
+                        }
+                        let positiveMacro = (effKcal ?? 0) > 0 || (effProtein ?? 0) > 0 || (effCarbs ?? 0) > 0 || (effFat ?? 0) > 0
+                        guard positiveMacro else {
+                            throw ValidationError.invalidSupplement("Macro supplements must include at least one positive macro value.")
+                        }
+                    } else if hasSuppliedMacro {
+                        throw ValidationError.invalidSupplement("Macros are only allowed when kind is 'macro'.")
+                    } else {
+                        effKcal = nil
+                        effProtein = nil
+                        effCarbs = nil
+                        effFat = nil
+                    }
+
+                    let doseOrMacroChanged = existing.dose != effDose
+                        || existing.unit != effUnit
+                        || (existing.kind != nil && existing.kind != kind)
+                        || existing.kcal != effKcal
+                        || existing.protein != effProtein
+                        || existing.carbs != effCarbs
+                        || existing.fat != effFat
+                    if let addedOn = existing.addedOn, addedOn < context.today, doseOrMacroChanged {
+                        guard simSupplements.count < Supplements.maxItems else {
+                            throw ValidationError.supplementCapExceeded
+                        }
+                        simSupplements[idx].active = false
+                        syntheticSupCounter += 1
+                        simSupplements.append(MutableSemanticSupplement(
+                            id: "__split_\(syntheticSupCounter)",
+                            name: name,
+                            active: true,
+                            startedOn: context.today,
+                            addedOn: context.today,
+                            dose: effDose,
+                            unit: effUnit,
+                            kind: kind,
+                            kcal: effKcal,
+                            protein: effProtein,
+                            carbs: effCarbs,
+                            fat: effFat
+                        ))
+                    } else {
+                        simSupplements[idx].name = name
+                        simSupplements[idx].dose = effDose
+                        simSupplements[idx].unit = effUnit
+                        simSupplements[idx].kind = kind
+                        simSupplements[idx].kcal = effKcal
+                        simSupplements[idx].protein = effProtein
+                        simSupplements[idx].carbs = effCarbs
+                        simSupplements[idx].fat = effFat
+                        if let startedOn { simSupplements[idx].startedOn = startedOn }
+                    }
+                } else {
+                    guard (dose != nil) == (unit != nil) else {
+                        throw ValidationError.invalidSupplement("Dose and unit must be provided together.")
+                    }
+                    if kind == .macro {
+                        if let kcal, (!kcal.isFinite || kcal < 0 || kcal > Supplements.maxKcal) {
+                            throw ValidationError.invalidSupplement("kcal out of range 0...\(Int(Supplements.maxKcal)).")
+                        }
+                        for (label, val) in [("protein", protein), ("carbs", carbs), ("fat", fat)] {
+                            if let val, (!val.isFinite || val < 0 || val > Supplements.maxMacroGrams) {
+                                throw ValidationError.invalidSupplement("\(label) out of range 0...\(Int(Supplements.maxMacroGrams)).")
+                            }
+                        }
+                        let positiveMacro = (kcal ?? 0) > 0 || (protein ?? 0) > 0 || (carbs ?? 0) > 0 || (fat ?? 0) > 0
+                        guard positiveMacro else {
+                            throw ValidationError.invalidSupplement("Macro supplements must include at least one positive macro value.")
+                        }
+                    } else if hasSuppliedMacro {
+                        throw ValidationError.invalidSupplement("Macros are only allowed when kind is 'macro'.")
+                    }
+                    if simSupplements.contains(where: { $0.active && $0.name.lowercased() == lowered }) {
+                        throw ValidationError.invalidSupplement("An active supplement named '\(name)' already exists; pass its id to update it.")
+                    }
+                    guard simSupplements.count < Supplements.maxItems else {
+                        throw ValidationError.supplementCapExceeded
+                    }
+                    syntheticSupCounter += 1
+                    simSupplements.append(MutableSemanticSupplement(
+                        id: "__new_\(syntheticSupCounter)",
+                        name: name,
+                        active: true,
+                        startedOn: startedOn ?? context.today,
+                        addedOn: context.today,
+                        dose: dose,
+                        unit: unit,
+                        kind: kind,
+                        kcal: kcal,
+                        protein: protein,
+                        carbs: carbs,
+                        fat: fat
+                    ))
+                }
+
+            case .stopSupplement(let id, let stoppedOn, _):
+                guard let idx = simSupplements.firstIndex(where: { $0.id == id }) else {
+                    throw ValidationError.invalidSupplement("Unknown supplement id '\(id)'.")
+                }
+                let existing = simSupplements[idx]
+                guard existing.active else {
+                    throw ValidationError.invalidSupplement("Supplement '\(id)' is already stopped.")
+                }
+                let stopDate = stoppedOn ?? context.today
+                guard isValidCalendarISO(stopDate) else {
+                    throw ValidationError.invalidDate(stopDate)
+                }
+                guard stopDate <= context.today && stopDate >= existing.startedOn else {
+                    throw ValidationError.invalidSupplement("stoppedOn must be between startedOn (\(existing.startedOn)) and today (\(context.today)).")
+                }
+                simSupplements[idx].active = false
             }
         }
     }
@@ -954,7 +1367,8 @@ public enum CoachOps {
         root: Object,
         today: String,
         catalog: ExerciseCatalog,
-        cloneToken: (Int) -> String = { _ in RoutineOps.newId() }
+        cloneToken: (Int) -> String = { _ in RoutineOps.newId() },
+        supplementId: () -> String = Supplements.makeId
     ) throws -> Preview {
         // 1. Snapshot-anchored day and staleness guards (R2).
         guard snapshot.today == today else {
@@ -980,6 +1394,12 @@ public enum CoachOps {
             if case .setNutritionGoals = $0 { return true }
             return false
         }
+        let touchesSupplements = ops.contains {
+            switch $0 {
+            case .setSupplement, .stopSupplement: return true
+            default: return false
+            }
+        }
 
         var expectedDigests: [String: String] = [:]
         var staleDates: [String] = []
@@ -1003,6 +1423,18 @@ public enum CoachOps {
                 }
             } else {
                 expectedNutritionDigest = liveDigest
+            }
+        }
+        var expectedSupplementsDigest: String? = nil
+        if touchesSupplements {
+            let liveDigest = CoachContext.supplementsDigest(root)
+            if let snapDigest = snapshot.supplementsDigest {
+                expectedSupplementsDigest = snapDigest
+                if liveDigest != snapDigest {
+                    staleDates.append(CoachContext.supplementsDigestKey)
+                }
+            } else {
+                expectedSupplementsDigest = liveDigest
             }
         }
         if !staleDates.isEmpty {
@@ -1064,9 +1496,25 @@ public enum CoachOps {
             }
         }
 
-        // 3. Apply ops sequentially against root-level exercise slots and nutrition goals.
+        // 3. Apply ops sequentially against root-level exercise slots, nutrition goals, and supplements.
         var simNutritionGoals = Nutrition.goals(root)
         var nutritionReasons: [String] = []
+        let initialSupplements = Supplements.items(root)
+        var simSupplements = Supplements.pruneStopped(initialSupplements, relativeTo: today)
+        var existingSupIds = Set(initialSupplements.map(\.id))
+        var supplementChanges: [SupplementChange] = []
+        var supplementReasons: [String] = []
+        func nextSupplementId() -> String {
+            for _ in 0..<128 {
+                let candidate = supplementId()
+                if !candidate.isEmpty && existingSupIds.insert(candidate).inserted {
+                    return candidate
+                }
+            }
+            let fallback = Supplements.makeId()
+            existingSupIds.insert(fallback)
+            return fallback
+        }
         for op in ops {
             switch op {
             case .setWeekSchedule:
@@ -1292,6 +1740,170 @@ public enum CoachOps {
                     simNutritionGoals.protein = nil
                 }
                 if let reason, !reason.isEmpty { nutritionReasons.append(reason) }
+
+            case .setSupplement(
+                let id, let rawName, let dose, let unit, let kind,
+                let kcal, let protein, let carbs, let fat, let startedOn, let rawNote, let reason
+            ):
+                guard let name = Supplements.sanitizeName(rawName) else {
+                    throw ValidationError.invalidSupplement("Supplement name must be 1...\(Supplements.maxNameLength) characters.")
+                }
+                let lowered = name.lowercased()
+                if let id {
+                    guard let idx = simSupplements.firstIndex(where: { $0.id == id }) else {
+                        throw ValidationError.invalidSupplement("Unknown supplement id '\(id)'.")
+                    }
+                    let existing = simSupplements[idx]
+                    guard existing.stoppedOn == nil else {
+                        throw ValidationError.invalidSupplement("Supplement '\(id)' is already stopped.")
+                    }
+                    if simSupplements.contains(where: { $0.stoppedOn == nil && $0.id != id && $0.name.lowercased() == lowered }) {
+                        throw ValidationError.invalidSupplement("An active supplement named '\(name)' already exists.")
+                    }
+                    // Omitted optional fields preserve existing values on update by id.
+                    let effDose = dose ?? existing.dose
+                    let effUnit = unit ?? existing.unit
+                    guard (effDose != nil) == (effUnit != nil) else {
+                        throw ValidationError.invalidSupplement("Dose and unit must be provided together.")
+                    }
+                    let effKcal: Double? = kind == .macro ? (kcal ?? existing.kcal) : nil
+                    let effProtein: Double? = kind == .macro ? (protein ?? existing.protein) : nil
+                    let effCarbs: Double? = kind == .macro ? (carbs ?? existing.carbs) : nil
+                    let effFat: Double? = kind == .macro ? (fat ?? existing.fat) : nil
+                    if kind == .macro {
+                        let positiveMacro = (effKcal ?? 0) > 0 || (effProtein ?? 0) > 0 || (effCarbs ?? 0) > 0 || (effFat ?? 0) > 0
+                        guard positiveMacro else {
+                            throw ValidationError.invalidSupplement("Macro supplements must include at least one positive macro value.")
+                        }
+                    }
+                    let effNote = rawNote != nil ? Supplements.sanitizeNote(rawNote) : existing.note
+                    let doseOrMacroChanged = existing.dose != effDose
+                        || existing.unit != effUnit
+                        || existing.kind != kind
+                        || existing.kcal != effKcal
+                        || existing.protein != effProtein
+                        || existing.carbs != effCarbs
+                        || existing.fat != effFat
+                    if doseOrMacroChanged && existing.addedOn < today {
+                        guard simSupplements.count < Supplements.maxItems else {
+                            throw ValidationError.supplementCapExceeded
+                        }
+                        simSupplements[idx].stoppedOn = today
+                        let newId = nextSupplementId()
+                        let newItem = Supplements.Item(
+                            id: newId,
+                            name: name,
+                            dose: effDose,
+                            unit: effUnit,
+                            kind: kind,
+                            kcal: effKcal,
+                            protein: effProtein,
+                            carbs: effCarbs,
+                            fat: effFat,
+                            startedOn: today,
+                            addedOn: today,
+                            stoppedOn: nil,
+                            note: effNote
+                        )
+                        simSupplements.append(newItem)
+                        supplementChanges.append(SupplementChange(
+                            action: .split,
+                            itemId: newId,
+                            replacedId: existing.id,
+                            name: name,
+                            before: existing,
+                            after: newItem,
+                            reason: reason
+                        ))
+                    } else {
+                        let updated = Supplements.Item(
+                            id: existing.id,
+                            name: name,
+                            dose: effDose,
+                            unit: effUnit,
+                            kind: kind,
+                            kcal: effKcal,
+                            protein: effProtein,
+                            carbs: effCarbs,
+                            fat: effFat,
+                            startedOn: startedOn ?? existing.startedOn,
+                            addedOn: existing.addedOn,
+                            stoppedOn: nil,
+                            note: effNote
+                        )
+                        if updated != existing {
+                            simSupplements[idx] = updated
+                            supplementChanges.append(SupplementChange(
+                                action: .update,
+                                itemId: existing.id,
+                                replacedId: nil,
+                                name: name,
+                                before: existing,
+                                after: updated,
+                                reason: reason
+                            ))
+                        }
+                    }
+                } else {
+                    let note = Supplements.sanitizeNote(rawNote)
+                    if simSupplements.contains(where: { $0.stoppedOn == nil && $0.name.lowercased() == lowered }) {
+                        throw ValidationError.invalidSupplement("An active supplement named '\(name)' already exists; pass its id to update it.")
+                    }
+                    guard simSupplements.count < Supplements.maxItems else {
+                        throw ValidationError.supplementCapExceeded
+                    }
+                    let newId = nextSupplementId()
+                    let newItem = Supplements.Item(
+                        id: newId,
+                        name: name,
+                        dose: dose,
+                        unit: unit,
+                        kind: kind,
+                        kcal: kind == .macro ? kcal : nil,
+                        protein: kind == .macro ? protein : nil,
+                        carbs: kind == .macro ? carbs : nil,
+                        fat: kind == .macro ? fat : nil,
+                        startedOn: startedOn ?? today,
+                        addedOn: today,
+                        stoppedOn: nil,
+                        note: note
+                    )
+                    simSupplements.append(newItem)
+                    supplementChanges.append(SupplementChange(
+                        action: .add,
+                        itemId: newId,
+                        replacedId: nil,
+                        name: name,
+                        before: nil,
+                        after: newItem,
+                        reason: reason
+                    ))
+                }
+                if let reason, !reason.isEmpty { supplementReasons.append(reason) }
+
+            case .stopSupplement(let id, let stoppedOn, let reason):
+                guard let idx = simSupplements.firstIndex(where: { $0.id == id }) else {
+                    throw ValidationError.invalidSupplement("Unknown supplement id '\(id)'.")
+                }
+                let existing = simSupplements[idx]
+                guard existing.stoppedOn == nil else {
+                    throw ValidationError.invalidSupplement("Supplement '\(id)' is already stopped.")
+                }
+                let stopDate = stoppedOn ?? today
+                guard stopDate <= today && stopDate >= existing.startedOn else {
+                    throw ValidationError.invalidSupplement("stoppedOn must be between startedOn (\(existing.startedOn)) and today (\(today)).")
+                }
+                simSupplements[idx].stoppedOn = stopDate
+                supplementChanges.append(SupplementChange(
+                    action: .stop,
+                    itemId: existing.id,
+                    replacedId: nil,
+                    name: existing.name,
+                    before: existing,
+                    after: simSupplements[idx],
+                    reason: reason
+                ))
+                if let reason, !reason.isEmpty { supplementReasons.append(reason) }
             }
         }
 
@@ -1402,6 +2014,16 @@ public enum CoachOps {
             }
         }
 
+        var compiledSupplements: [Supplements.Item]? = nil
+        var supplementsDiff: SupplementsDiff? = nil
+        if touchesSupplements && !supplementChanges.isEmpty {
+            compiledSupplements = Supplements.pruneStopped(simSupplements, relativeTo: today)
+            supplementsDiff = SupplementsDiff(changes: supplementChanges, reasons: supplementReasons)
+            if let expectedSupplementsDigest {
+                effectiveExpectedDigests[CoachContext.supplementsDigestKey] = expectedSupplementsDigest
+            }
+        }
+
         // 5. 15-day post-compile verification (R6).
         if !compiledDayPlan.isEmpty {
             try verifyPostCompile(
@@ -1423,6 +2045,8 @@ public enum CoachOps {
             createdClones: createdClones,
             nutritionGoalsDiff: nutritionGoalsDiff,
             compiledNutritionGoals: compiledNutritionGoals,
+            supplementsDiff: supplementsDiff,
+            compiledSupplements: compiledSupplements,
             expectedFinalStates: expectedFinalStates
         )
     }
@@ -1481,6 +2105,12 @@ public enum CoachOps {
                 staleDates.append(CoachContext.nutritionGoalsDigestKey)
             }
         }
+        if preview.compiledSupplements != nil {
+            let liveSupplementsDigest = CoachContext.supplementsDigest(root)
+            if liveSupplementsDigest != preview.expectedDigests[CoachContext.supplementsDigestKey] {
+                staleDates.append(CoachContext.supplementsDigestKey)
+            }
+        }
         if !staleDates.isEmpty {
             throw ValidationError.stalePlan(changedDates: staleDates)
         }
@@ -1525,6 +2155,14 @@ public enum CoachOps {
             nutritionGoalsDiff = NutritionGoalsUndoDiff(before: beforeRaw, after: afterRaw)
         }
 
+        var supplementsUndoDiff: SupplementsUndoDiff? = nil
+        if let nextSupplements = preview.compiledSupplements {
+            let beforeRaw = root["supplements"]
+            root["supplements"] = Supplements.encoded(nextSupplements)
+            let afterRaw = root["supplements"]
+            supplementsUndoDiff = SupplementsUndoDiff(before: beforeRaw, after: afterRaw)
+        }
+
         appliedTokens[acceptToken] = currentToday
 
         let strippedClones = preview.createdClones.mapValues { AIUndo.strippedMeta($0) }
@@ -1534,7 +2172,8 @@ public enum CoachOps {
             acceptedDay: currentToday,
             dayPlanDiffs: dayPlanDiffs,
             createdClones: strippedClones,
-            nutritionGoalsDiff: nutritionGoalsDiff
+            nutritionGoalsDiff: nutritionGoalsDiff,
+            supplementsDiff: supplementsUndoDiff
         )
     }
 

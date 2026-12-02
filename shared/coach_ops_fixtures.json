@@ -308,6 +308,108 @@
         { "type": "set_week_schedule", "days": [{ "weekday": 1, "routineIds": [] }], "clearFutureOverrides": "yes" }
       ],
       "expect": "invalid"
+    },
+    {
+      "name": "set_supplement_valid_macro_and_non_macro",
+      "ops": [
+        {
+          "type": "set_supplement",
+          "name": "Whey Isolate",
+          "dose": 2.5,
+          "unit": "scoop",
+          "kind": "macro",
+          "kcal": 120,
+          "protein": 24.5,
+          "carbs": 3,
+          "fat": 1.5,
+          "startedOn": "2026-11-20",
+          "note": "Post-workout",
+          "reason": "Track daily whey shake"
+        },
+        {
+          "type": "set_supplement",
+          "name": "Creatine monohydrate",
+          "dose": 5,
+          "unit": "g",
+          "kind": "performance",
+          "startedOn": "2026-11-15"
+        }
+      ],
+      "expect": "valid"
+    },
+    {
+      "name": "stop_supplement_valid",
+      "ops": [
+        {
+          "type": "stop_supplement",
+          "id": "sup-00000001",
+          "stoppedOn": "2026-11-26",
+          "reason": "Stopped taking creatine"
+        }
+      ],
+      "expect": "valid"
+    },
+    {
+      "name": "set_supplement_unknown_added_on_rejected",
+      "ops": [
+        {
+          "type": "set_supplement",
+          "name": "Creatine",
+          "dose": 5,
+          "unit": "g",
+          "kind": "performance",
+          "addedOn": "2026-11-26"
+        }
+      ],
+      "expect": "invalid"
+    },
+    {
+      "name": "set_supplement_zero_dose_invalid",
+      "ops": [
+        {
+          "type": "set_supplement",
+          "name": "Creatine",
+          "dose": 0,
+          "unit": "g",
+          "kind": "performance"
+        }
+      ],
+      "expect": "invalid"
+    },
+    {
+      "name": "set_supplement_bad_unit_invalid",
+      "ops": [
+        {
+          "type": "set_supplement",
+          "name": "Creatine",
+          "dose": 5,
+          "unit": "oz",
+          "kind": "performance"
+        }
+      ],
+      "expect": "invalid"
+    },
+    {
+      "name": "set_supplement_bad_kind_invalid",
+      "ops": [
+        {
+          "type": "set_supplement",
+          "name": "Creatine",
+          "kind": "prescription"
+        }
+      ],
+      "expect": "invalid"
+    },
+    {
+      "name": "set_supplement_empty_name_invalid",
+      "ops": [
+        {
+          "type": "set_supplement",
+          "name": "",
+          "kind": "other"
+        }
+      ],
+      "expect": "invalid"
     }
   ],
   "semantic": [
@@ -882,6 +984,272 @@
         }
       ],
       "expect": { "error": "unknown_routine" }
+    },
+    {
+      "name": "supplement_add_and_switch_in_batch_valid",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": [
+          { "id": "sup-00000001", "name": "Whey Concentrate", "active": true, "startedOn": "2026-11-01", "addedOn": "2026-11-01", "dose": 30, "unit": "g", "kind": "macro", "kcal": 120, "protein": 24 }
+        ]
+      },
+      "ops": [
+        { "type": "stop_supplement", "id": "sup-00000001", "reason": "Switching protein" },
+        { "type": "set_supplement", "name": "Whey Concentrate", "dose": 35, "unit": "g", "kind": "macro", "kcal": 140, "protein": 28, "reason": "New brand" }
+      ],
+      "expect": { "ok": true }
+    },
+    {
+      "name": "supplement_duplicate_active_name_in_batch_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": []
+      },
+      "ops": [
+        { "type": "set_supplement", "name": "Creatine", "dose": 5, "unit": "g", "kind": "performance" },
+        { "type": "set_supplement", "name": "creatine", "dose": 3, "unit": "g", "kind": "performance" }
+      ],
+      "expect": { "error": "invalid_supplement" }
+    },
+    {
+      "name": "supplement_duplicate_existing_active_name_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": [
+          { "id": "sup-00000001", "name": "Creatine Monohydrate", "active": true, "startedOn": "2026-11-10" }
+        ]
+      },
+      "ops": [
+        { "type": "set_supplement", "name": "creatine monohydrate", "dose": 5, "unit": "g", "kind": "performance" }
+      ],
+      "expect": { "error": "invalid_supplement" }
+    },
+    {
+      "name": "supplement_update_stopped_id_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": [
+          { "id": "sup-00000001", "name": "Creatine", "active": false, "startedOn": "2026-10-01" }
+        ]
+      },
+      "ops": [
+        { "type": "set_supplement", "id": "sup-00000001", "name": "Creatine", "dose": 5, "unit": "g", "kind": "performance" }
+      ],
+      "expect": { "error": "invalid_supplement" }
+    },
+    {
+      "name": "supplement_stop_already_stopped_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": [
+          { "id": "sup-00000001", "name": "Creatine", "active": false, "startedOn": "2026-10-01" }
+        ]
+      },
+      "ops": [
+        { "type": "stop_supplement", "id": "sup-00000001" }
+      ],
+      "expect": { "error": "invalid_supplement" }
+    },
+    {
+      "name": "supplement_stop_unknown_id_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": []
+      },
+      "ops": [
+        { "type": "stop_supplement", "id": "sup-99999999" }
+      ],
+      "expect": { "error": "invalid_supplement" }
+    },
+    {
+      "name": "supplement_macros_on_non_macro_kind_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": []
+      },
+      "ops": [
+        { "type": "set_supplement", "name": "Creatine", "dose": 5, "unit": "g", "kind": "performance", "protein": 5 }
+      ],
+      "expect": { "error": "invalid_supplement" }
+    },
+    {
+      "name": "supplement_macro_kind_without_positive_macros_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": []
+      },
+      "ops": [
+        { "type": "set_supplement", "name": "Whey", "dose": 30, "unit": "g", "kind": "macro" }
+      ],
+      "expect": { "error": "invalid_supplement" }
+    },
+    {
+      "name": "supplement_unpaired_dose_unit_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": []
+      },
+      "ops": [
+        { "type": "set_supplement", "name": "Creatine", "dose": 5, "kind": "performance" }
+      ],
+      "expect": { "error": "invalid_supplement" }
+    },
+    {
+      "name": "supplement_control_only_name_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": []
+      },
+      "ops": [
+        { "type": "set_supplement", "name": " \n\u0007\u200d\t ", "kind": "other" }
+      ],
+      "expect": { "error": "invalid_supplement" }
+    },
+    {
+      "name": "supplement_zwj_name_valid",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": []
+      },
+      "ops": [
+        { "type": "set_supplement", "name": "Vitamin\u200d D3", "dose": 2000, "unit": "IU", "kind": "micronutrient" }
+      ],
+      "expect": { "ok": true }
+    },
+    {
+      "name": "supplement_partial_note_only_update_valid",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": [
+          { "id": "sup-00000001", "name": "Creatine", "active": true, "startedOn": "2026-11-10", "addedOn": "2026-11-10", "dose": 5, "unit": "g", "kind": "performance" }
+        ]
+      },
+      "ops": [
+        { "type": "set_supplement", "id": "sup-00000001", "name": "Creatine", "kind": "performance", "note": "With breakfast" }
+      ],
+      "expect": { "ok": true }
+    },
+    {
+      "name": "supplement_partial_macro_dose_only_update_valid",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": [
+          { "id": "sup-00000002", "name": "Whey Isolate", "active": true, "startedOn": "2026-11-10", "addedOn": "2026-11-10", "dose": 30, "unit": "g", "kind": "macro", "kcal": 120, "protein": 25 }
+        ]
+      },
+      "ops": [
+        { "type": "set_supplement", "id": "sup-00000002", "name": "Whey Isolate", "dose": 40, "unit": "g", "kind": "macro" }
+      ],
+      "expect": { "ok": true }
     }
-  ]
+  ],
+  "supplementParity": {
+    "sanitizeCases": [
+      { "input": "  Whey\u200d\u0007\n  Protein\tIsolate  ", "expected": "Whey Protein Isolate" },
+      { "input": "Vitamin\u200d D3", "expected": "Vitamin D3" },
+      { "input": "a\u001cb\u001fc", "expected": "abc" },
+      { "input": " \r\n\t\u0000\u200b\u200d ", "expected": "" }
+    ],
+    "digestCases": [
+      {
+        "name": "empty_items",
+        "items": [],
+        "expectedDigest": "4f53cda18c2baa0c"
+      },
+      {
+        "name": "fractional_and_integral_doses",
+        "items": [
+          {
+            "id": "sup-00000002",
+            "name": "Whey Isolate",
+            "dose": 2.5,
+            "unit": "scoop",
+            "kind": "macro",
+            "kcal": 120.0,
+            "protein": 24.5,
+            "carbs": 3.0,
+            "fat": 1.5,
+            "startedOn": "2026-11-10",
+            "addedOn": "2026-11-26",
+            "note": "Post-workout"
+          },
+          {
+            "id": "sup-00000001",
+            "name": "Creatine monohydrate",
+            "dose": 5.0,
+            "unit": "g",
+            "kind": "performance",
+            "startedOn": "2026-11-15",
+            "addedOn": "2026-11-15"
+          }
+        ],
+        "expectedDigest": "3595217eed8f93f4"
+      }
+    ]
+  }
 }

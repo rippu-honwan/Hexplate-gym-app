@@ -10,6 +10,7 @@ import {
   Info,
   Lock,
   MessageSquarePlus,
+  Pill,
   RotateCcw,
   Send,
   Settings,
@@ -421,6 +422,7 @@ export function CoachView({
                     ...(undo.touchedWeek ? [t('Weekly schedule')] : []),
                     ...undo.touchedDates.map((d) => shortDate(d, lang)),
                     ...(undo.touchedNutritionGoals ? [t('Daily nutrition goals')] : []),
+                    ...(undo.touchedSupplements ? [t('Daily supplements')] : []),
                   ].join(' · ')
                 : t('Undo unavailable because a touched day is today or already has a logged workout.')}
             </p>
@@ -665,15 +667,21 @@ export function CoachView({
                       >
                         <div className="flex items-center justify-between gap-2">
                           <p className="text-[13px] font-semibold">
-                            {propState.data.weekScheduleDiff &&
-                            (propState.data.weekScheduleDiff.days.length > 0 ||
-                              propState.data.weekScheduleDiff.clearedOverrideDates.length > 0)
-                              ? t('Proposed Weekly Schedule Changes')
-                              : propState.data.dayDiffs.length > 0 && propState.data.nutritionGoalsDiff
-                                ? t('Proposed Changes')
-                                : propState.data.nutritionGoalsDiff
-                                  ? t('Proposed Nutrition Goal Changes')
-                                  : t('Proposed Plan Changes')}
+                            {(() => {
+                              const hasWeek = Boolean(
+                                propState.data.weekScheduleDiff &&
+                                  (propState.data.weekScheduleDiff.days.length > 0 ||
+                                    propState.data.weekScheduleDiff.clearedOverrideDates.length > 0),
+                              )
+                              const hasDays = propState.data.dayDiffs.length > 0
+                              const hasNutrition = Boolean(propState.data.nutritionGoalsDiff)
+                              const hasSupps = Boolean(propState.data.supplementsDiff?.changes.length)
+                              if (hasWeek) return t('Proposed Weekly Schedule Changes')
+                              if (hasSupps && !hasDays && !hasNutrition) return t('Proposed Supplement Changes')
+                              if (hasNutrition && !hasDays && !hasSupps) return t('Proposed Nutrition Goal Changes')
+                              if (hasDays && !hasNutrition && !hasSupps) return t('Proposed Plan Changes')
+                              return t('Proposed Changes')
+                            })()}
                           </p>
                           {effectiveStatus === 'pending' && (
                             <span className="text-[11.5px] text-muted-foreground">
@@ -878,6 +886,106 @@ export function CoachView({
                             </div>
                           )
                         })()}
+
+                        {propState.data.supplementsDiff &&
+                          propState.data.supplementsDiff.changes.length > 0 && (() => {
+                            const supDiff = propState.data.supplementsDiff
+                            const fmtDose = (item?: { dose?: number; unit?: string }) => {
+                              if (!item || item.dose === undefined || !item.unit) return null
+                              const n = Number.isInteger(item.dose)
+                                ? String(item.dose)
+                                : String(Number(item.dose.toFixed(2)))
+                              return `${n} ${item.unit}`
+                            }
+                            const fmtMacros = (item: {
+                              kind: string
+                              kcal?: number
+                              protein?: number
+                              carbs?: number
+                              fat?: number
+                            }) => {
+                              if (item.kind !== 'macro') return null
+                              const parts = [
+                                item.kcal && item.kcal > 0 ? `${fmtInt(item.kcal)} kcal` : null,
+                                item.protein && item.protein > 0 ? `${fmtInt(item.protein)} g P` : null,
+                                item.carbs && item.carbs > 0 ? `${fmtInt(item.carbs)} g C` : null,
+                                item.fat && item.fat > 0 ? `${fmtInt(item.fat)} g F` : null,
+                              ].filter(Boolean)
+                              return parts.length > 0 ? parts.join(' · ') : null
+                            }
+                            return (
+                              <div className="flex flex-col gap-2 rounded-xl border border-primary/25 bg-primary/[0.03] p-3">
+                                <div className="flex items-center gap-1.5 text-[13px] font-semibold">
+                                  <Pill className="size-3.5 text-primary" aria-hidden />
+                                  <span>{t('Daily supplements')}</span>
+                                </div>
+                                <div className="flex flex-col gap-1.5">
+                                  {supDiff.changes.map((chg) => {
+                                    const beforeDose = fmtDose(chg.before)
+                                    const afterDose = fmtDose(chg.after)
+                                    const macros = fmtMacros(chg.after)
+                                    let detail: string | null = null
+                                    if (chg.action === 'add') {
+                                      const bits = [
+                                        afterDose ? `${afterDose}/day` : null,
+                                        macros,
+                                        chg.after.startedOn !== propState.data.summary.today
+                                          ? `${t('From')} ${chg.after.startedOn}`
+                                          : null,
+                                      ].filter(Boolean)
+                                      detail = bits.join(' · ') || null
+                                    } else if (chg.action === 'split') {
+                                      const dosePart =
+                                        beforeDose && afterDose && beforeDose !== afterDose
+                                          ? `${beforeDose} → ${afterDose} (${t('from today')})`
+                                          : afterDose
+                                            ? `${afterDose}/day (${t('from today')})`
+                                            : t('from today')
+                                      detail = [dosePart, macros].filter(Boolean).join(' · ')
+                                    } else if (chg.action === 'update') {
+                                      const dosePart =
+                                        beforeDose && afterDose && beforeDose !== afterDose
+                                          ? `${beforeDose} → ${afterDose}`
+                                          : afterDose
+                                            ? `${afterDose}/day`
+                                            : null
+                                      detail = [dosePart, macros].filter(Boolean).join(' · ') || null
+                                    } else {
+                                      detail =
+                                        chg.after.stoppedOn && chg.after.stoppedOn !== propState.data.summary.today
+                                          ? `${t('Stopped')} ${chg.after.stoppedOn}`
+                                          : t('from today')
+                                    }
+                                    const badgeLabel =
+                                      chg.action === 'add'
+                                        ? t('Add')
+                                        : chg.action === 'stop'
+                                          ? t('Stop')
+                                          : t('Update')
+                                    return (
+                                      <div
+                                        key={`${chg.action}-${chg.itemId}-${chg.replacedId ?? ''}`}
+                                        className="flex flex-col gap-0.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-[12.5px]"
+                                      >
+                                        <div className="flex items-center gap-2">
+                                          <Badge variant="outline" className="px-1.5 py-0 text-[10.5px]">
+                                            {badgeLabel}
+                                          </Badge>
+                                          <span className="font-medium text-foreground">{chg.name}</span>
+                                        </div>
+                                        {detail && (
+                                          <span className="text-[11.5px] text-muted-foreground">{detail}</span>
+                                        )}
+                                        {chg.reason && (
+                                          <span className="text-[11.5px] text-muted-foreground">{chg.reason}</span>
+                                        )}
+                                      </div>
+                                    )
+                                  })}
+                                </div>
+                              </div>
+                            )
+                          })()}
 
                         {propState.error && (
                           <p className="text-[12.5px] text-destructive">{propState.error}</p>

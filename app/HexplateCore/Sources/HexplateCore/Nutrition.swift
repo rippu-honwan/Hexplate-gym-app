@@ -241,14 +241,32 @@ public enum Nutrition {
     public struct DailyTotals: Identifiable, Equatable, Sendable {
         public let day: String
         public let hexplate: Macros
+        /// Active daily macro-bearing supplements counted on `day` (`day >= max(startedOn, addedOn)`).
+        public let supplements: Macros
         /// Live external HealthKit totals for this day; `nil` when Health is off, locked, or unavailable.
         public let external: Macros?
         public let mealCount: Int
         /// Contiguous calendar-day segment index so Swift Charts `LineMark` breaks across missing days.
         public let run: Int
 
+        public init(
+            day: String,
+            hexplate: Macros,
+            supplements: Macros = .zero,
+            external: Macros?,
+            mealCount: Int,
+            run: Int
+        ) {
+            self.day = day
+            self.hexplate = hexplate
+            self.supplements = supplements
+            self.external = external
+            self.mealCount = mealCount
+            self.run = run
+        }
+
         public var id: String { day }
-        public var total: Macros { hexplate + (external ?? .zero) }
+        public var total: Macros { hexplate + supplements + (external ?? .zero) }
     }
 
     // MARK: - HealthKit Meal-Sync Model (Pure Planning)
@@ -622,12 +640,14 @@ public enum Nutrition {
     public static func dailyTotals(_ s: Object, day: String, external: Macros? = nil) -> DailyTotals {
         let dayMeals = meals(s, on: day)
         let hex = sum(dayMeals)
-        return DailyTotals(day: day, hexplate: hex, external: external, mealCount: dayMeals.count, run: 0)
+        let supp = Supplements.macros(s, on: day)
+        return DailyTotals(day: day, hexplate: hex, supplements: supp, external: external, mealCount: dayMeals.count, run: 0)
     }
 
     /// Chronological daily totals across `period` ending on `today`. Includes only days with at least
     /// one Hexplate meal or non-zero external HealthKit total, assigning contiguous-day `run` IDs so
-    /// Swift Charts `LineMark` leaves honest gaps over unlogged days.
+    /// Swift Charts `LineMark` leaves honest gaps over unlogged days. Active macro supplements are
+    /// added only to those included days.
     public static func dailySeries(
         _ s: Object,
         period: Period,
@@ -652,7 +672,8 @@ public enum Nutrition {
             }
             let dayMeals = grouped[day] ?? []
             let ext: Macros? = externalByDay.map { $0[day] ?? .zero }
-            out.append(DailyTotals(day: day, hexplate: sum(dayMeals), external: ext, mealCount: dayMeals.count, run: run))
+            let supp = Supplements.macros(s, on: day)
+            out.append(DailyTotals(day: day, hexplate: sum(dayMeals), supplements: supp, external: ext, mealCount: dayMeals.count, run: run))
             prevDay = day
         }
         return out

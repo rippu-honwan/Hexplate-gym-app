@@ -14,7 +14,9 @@
       { "$ref": "#/$defs/set_sets" },
       { "$ref": "#/$defs/add" },
       { "$ref": "#/$defs/set_nutrition_goals" },
-      { "$ref": "#/$defs/set_week_schedule" }
+      { "$ref": "#/$defs/set_week_schedule" },
+      { "$ref": "#/$defs/set_supplement" },
+      { "$ref": "#/$defs/stop_supplement" }
     ]
   },
   "$defs": {
@@ -169,6 +171,45 @@
           "items": { "$ref": "#/$defs/weekScheduleDay" }
         },
         "clearFutureOverrides": { "type": "boolean" },
+        "reason": { "$ref": "#/$defs/reason" }
+      }
+    },
+    "supplementKind": {
+      "type": "string",
+      "enum": ["macro", "performance", "micronutrient", "other"]
+    },
+    "supplementUnit": {
+      "type": "string",
+      "enum": ["g", "mg", "mcg", "IU", "ml", "capsule", "tablet", "scoop"]
+    },
+    "set_supplement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "name", "kind"],
+      "properties": {
+        "type": { "const": "set_supplement" },
+        "id": { "$ref": "#/$defs/entityId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "dose": { "type": "number", "exclusiveMinimum": 0, "maximum": 10000 },
+        "unit": { "$ref": "#/$defs/supplementUnit" },
+        "kind": { "$ref": "#/$defs/supplementKind" },
+        "kcal": { "type": "number", "minimum": 0, "maximum": 2000 },
+        "protein": { "type": "number", "minimum": 0, "maximum": 300 },
+        "carbs": { "type": "number", "minimum": 0, "maximum": 300 },
+        "fat": { "type": "number", "minimum": 0, "maximum": 300 },
+        "startedOn": { "$ref": "#/$defs/isoDate" },
+        "note": { "type": "string", "maxLength": 160 },
+        "reason": { "$ref": "#/$defs/reason" }
+      }
+    },
+    "stop_supplement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id"],
+      "properties": {
+        "type": { "const": "stop_supplement" },
+        "id": { "$ref": "#/$defs/entityId" },
+        "stoppedOn": { "$ref": "#/$defs/isoDate" },
         "reason": { "$ref": "#/$defs/reason" }
       }
     }
