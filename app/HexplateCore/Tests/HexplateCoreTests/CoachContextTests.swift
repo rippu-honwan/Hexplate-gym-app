@@ -352,5 +352,32 @@ final class CoachContextTests: XCTestCase {
         let text = try XCTUnwrap(String(data: encoded, encoding: .utf8))
         XCTAssertLessThan(encoded.count, 28_000)
         XCTAssertFalse(text.contains("Private note must never leak"))
+        XCTAssertNil(snap.coachProfile)
+        XCTAssertFalse(text.contains("\"coachProfile\""))
+
+        // With coachProfile populated, Snapshot includes it with derived preferredWeekdayNames
+        // while staying comfortably within the 28 KB budget.
+        var withProfile = root
+        CoachProfile.write(&withProfile, CoachProfile.Profile(
+            personality: .encouraging,
+            primaryGoal: .recomp,
+            experience: .intermediate,
+            weeklyDays: 4,
+            preferredWeekdays: [1, 2, 4, 5],
+            sessionMinutes: 60,
+            focusMuscles: ["chest", "upper-back"],
+            constraints: "Mild knee stiffness on deep squats"
+        ))
+        let snapWithProfile = CoachContext.build(
+            root: withProfile, today: today, timezone: "Asia/Tokyo",
+            readiness: nil, readinessSignals: nil, liveExternalNutrition: nil, catalog: catalog
+        )
+        let cp = try XCTUnwrap(snapWithProfile.coachProfile)
+        XCTAssertEqual(cp.personality, "encouraging")
+        XCTAssertEqual(cp.primaryGoal, "recomp")
+        XCTAssertEqual(cp.preferredWeekdayNames, ["Mon", "Tue", "Thu", "Fri"])
+        XCTAssertEqual(cp.focusMuscles, ["chest", "upper-back"])
+        let encodedWithProfile = try snapWithProfile.encodedJSON()
+        XCTAssertLessThan(encodedWithProfile.count, 28_000)
     }
 }

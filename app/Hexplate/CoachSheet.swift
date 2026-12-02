@@ -443,15 +443,20 @@ struct CoachSheet: View {
     private let store = CoachChatStore.shared
 
     @State private var draft = ""
+    @State private var showProfileSheet = false
     @FocusState private var composerFocused: Bool
 
     private var quickPrompts: [String] {
-        var prompts = [
+        var prompts: [String] = []
+        if model.coachProfile.hasGoalQuestionnaire {
+            prompts.append(String(localized: "Review my plan and nutrition against my fitness goals"))
+        }
+        prompts.append(contentsOf: [
             String(localized: "I skipped yesterday"),
             String(localized: "Arms are tired, no arms today"),
             String(localized: "Short on time"),
             String(localized: "Set my daily nutrition goals"),
-        ]
+        ])
         if Schedule.scheduleMode(model.root) == "week" {
             prompts.append(String(localized: "Change my weekly training days"))
         }
@@ -492,6 +497,16 @@ struct CoachSheet: View {
         .onChange(of: model.today) {
             store.syncLifecycle(today: model.today, isAvailable: ai.isAvailableForCoach, root: model.root)
         }
+        .sheet(isPresented: $showProfileSheet) {
+            CoachProfileSheet(
+                canSaveAndAsk: ai.hasCoachPrivacyConsent && ai.isAvailableForCoach && !store.isSending,
+                onSaveAndAsk: {
+                    // R6 / N4: Re-check consent, availability, and single-flight guard right at send time.
+                    guard ai.hasCoachPrivacyConsent, ai.isAvailableForCoach, !store.isSending else { return }
+                    sendMessage(String(localized: "Review my current weekly plan and daily nutrition goals based on my saved fitness goals and preferences, and suggest concrete adjustments if needed."))
+                }
+            )
+        }
     }
 
     // MARK: - Consent Step (Separate Key: aiCoachPrivacyConsentAccepted, R11)
@@ -502,7 +517,7 @@ struct CoachSheet: View {
                 Label {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("AI Coach privacy").font(.headline)
-                        Text("When you ask AI Coach, your question, earlier messages from this chat, weekly schedule, 15-day workout plan, 14-day workout summary, readiness signals, nutrition totals and 7-day average, numeric body metrics, and routine and exercise names in that context are sent to your Hexplate server and forwarded to its configured AI provider.")
+                        Text("When you ask AI Coach, your question, earlier messages from this chat, coach preferences and fitness goals, weekly schedule, 15-day workout plan, 14-day workout summary, readiness signals, nutrition totals and 7-day average, numeric body metrics, and routine and exercise names in that context are sent to your Hexplate server and forwarded to its configured AI provider.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                         Text("Your schedule and nutrition goals are never changed automatically — every suggested adjustment is verified on this device and requires your approval.")
@@ -527,43 +542,138 @@ struct CoachSheet: View {
 
     // MARK: - Chatbox Conversation View
 
-    private var chatView: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if store.messages.isEmpty {
-                        welcomeCard
-                    }
+    private var profileBar: some View {
+        let profile = model.coachProfile
+        let goalText = CoachProfileSummary.shortSummary(for: profile, includePersonality: false)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
 
-                    ForEach(store.messages) { msg in
-                        messageRow(msg)
-                            .id(msg.id)
+        return VStack(spacing: 0) {
+            layout {
+                Menu {
+                    Button {
+                        model.setCoachPersonality(nil)
+                    } label: {
+                        if profile.personality == nil {
+                            Label("Default", systemImage: "checkmark")
+                        } else {
+                            Text("Default")
+                        }
                     }
-
-                    Color.clear
-                        .frame(height: 1)
-                        .id("coach-chat-bottom")
+                    Divider()
+                    ForEach(CoachProfile.Personality.allCases) { option in
+                        Button {
+                            model.setCoachPersonality(option)
+                        } label: {
+                            if profile.personality == option {
+                                Label(option.titleKey, systemImage: "checkmark")
+                            } else {
+                                Text(option.titleKey)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: CoachProfileSummary.personalitySymbol(profile.personality))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tint)
+                        Text(verbatim: CoachProfileSummary.personalityLabel(profile.personality))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: 40)
+                    .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                    .overlay {
+                        Capsule().strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1)
+                    }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .accessibilityLabel(String(localized: "Coach personality: \(CoachProfileSummary.personalityLabel(profile.personality))"))
+
+                Button {
+                    showProfileSheet = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "target")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tint)
+                        Text(verbatim: goalText ?? String(localized: "Set goals"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(goalText != nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
+                            .lineLimit(1)
+                        Spacer(minLength: 2)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                    .overlay {
+                        Capsule().strokeBorder(
+                            goalText == nil ? Theme.accent.opacity(0.45) : Color.secondary.opacity(0.2),
+                            lineWidth: 1
+                        )
+                    }
+                }
+                .buttonStyle(.plain)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .background(Color(.systemGroupedBackground))
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                composerBar
-            }
-            .onAppear {
-                scrollToBottom(proxy, animated: false)
-            }
-            .onChange(of: store.messages.count) {
-                scrollToBottom(proxy, animated: true)
-            }
-            .onChange(of: store.isSending) {
-                scrollToBottom(proxy, animated: true)
-            }
-            .onChange(of: composerFocused) { _, focused in
-                if focused {
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.bar)
+
+            Divider()
+        }
+    }
+
+    private var chatView: some View {
+        VStack(spacing: 0) {
+            profileBar
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        if store.messages.isEmpty {
+                            welcomeCard
+                        }
+
+                        ForEach(store.messages) { msg in
+                            messageRow(msg)
+                                .id(msg.id)
+                        }
+
+                        Color.clear
+                            .frame(height: 1)
+                            .id("coach-chat-bottom")
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .background(Color(.systemGroupedBackground))
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    composerBar
+                }
+                .onAppear {
+                    scrollToBottom(proxy, animated: false)
+                }
+                .onChange(of: store.messages.count) {
                     scrollToBottom(proxy, animated: true)
+                }
+                .onChange(of: store.isSending) {
+                    scrollToBottom(proxy, animated: true)
+                }
+                .onChange(of: composerFocused) { _, focused in
+                    if focused {
+                        scrollToBottom(proxy, animated: true)
+                    }
                 }
             }
         }
@@ -593,6 +703,33 @@ struct CoachSheet: View {
                 .padding(14)
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 Spacer(minLength: typeSize.isAccessibilitySize ? 12 : 40)
+            }
+
+            if !model.coachProfile.hasGoalQuestionnaire {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Personalize your AI Coach", systemImage: "target")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text("Answer a quick 4-step questionnaire about your coach style, fitness goal, weekly training days, and session time so advice is tailored to you.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button {
+                        showProfileSheet = true
+                    } label: {
+                        Label("Start goal questionnaire", systemImage: "list.bullet.clipboard")
+                            .fontWeight(.semibold)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .foregroundStyle(Theme.ink)
+                }
+                .padding(14)
+                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Theme.accent.opacity(0.35), lineWidth: 1)
+                }
             }
 
             VStack(alignment: .leading, spacing: 8) {

@@ -177,6 +177,23 @@ final class AppModel {
         change { Nutrition.setGoals(&$0, goals) }
     }
 
+    /// Reads the synced AI Coach personality and fitness goal questionnaire.
+    var coachProfile: CoachProfile.Profile {
+        CoachProfile.read(root)
+    }
+
+    /// Saves AI Coach profile preferences (writing concrete `{}` when empty for whole-key LWW).
+    func setCoachProfile(_ profile: CoachProfile.Profile) {
+        change { CoachProfile.write(&$0, profile) }
+    }
+
+    /// Updates only the AI Coach personality (`nil` resets to Default) while preserving goal answers.
+    func setCoachPersonality(_ personality: CoachProfile.Personality?) {
+        var next = coachProfile
+        next.personality = personality
+        setCoachProfile(next)
+    }
+
     /// One automatic copy of the document a day (Application Support/Hexplate/backups).
     func backupIfDue() { try? store.autoBackup(today: today) }
 

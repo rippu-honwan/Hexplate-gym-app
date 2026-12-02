@@ -259,6 +259,7 @@ public enum CoachContext {
         public let todayNutrition: NutritionSnapshot
         public let nutritionHistory7d: NutritionHistory7d?
         public let bodyProfile: BodyProfileSnapshot?
+        public let coachProfile: CoachProfile.Snapshot?
         public let nutritionGoalsDigest: String?
         /// `weekDigest(root)` at build time; optional so snapshots encoded before Phase 4 still decode.
         public let weekDigest: String?
@@ -287,7 +288,8 @@ public enum CoachContext {
             weekStart: Int? = nil,
             weekTemplate: [WeekTemplateDay]? = nil,
             nutritionHistory7d: NutritionHistory7d? = nil,
-            bodyProfile: BodyProfileSnapshot? = nil
+            bodyProfile: BodyProfileSnapshot? = nil,
+            coachProfile: CoachProfile.Snapshot? = nil
         ) {
             self.today = today
             self.timezone = timezone
@@ -305,6 +307,7 @@ public enum CoachContext {
             self.todayNutrition = todayNutrition
             self.nutritionHistory7d = nutritionHistory7d
             self.bodyProfile = bodyProfile
+            self.coachProfile = coachProfile
             self.nutritionGoalsDigest = nutritionGoalsDigest
             self.weekDigest = weekDigest
             self.plan = plan
@@ -926,7 +929,8 @@ public enum CoachContext {
             weekStart: weekStart,
             weekTemplate: weekTemplate,
             nutritionHistory7d: nutritionHistory7d,
-            bodyProfile: bodyProfile
+            bodyProfile: bodyProfile,
+            coachProfile: CoachProfile.snapshot(from: CoachProfile.read(root))
         )
     }
 }

@@ -470,13 +470,40 @@ final class AIClient {
             opObj["reps"] = .number(Double(reps))
         }
 
-        let answer = String(localized: "I suggest adjusting \(slot.name) to \(newSets) sets so you can stay on track without adding extra fatigue.")
+        let answerBase = String(localized: "I suggest adjusting \(slot.name) to \(newSets) sets so you can stay on track without adding extra fatigue.")
+        let answer = Self.fakeCoachStyledAnswer(base: answerBase, profile: snapshot.coachProfile)
         let payload: JSONValue = .object([
             "answer": .string(answer),
             "changes": .array([.object(opObj)]),
             "note": .null,
         ])
         return try JSONEncoder().encode(payload)
+    }
+
+    private static func fakeCoachStyledAnswer(base: String, profile: CoachProfile.Snapshot?) -> String {
+        guard let profile else { return base }
+        var parts: [String] = []
+        switch profile.personality {
+        case "encouraging":
+            parts.append(String(localized: "Great momentum — keep it up!"))
+        case "strict":
+            parts.append(String(localized: "Stay disciplined and stick to your plan."))
+        case "gentle":
+            parts.append(String(localized: "Take it steady and listen to your body."))
+        case "analytical":
+            parts.append(String(localized: "Based on your current load and recovery metrics:"))
+        default:
+            break
+        }
+        if let goalRaw = profile.primaryGoal, let goal = CoachProfile.PrimaryGoal(rawValue: goalRaw) {
+            if let days = profile.weeklyDays {
+                parts.append(String(localized: "For your \(goal.localizedTitle) goal (\(days) d/wk):"))
+            } else {
+                parts.append(String(localized: "For your \(goal.localizedTitle) goal:"))
+            }
+        }
+        parts.append(base)
+        return parts.joined(separator: " ")
     }
     #endif
 

@@ -6,12 +6,14 @@ import SwiftUI
 struct AnalysisView: View {
     private enum AnalysisSheet: Identifiable {
         case coach
+        case coachProfile
         case muscle(String)
         case stats(StatsSheet)
 
         var id: String {
             switch self {
             case .coach: "coach"
+            case .coachProfile: "coach-profile"
             case .muscle(let slug): "muscle-\(slug)"
             case .stats(let s): "stats-\(s.id)"
             }
@@ -105,6 +107,30 @@ struct AnalysisView: View {
                         Label("Ask AI Coach", systemImage: "sparkles")
                     }
                     .disabled(!ai.isAvailableForCoach)
+
+                    Button {
+                        present(.coachProfile)
+                    } label: {
+                        let summaryText = CoachProfileSummary.shortSummary(for: model.coachProfile, includePersonality: true)
+                            ?? String(localized: "Not set")
+                        if typeSize.isAccessibilitySize {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Label("Coach profile & goals", systemImage: "target")
+                                Text(verbatim: summaryText)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else {
+                            LabeledContent {
+                                Text(verbatim: summaryText)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            } label: {
+                                Label("Coach profile & goals", systemImage: "target")
+                            }
+                        }
+                    }
+                    .foregroundStyle(.primary)
                 } header: {
                     Text("AI Coach")
                 } footer: {
@@ -162,6 +188,8 @@ struct AnalysisView: View {
                 switch activeSheet {
                 case .coach:
                     CoachSheet()
+                case .coachProfile:
+                    CoachProfileSheet()
                 case .muscle(let slug):
                     let detail = load.muscles[slug] ?? Recovery.MuscleDetail(fatigue: 0, lastSessionSets: 0, hoursToRecovered: 0)
                     MuscleFatigueDetailSheet(slug: slug, detail: detail)

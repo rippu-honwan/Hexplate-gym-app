@@ -14,15 +14,18 @@ import {
   Send,
   Settings,
   Sparkles,
+  Target,
   Utensils,
   X,
 } from 'lucide-react'
 import { Panel } from '@/components/charts'
+import { CoachQuestionnaireDialog } from '@/components/coach-questionnaire'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { useI18n } from '@/i18n'
 import { ApiError, api } from '@/lib/api'
+import { PERSONALITY_OPTIONS, goalLabel, hasGoalAnswers } from '@/lib/coach-profile'
 import { shortDate, weekdayOfIso, weekdayShort } from '@/lib/dates'
 import { fmtInt } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -30,6 +33,9 @@ import type {
   AiConfigMasked,
   CoachChatTurn,
   CoachContextSummary,
+  CoachPersonality,
+  CoachProfile,
+  CoachProfilePatch,
   CoachProposal,
   CoachUndoStatus,
 } from '@/types/hexplate'
@@ -38,6 +44,10 @@ import { MUSCLE_NAMES, type MuscleSlug } from '@/types/hexplate'
 const MAX_CHAT_MESSAGES = 40
 const MAX_HISTORY_TURNS = 10
 const MAX_HISTORY_CODE_POINTS = 1200
+
+const GOAL_REVIEW_QUICK_PROMPT = 'Review my plan and daily nutrition goals against my fitness goals.'
+const GOAL_REVIEW_AUTO_PROMPT =
+  'Review my current weekly plan and daily nutrition goals based on my saved fitness goals and preferences, and suggest concrete adjustments if needed.'
 
 const QUICK_PROMPTS = [
   'How is my weekly muscle balance and fatigue looking?',
@@ -103,6 +113,8 @@ export function CoachView({
   const [draft, setDraft] = useState('')
   const [asking, setAsking] = useState(false)
   const [undoing, setUndoing] = useState(false)
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [questionnaireOpen, setQuestionnaireOpen] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -330,6 +342,54 @@ export function CoachView({
 
   const muscleLabel = (slug: string) => t(MUSCLE_NAMES[slug as MuscleSlug] ?? slug)
   const composerDisabled = readOnly || asking || !ai?.configured
+  const coachProfile: CoachProfile | null = summary?.coachProfile ?? null
+  const hasGoals = hasGoalAnswers(coachProfile)
+  const quickPrompts = hasGoals ? [GOAL_REVIEW_QUICK_PROMPT, ...QUICK_PROMPTS] : QUICK_PROMPTS
+
+  const saveProfilePatch = async (patch: CoachProfilePatch) => {
+    if (readOnly) return
+    setSavingProfile(true)
+    setError(null)
+    try {
+      const res = await api.saveCoachProfile(patch)
+      setRev(res.rev)
+      setSummary((prev) => (prev ? { ...prev, coachProfile: res.coachProfile } : prev))
+    } finally {
+      setSavingProfile(false)
+    }
+  }
+
+  const handleQuickPersonality = async (next: CoachPersonality | null) => {
+    if (readOnly || savingProfile) return
+    if ((coachProfile?.personality ?? null) === next) return
+    try {
+      // R3: Quick personality switch sends ONLY { personality } so untouched goals edited elsewhere are preserved.
+      await saveProfilePatch({ personality: next })
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  const handleQuestionnaireSave = async (patch: CoachProfilePatch) => {
+    await saveProfilePatch(patch)
+    setQuestionnaireOpen(false)
+    setNotice(t('Coach profile and fitness goals saved.'))
+  }
+
+  const handleQuestionnaireSaveAndAsk = async (patch: CoachProfilePatch) => {
+    // R6: Save completes on the server BEFORE closing modal and dispatching the review prompt.
+    await saveProfilePatch(patch)
+    setQuestionnaireOpen(false)
+    if (!readOnly && ai?.configured && !asking) {
+      void ask(t(GOAL_REVIEW_AUTO_PROMPT))
+    }
+  }
+
+  const handleQuestionnaireReset = async () => {
+    await saveProfilePatch({ reset: true })
+    setQuestionnaireOpen(false)
+    setNotice(t('Coach profile reset to defaults.'))
+  }
 
   return (
     <div className="flex flex-col gap-5">
@@ -412,6 +472,86 @@ export function CoachView({
         }
       >
         <div className="flex flex-col gap-4">
+          {/* Coach Personality & Fitness Goals Strip */}
+          <div className="flex flex-col gap-3 rounded-2xl border border-border bg-muted/30 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-[12px] font-medium text-muted-foreground">
+                  {t('Coach personality')}:
+                </span>
+                {PERSONALITY_OPTIONS.map((opt) => {
+                  const active = (coachProfile?.personality ?? null) === opt.id
+                  return (
+                    <button
+                      key={opt.id ?? 'default'}
+                      type="button"
+                      disabled={readOnly || savingProfile || !summary}
+                      aria-pressed={active}
+                      onClick={() => void handleQuickPersonality(opt.id)}
+                      className={cn(
+                        'rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors disabled:opacity-45',
+                        active
+                          ? 'border-primary bg-primary/[0.14] text-primary'
+                          : 'border-border bg-card text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground',
+                      )}
+                    >
+                      {t(opt.label)}
+                    </button>
+                  )
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-muted-foreground">
+                <Target className="size-3.5 shrink-0 text-primary" aria-hidden />
+                {hasGoals && coachProfile ? (
+                  <>
+                    {coachProfile.primaryGoal && (
+                      <Badge variant="outline" className="rounded-full font-medium">
+                        {t(goalLabel(coachProfile.primaryGoal) ?? coachProfile.primaryGoal)}
+                      </Badge>
+                    )}
+                    {typeof coachProfile.weeklyDays === 'number' && (
+                      <Badge variant="outline" className="rounded-full font-normal">
+                        {t('{count} d/wk', { count: coachProfile.weeklyDays })}
+                      </Badge>
+                    )}
+                    {coachProfile.preferredWeekdays && coachProfile.preferredWeekdays.length > 0 && (
+                      <Badge variant="outline" className="rounded-full font-normal">
+                        {coachProfile.preferredWeekdays.map((wd) => weekdayShort(wd, lang)).join(' · ')}
+                      </Badge>
+                    )}
+                    {typeof coachProfile.sessionMinutes === 'number' && (
+                      <Badge variant="outline" className="rounded-full font-normal">
+                        {t('{mins} min', { mins: coachProfile.sessionMinutes })}
+                      </Badge>
+                    )}
+                    {coachProfile.focusMuscles && coachProfile.focusMuscles.length > 0 && (
+                      <Badge variant="outline" className="rounded-full font-normal">
+                        {coachProfile.focusMuscles.map((slug) => muscleLabel(slug)).join(', ')}
+                      </Badge>
+                    )}
+                  </>
+                ) : (
+                  <span>
+                    {t('No fitness goals set yet — complete the questionnaire so AI Coach tailors advice to your goals.')}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <Button
+              type="button"
+              size="sm"
+              variant={hasGoals ? 'outline' : 'default'}
+              disabled={!readOnly && !summary}
+              onClick={() => setQuestionnaireOpen(true)}
+              className="shrink-0 self-start sm:self-center"
+            >
+              <Target className="mr-1.5 size-3.5" aria-hidden />
+              {hasGoals ? t('Edit Goals') : t('Goal Questionnaire')}
+            </Button>
+          </div>
+
           <p className="flex items-start gap-2 rounded-xl bg-muted/60 px-3.5 py-2.5 text-[12.5px] text-muted-foreground">
             <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
             <span>
@@ -434,7 +574,7 @@ export function CoachView({
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
                   <span className="mr-1 text-[12px] text-muted-foreground">{t('Quick prompts')}:</span>
-                  {QUICK_PROMPTS.map((qp) => (
+                  {quickPrompts.map((qp) => (
                     <button
                       key={qp}
                       type="button"
@@ -933,6 +1073,20 @@ export function CoachView({
             </div>
           </Panel>
         </div>
+      )}
+
+      {questionnaireOpen && (
+        <CoachQuestionnaireDialog
+          initialProfile={coachProfile}
+          weekStart={summary?.weekStart ?? 1}
+          readOnly={readOnly}
+          saving={savingProfile}
+          canSaveAndAsk={!readOnly && Boolean(ai?.configured) && !asking}
+          onClose={() => setQuestionnaireOpen(false)}
+          onSave={handleQuestionnaireSave}
+          onSaveAndAsk={handleQuestionnaireSaveAndAsk}
+          onReset={handleQuestionnaireReset}
+        />
       )}
     </div>
   )

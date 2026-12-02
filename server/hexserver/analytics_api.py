@@ -1286,6 +1286,15 @@ def install(app, store) -> None:
         except AIError as e:
             return _ai_error_response(e)
 
+    @app.post("/analytics/api/ai/coach/profile")
+    async def api_coach_profile_save(req: Request):
+        try:
+            body = await read_limited_json(req)
+            out = coach_web.save_coach_profile(store, backup, patch=body)
+            return JSONResponse(out, headers=_NO_STORE)
+        except AIError as e:
+            return _ai_error_response(e)
+
     @app.post("/analytics/api/ai/coach")
     async def api_coach_propose(req: Request):
         try:

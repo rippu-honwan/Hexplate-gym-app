@@ -4,6 +4,8 @@ import type {
   BootstrapData,
   CoachChatTurn,
   CoachContextSummary,
+  CoachProfile,
+  CoachProfilePatch,
   CoachProposal,
   CoachUndoStatus,
   ConnectPayload,
@@ -201,6 +203,17 @@ export const api = {
       ai: AiConfigMasked
       undo: CoachUndoStatus | null
     }>(`/analytics/api/ai/coach/context?today=${encodeURIComponent(today)}&timezone=${encodeURIComponent(timezone)}`),
+
+  saveCoachProfile: (patch: CoachProfilePatch) =>
+    requestJson<{
+      ok: boolean
+      rev: number
+      wid: string | null
+      coachProfile: CoachProfile | null
+    }>('/analytics/api/ai/coach/profile', {
+      method: 'POST',
+      body: JSON.stringify(patch),
+    }),
 
   coachPropose: (payload: {
     message: string

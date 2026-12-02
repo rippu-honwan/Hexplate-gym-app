@@ -387,6 +387,34 @@ export interface CoachUndoStatus {
   status: 'available' | 'blockedByActive' | 'blockedByLoggedWorkout' | 'expired'
 }
 
+export type CoachPersonality = 'encouraging' | 'strict' | 'gentle' | 'analytical'
+export type CoachPrimaryGoal = 'hypertrophy' | 'fat_loss' | 'recomp' | 'strength' | 'general_fitness'
+export type CoachExperience = 'beginner' | 'intermediate' | 'advanced'
+
+export interface CoachProfile {
+  personality?: CoachPersonality
+  primaryGoal?: CoachPrimaryGoal
+  experience?: CoachExperience
+  weeklyDays?: number
+  preferredWeekdays?: number[]
+  sessionMinutes?: number
+  focusMuscles?: MuscleSlug[]
+  constraints?: string
+}
+
+export type CoachProfilePatch =
+  | { reset: true }
+  | {
+      personality?: CoachPersonality | null
+      primaryGoal?: CoachPrimaryGoal | null
+      experience?: CoachExperience | null
+      weeklyDays?: number | null
+      preferredWeekdays?: number[] | null
+      sessionMinutes?: number | null
+      focusMuscles?: MuscleSlug[] | null
+      constraints?: string | null
+    }
+
 export interface CoachContextSummary {
   today: string
   scheduleMode: 'week' | 'rotation'
@@ -406,6 +434,8 @@ export interface CoachContextSummary {
   }
   plannedNext7d: { date: string; weekday: string; routineName?: string; isRest: boolean; isAIClone?: boolean; locked?: string }[]
   todayLockedReason: string
+  weekStart?: number
+  coachProfile?: CoachProfile | null
 }
 
 export interface CoachNutritionGoalsSummary {

@@ -9,10 +9,12 @@ from pathlib import Path
 import re
 import stat
 
+from fastapi.testclient import TestClient
 import httpx
 import pytest
 
 from hexserver import ai, coach_web as cw
+from hexserver.app import create_app
 from hexserver.store import Conflict, Store
 
 FIXTURES = Path(__file__).resolve().parents[2] / "app/HexplateCore/Tests/HexplateCoreTests/Fixtures"
@@ -830,3 +832,159 @@ def test_web_coach_set_week_schedule_propose_apply_undo_and_i5_queue_parity(tmp_
             lang="en",
         )
     assert q_exc.value.code == "disallowed_in_rotation_mode"
+
+
+def test_web_coach_profile_partial_patch_retry_reset_and_validation(tmp_path):
+    today = dt.date.today().isoformat()
+    app = create_app(tmp_path)
+    store = app.state.store
+    client = TestClient(app, base_url="http://127.0.0.1:8765")
+    csrf = {"Origin": "http://127.0.0.1:8765", "Sec-Fetch-Site": "same-origin"}
+
+    # No synced document yet -> 400 no-data.
+    r_nodata = client.post("/analytics/api/ai/coach/profile", json={"personality": "strict"}, headers=csrf)
+    assert r_nodata.status_code == 400
+    assert r_nodata.json()["code"] == "no-data"
+
+    # Seed document.
+    store.put({
+        "unit": "kg",
+        "workouts": [],
+        "routines": [{"id": "r-push", "name": "Push", "ex": [{"id": "0025", "sets": 3, "reps": 8}]}],
+        "week": {"1": ["r-push"]},
+        "dayPlan": {},
+        "bodyweight": [],
+        "measurements": [],
+        "customEx": [],
+    })
+
+    # CSRF foreign origin blocked with 403.
+    r_csrf = client.post(
+        "/analytics/api/ai/coach/profile",
+        json={"personality": "strict"},
+        headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"},
+    )
+    assert r_csrf.status_code == 403
+
+    # N2 & strict validation checks.
+    for bad in (
+        {},
+        {"reset": False},
+        {"reset": "true"},
+        {"reset": True, "personality": "strict"},
+        {"unknownKey": 1},
+        {"personality": "mean"},
+        {"primaryGoal": "marathon"},
+        {"experience": "god"},
+        {"weeklyDays": True},
+        {"weeklyDays": 0},
+        {"weeklyDays": 8},
+        {"preferredWeekdays": [1, 7]},
+        {"preferredWeekdays": [True]},
+        {"sessionMinutes": 10},
+        {"sessionMinutes": 300},
+        {"focusMuscles": ["chest", "upper-back", "deltoids", "abs"]},
+        {"focusMuscles": ["nonexistent"]},
+        {"constraints": 123},
+    ):
+        resp = client.post("/analytics/api/ai/coach/profile", json=bad, headers=csrf)
+        assert resp.status_code == 400, f"Expected 400 for {bad!r}, got {resp.status_code}"
+
+    # Full questionnaire save + R5 over-long emoji constraints truncated to 240 code points (200, never 400).
+    long_note = "\U0001F4AA" * 250
+    r_full = client.post(
+        "/analytics/api/ai/coach/profile",
+        json={
+            "personality": "encouraging",
+            "primaryGoal": "hypertrophy",
+            "experience": "intermediate",
+            "weeklyDays": 4,
+            "preferredWeekdays": [5, 1, 4, 2, 1],
+            "sessionMinutes": 60,
+            "focusMuscles": ["chest", "upper-back"],
+            "constraints": long_note,
+        },
+        headers=csrf,
+    )
+    assert r_full.status_code == 200
+    assert r_full.headers.get("cache-control") == "no-store"
+    body_full = r_full.json()
+    assert body_full["ok"] is True
+    assert body_full["coachProfile"]["personality"] == "encouraging"
+    assert body_full["coachProfile"]["primaryGoal"] == "hypertrophy"
+    assert body_full["coachProfile"]["preferredWeekdays"] == [1, 2, 4, 5]
+    assert len(body_full["coachProfile"]["constraints"]) == 240
+
+    _, saved_full = store.current()
+    assert "coachProfile" in saved_full.get("edited", {})
+
+    # Context endpoint returns synced coachProfile and snapshot derives preferredWeekdayNames.
+    r_ctx = client.get(f"/analytics/api/ai/coach/context?today={today}&timezone=UTC")
+    assert r_ctx.status_code == 200
+    assert r_ctx.json()["summary"]["coachProfile"]["primaryGoal"] == "hypertrophy"
+    built = cw.build_web_coach_context(saved_full, today=today, timezone="UTC", lang="en")
+    assert built["context"]["coachProfile"]["preferredWeekdayNames"] == ["Mon", "Tue", "Thu", "Fri"]
+
+    # R3: Partial patch preserves untouched goal fields edited elsewhere.
+    r_patch = client.post("/analytics/api/ai/coach/profile", json={"personality": "strict"}, headers=csrf)
+    assert r_patch.status_code == 200
+    patched = r_patch.json()["coachProfile"]
+    assert patched["personality"] == "strict"
+    assert patched["primaryGoal"] == "hypertrophy"
+    assert patched["weeklyDays"] == 4
+    assert patched["preferredWeekdays"] == [1, 2, 4, 5]
+    assert patched["focusMuscles"] == ["chest", "upper-back"]
+
+    # R4: Clearing personality to null (Default) removes personality while preserving goals.
+    r_default = client.post("/analytics/api/ai/coach/profile", json={"personality": None}, headers=csrf)
+    assert r_default.status_code == 200
+    defaulted = r_default.json()["coachProfile"]
+    assert "personality" not in defaulted
+    assert defaulted["primaryGoal"] == "hypertrophy"
+
+    # Verify live propose_coach_change forwards coachProfile into LLM context + system prompt.
+    captured_reqs: list[dict] = []
+
+    def capture_handler(req: httpx.Request) -> httpx.Response:
+        captured_reqs.append(json.loads(req.content.decode("utf-8")))
+        return _ok_completion(json.dumps({"answer": "Great hypertrophy plan.", "ops": []}), tokens=(40, 20))
+
+    app.state.ai.client = httpx.AsyncClient(transport=httpx.MockTransport(capture_handler))
+    app.state.ai.save_config(base_url="https://api.good.example/v1", model="m-1", api_key=SAVED_KEY)
+    r_prop = client.post(
+        "/analytics/api/ai/coach",
+        json={"message": "Review my goals", "today": today, "timezone": "UTC", "lang": "en"},
+        headers=csrf,
+    )
+    assert r_prop.status_code == 200
+    assert "Goal-driven coaching:" in captured_reqs[0]["messages"][0]["content"]
+    assert '"primaryGoal":"hypertrophy"' in captured_reqs[0]["messages"][1]["content"]
+
+    # R3: Single internal retry on concurrent Conflict succeeds; double Conflict returns 409.
+    orig_put = store.put
+    fail_budget = {"remaining": 1}
+
+    def flaky_put(state, base_rev=None, base_wid=None):
+        if fail_budget["remaining"] > 0:
+            fail_budget["remaining"] -= 1
+            raise Conflict(999, state)
+        return orig_put(state, base_rev=base_rev, base_wid=base_wid)
+
+    store.put = flaky_put  # type: ignore[method-assign]
+    r_retry_ok = client.post("/analytics/api/ai/coach/profile", json={"personality": "gentle"}, headers=csrf)
+    assert r_retry_ok.status_code == 200
+    assert r_retry_ok.json()["coachProfile"]["personality"] == "gentle"
+
+    fail_budget["remaining"] = 2
+    r_retry_409 = client.post("/analytics/api/ai/coach/profile", json={"personality": "analytical"}, headers=csrf)
+    assert r_retry_409.status_code == 409
+    assert r_retry_409.json()["code"] == "conflict"
+    store.put = orig_put  # type: ignore[method-assign]
+
+    # R3: reset: true writes concrete `{}` for whole-key LWW reset propagation.
+    r_reset = client.post("/analytics/api/ai/coach/profile", json={"reset": True}, headers=csrf)
+    assert r_reset.status_code == 200
+    assert r_reset.json()["coachProfile"] is None
+    _, after_reset = store.current()
+    assert after_reset["coachProfile"] == {}
+    assert "coachProfile" in after_reset.get("edited", {})

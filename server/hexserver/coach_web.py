@@ -1598,6 +1598,7 @@ def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms:
         "latestMuscleMassKg": latest_mm,
     })
     body_profile = body_profile_raw or None
+    coach_profile = coach_profile_snapshot(state)
 
     # ponytail: programmes (`activeProgramme`) and HealthKit readiness are phone-only; both absent.
     return _drop_none({
@@ -1615,6 +1616,7 @@ def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms:
         "todayNutrition": _nutrition(state, today),
         "nutritionHistory7d": nutrition_history_7d,
         "bodyProfile": body_profile,
+        "coachProfile": coach_profile,
         "nutritionGoalsDigest": nutrition_goals_digest(state),
         "weekDigest": week_digest(state),
         "plan": plan,
@@ -1650,6 +1652,8 @@ def build_web_coach_context(state: Object | None, *, today: str, timezone: str, 
             "todayNutrition": snapshot["todayNutrition"],
             "plannedNext7d": next7,
             "todayLockedReason": "active",
+            "weekStart": snapshot["weekStart"],
+            "coachProfile": read_coach_profile(state),
         },
     }
 
@@ -2118,6 +2122,269 @@ def _preview_week_schedule(state: Object, op: Object, *, snapshot: Object, today
         "compiledWeek": compiled_week,
         "clearedOverrideDates": cleared,
     }
+
+
+# MARK: - Coach Profile (personality & fitness goal questionnaire, whole-key LWW)
+
+_COACH_PROFILE_FIELDS = frozenset({
+    "personality",
+    "primaryGoal",
+    "experience",
+    "weeklyDays",
+    "preferredWeekdays",
+    "sessionMinutes",
+    "focusMuscles",
+    "constraints",
+})
+
+
+def clean_coach_constraints(raw: str) -> str | None:
+    """Mirrors Swift `CoachProfile.cleanConstraints`: collapses ASCII control runs to one space,
+    trims whitespace, truncates to 240 Unicode code points, and trims again (empty -> None)."""
+    cleaned = ai._CONTROL_CHARS_RE.sub(" ", raw).strip()
+    if len(cleaned) > ai.MAX_COACH_CONSTRAINTS_CHARS:
+        cleaned = cleaned[:ai.MAX_COACH_CONSTRAINTS_CHARS].strip()
+    return cleaned or None
+
+
+def read_coach_profile(state: Object | None) -> Object | None:
+    """Lenient reader for `state["coachProfile"]` (parity with Swift `CoachProfile.read`).
+    Drops invalid/unknown fields and never raises; returns `None` when empty or absent."""
+    if not isinstance(state, dict):
+        return None
+    raw = _obj(state.get("coachProfile"))
+    if not raw:
+        return None
+
+    out: Object = {}
+    raw_p = raw.get("personality")
+    if isinstance(raw_p, str) and raw_p in ai.COACH_PERSONALITIES:
+        out["personality"] = raw_p
+    raw_goal = raw.get("primaryGoal")
+    if isinstance(raw_goal, str) and raw_goal in ai.COACH_PRIMARY_GOALS:
+        out["primaryGoal"] = raw_goal
+    raw_exp = raw.get("experience")
+    if isinstance(raw_exp, str) and raw_exp in ai.COACH_EXPERIENCES:
+        out["experience"] = raw_exp
+    w_days = ai._bounded_int(raw.get("weeklyDays"), ai.COACH_MIN_WEEKLY_DAYS, ai.COACH_MAX_WEEKLY_DAYS)
+    if w_days is not None:
+        out["weeklyDays"] = w_days
+    raw_wds = raw.get("preferredWeekdays")
+    if isinstance(raw_wds, list):
+        wds = sorted({wd for item in raw_wds if (wd := ai._bounded_int(item, 0, 6)) is not None})
+        if wds:
+            out["preferredWeekdays"] = wds
+    sess_min = ai._bounded_int(raw.get("sessionMinutes"), ai.COACH_MIN_SESSION_MINUTES, ai.COACH_MAX_SESSION_MINUTES)
+    if sess_min is not None:
+        out["sessionMinutes"] = sess_min
+    raw_muscles = raw.get("focusMuscles")
+    if isinstance(raw_muscles, list):
+        muscles: list[str] = []
+        seen: set[str] = set()
+        for item in raw_muscles:
+            if isinstance(item, str):
+                slug = item.strip()
+                if slug in ai.COACH_FOCUS_MUSCLES and slug not in seen:
+                    seen.add(slug)
+                    muscles.append(slug)
+                    if len(muscles) >= ai.COACH_MAX_FOCUS_MUSCLES:
+                        break
+        if muscles:
+            out["focusMuscles"] = muscles
+    raw_constraints = raw.get("constraints")
+    if isinstance(raw_constraints, str):
+        note = clean_coach_constraints(raw_constraints)
+        if note:
+            out["constraints"] = note
+    return out or None
+
+
+def coach_profile_snapshot(state: Object | None) -> Object | None:
+    """Wire snapshot of `coachProfile` for `_build_snapshot`, attaching `preferredWeekdayNames`."""
+    prof = read_coach_profile(state)
+    if prof is None:
+        return None
+    snap = dict(prof)
+    if "preferredWeekdays" in snap:
+        snap["preferredWeekdayNames"] = [_WEEKDAYS[wd] for wd in snap["preferredWeekdays"]]
+    return snap
+
+
+def validate_coach_profile_patch(raw: Any) -> tuple[bool, Object]:
+    """Strict validator for Web `POST /analytics/api/ai/coach/profile` partial patches (R3, N2).
+
+    - `{"reset": true}` alone clears the whole profile to `{}`.
+    - `reset` with any other field or non-`true` value returns 400 (`AIBadRequestError`).
+    - Unknown keys, invalid types/enums/ranges, or >3 focus muscles return 400.
+    - `null` clears a field; over-long `constraints` strings are truncated to 240 code points (R5).
+    """
+    if not isinstance(raw, dict):
+        raise AIBadRequestError("Coach profile payload must be a JSON object.")
+    if "reset" in raw:
+        if raw.get("reset") is not True or len(raw) != 1:
+            raise AIBadRequestError("reset must be true with no other fields.")
+        return True, {}
+    if not raw:
+        raise AIBadRequestError("Provide at least one field to update or reset: true.")
+
+    unknown = set(raw) - _COACH_PROFILE_FIELDS
+    if unknown:
+        raise AIBadRequestError(f"Unknown coach profile field(s): {', '.join(sorted(unknown))}.")
+
+    patch: Object = {}
+    if "personality" in raw:
+        val = raw["personality"]
+        if val is None:
+            patch["personality"] = None
+        elif isinstance(val, str) and val in ai.COACH_PERSONALITIES:
+            patch["personality"] = val
+        else:
+            raise AIBadRequestError("personality must be one of encouraging, strict, gentle, analytical, or null.")
+
+    if "primaryGoal" in raw:
+        val = raw["primaryGoal"]
+        if val is None:
+            patch["primaryGoal"] = None
+        elif isinstance(val, str) and val in ai.COACH_PRIMARY_GOALS:
+            patch["primaryGoal"] = val
+        else:
+            raise AIBadRequestError("primaryGoal is not a valid goal value.")
+
+    if "experience" in raw:
+        val = raw["experience"]
+        if val is None:
+            patch["experience"] = None
+        elif isinstance(val, str) and val in ai.COACH_EXPERIENCES:
+            patch["experience"] = val
+        else:
+            raise AIBadRequestError("experience must be beginner, intermediate, advanced, or null.")
+
+    if "weeklyDays" in raw:
+        val = raw["weeklyDays"]
+        if val is None:
+            patch["weeklyDays"] = None
+        else:
+            parsed = ai._bounded_int(val, ai.COACH_MIN_WEEKLY_DAYS, ai.COACH_MAX_WEEKLY_DAYS)
+            if parsed is None:
+                raise AIBadRequestError("weeklyDays must be an integer between 1 and 7, or null.")
+            patch["weeklyDays"] = parsed
+
+    if "preferredWeekdays" in raw:
+        val = raw["preferredWeekdays"]
+        if val is None:
+            patch["preferredWeekdays"] = None
+        elif not isinstance(val, list):
+            raise AIBadRequestError("preferredWeekdays must be an array of weekday integers 0..6, or null.")
+        else:
+            wds: set[int] = set()
+            for item in val:
+                wd = ai._bounded_int(item, 0, 6)
+                if wd is None:
+                    raise AIBadRequestError("preferredWeekdays must contain integers 0..6.")
+                wds.add(wd)
+            patch["preferredWeekdays"] = sorted(wds) if wds else None
+
+    if "sessionMinutes" in raw:
+        val = raw["sessionMinutes"]
+        if val is None:
+            patch["sessionMinutes"] = None
+        else:
+            parsed = ai._bounded_int(val, ai.COACH_MIN_SESSION_MINUTES, ai.COACH_MAX_SESSION_MINUTES)
+            if parsed is None:
+                raise AIBadRequestError("sessionMinutes must be an integer between 15 and 180, or null.")
+            patch["sessionMinutes"] = parsed
+
+    if "focusMuscles" in raw:
+        val = raw["focusMuscles"]
+        if val is None:
+            patch["focusMuscles"] = None
+        elif not isinstance(val, list):
+            raise AIBadRequestError("focusMuscles must be an array of muscle slugs, or null.")
+        else:
+            muscles: list[str] = []
+            seen: set[str] = set()
+            for item in val:
+                if not isinstance(item, str):
+                    raise AIBadRequestError("focusMuscles entries must be strings.")
+                slug = item.strip()
+                if slug not in ai.COACH_FOCUS_MUSCLES:
+                    raise AIBadRequestError(f"Unknown focus muscle '{slug}'.")
+                if slug not in seen:
+                    seen.add(slug)
+                    muscles.append(slug)
+            if len(muscles) > ai.COACH_MAX_FOCUS_MUSCLES:
+                raise AIBadRequestError(f"focusMuscles accepts at most {ai.COACH_MAX_FOCUS_MUSCLES} muscles.")
+            patch["focusMuscles"] = muscles if muscles else None
+
+    if "constraints" in raw:
+        val = raw["constraints"]
+        if val is None:
+            patch["constraints"] = None
+        elif not isinstance(val, str):
+            raise AIBadRequestError("constraints must be a string or null.")
+        else:
+            patch["constraints"] = clean_coach_constraints(val)
+
+    return False, patch
+
+
+def save_coach_profile(store, backup, *, patch: Any) -> Object:
+    """Applies a partial patch (or full reset) to `state["coachProfile"]` using read-merge-stamp-put
+    with one internal retry on `Conflict` (R3). Writes concrete `{}` on empty/reset for whole-key LWW.
+
+    ponytail: known cross-device whole-key LWW ceiling — concurrent offline edits on iPhone and Web
+    resolve by keeping the newest whole `coachProfile` object at sync time (same as `nutritionGoals`).
+    """
+    is_reset, validated_patch = validate_coach_profile_patch(patch)
+
+    for attempt in range(2):
+        rev, state = store.current()
+        if state is None:
+            raise AIBadRequestError("No synced training data yet.", code="no-data")
+
+        if is_reset:
+            merged_profile: Object = {}
+        else:
+            merged_profile = dict(read_coach_profile(state) or {})
+            for key, val in validated_patch.items():
+                if val is None:
+                    merged_profile.pop(key, None)
+                else:
+                    merged_profile[key] = val
+
+        nxt = copy.deepcopy(state)
+        nxt["coachProfile"] = merged_profile
+
+        if _eq(_g(state, "coachProfile"), _g(nxt, "coachProfile")):
+            return {
+                "ok": True,
+                "rev": rev,
+                "wid": state.get("_wid"),
+                "coachProfile": merged_profile or None,
+            }
+
+        wall_ms = time.time() * 1000
+        nxt["_ts"] = stamp_change(state, nxt, wall_ms)
+        try:
+            saved = store.put(nxt, base_rev=rev, base_wid=state.get("_wid"))
+        except Conflict as exc:
+            if attempt == 0:
+                continue
+            raise CoachConflictError(
+                "Your profile changed on another device; review it and try again.",
+                code="conflict",
+            ) from exc
+
+        if backup is not None:
+            backup.soon()
+        return {
+            "ok": True,
+            "rev": saved["_rev"],
+            "wid": saved["_wid"],
+            "coachProfile": merged_profile or None,
+        }
+
+    raise CoachConflictError("Your profile changed on another device; review it and try again.", code="conflict")
 
 
 # MARK: - Propose / Apply / Undo

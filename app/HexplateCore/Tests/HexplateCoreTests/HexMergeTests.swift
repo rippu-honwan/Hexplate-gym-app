@@ -308,6 +308,48 @@ final class HexMergeTests: XCTestCase {
         XCTAssertNil(merged["dayPlan"]?.object?["2026-11-25"])
     }
 
+    func testCoachProfileWholeKeyLWWAndConcreteResetMerge() throws {
+        var devA = try StateDocument(root: baseDoc(ts: 1_000))
+        devA.change(at: 2_000) { s in
+            CoachProfile.write(&s, CoachProfile.Profile(
+                personality: .encouraging,
+                primaryGoal: .hypertrophy,
+                weeklyDays: 4,
+                preferredWeekdays: [1, 2, 4, 5],
+                sessionMinutes: 60
+            ))
+        }
+        XCTAssertEqual(devA.root["edited"]?.object?["coachProfile"], .number(2_000))
+        var devB = devA
+
+        // A updates earlier; B updates later -> B wins LWW.
+        devA.change(at: 3_000) { s in
+            CoachProfile.write(&s, CoachProfile.Profile(personality: .gentle, primaryGoal: .hypertrophy))
+        }
+        devB.change(at: 4_000) { s in
+            CoachProfile.write(&s, CoachProfile.Profile(personality: .strict, primaryGoal: .fatLoss, weeklyDays: 3))
+        }
+
+        let merged1 = try HexMerge.merge(devA.root, devB.root, now: 10_000)
+        let read1 = CoachProfile.read(merged1)
+        XCTAssertEqual(read1.personality, .strict)
+        XCTAssertEqual(read1.primaryGoal, .fatLoss)
+        XCTAssertEqual(read1.weeklyDays, 3)
+
+        // Later reset to concrete `{}` propagates over older non-empty profile in both merge orders.
+        devA.change(at: 5_000) { s in
+            CoachProfile.write(&s, .empty)
+        }
+        XCTAssertEqual(devA.root["coachProfile"], .object([:]))
+        XCTAssertEqual(devA.root["edited"]?.object?["coachProfile"], .number(5_000))
+
+        let mergedAB = try HexMerge.merge(devA.root, devB.root, now: 10_000)
+        let mergedBA = try HexMerge.merge(devB.root, devA.root, now: 10_000)
+        XCTAssertEqual(mergedAB["coachProfile"], .object([:]))
+        XCTAssertEqual(mergedBA["coachProfile"], .object([:]))
+        XCTAssertEqual(CoachProfile.read(mergedAB), .empty)
+    }
+
     func testHexMergeChangesCountsMealDiffs() throws {
         let a = baseDoc(ts: 1_000, meals: [
             "m1": meal(id: "m1", name: "Chicken", kcal: 500, ts: 1_000),
