@@ -12,6 +12,7 @@ struct HistoryListView: View {
         List {
             HistoryContent(deleting: $deleting, importing: $importing)
         }
+        .bentoListCanvas()
         .navigationTitle("History")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -51,6 +52,7 @@ struct HistoryContent: View {
                 }
                 Button("Import data", systemImage: "square.and.arrow.down") { importing = true }
             }
+            .bentoRowSurface()
         } else {
             ForEach(model.months) { month in
                 Section(month.title) {
@@ -61,6 +63,7 @@ struct HistoryContent: View {
                             }
                     }
                 }
+                .bentoRowSurface()
             }
         }
     }
@@ -76,22 +79,24 @@ struct WorkoutRow: View {
             VStack(spacing: 0) {
                 Text(item.weekday)
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.Ink.secondary)
                 Text(item.day)
-                    .font(.title3.weight(.semibold))
+                    .font(.system(.title3, design: .rounded).weight(.semibold))
+                    .foregroundStyle(Theme.Ink.primary)
                     .monospacedDigit()
             }
             .frame(width: tile, height: tile)
-            .background(.fill.tertiary, in: .rect(cornerRadius: 10))
+            .background(Theme.Surface.inset, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.workout.name ?? "Workout")
                     .font(.headline)
+                    .foregroundStyle(Theme.Ink.primary)
                 // One line at ordinary sizes; a line each once the text is too large to share one.
                 Text(item.metrics.joined(separator: typeSize.isAccessibilitySize ? "\n" : " · "))
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.Ink.secondary)
                     .monospacedDigit()
                 if item.workout.recordCount > 0 {
                     RecordBadge(count: item.workout.recordCount)
@@ -120,13 +125,16 @@ struct RecordBadge: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: "trophy.fill")
+                .accessibilityHidden(true)
             Text("\(count) PR")
         }
             .font(.caption.weight(.semibold))
+            .monospacedDigit()
             .foregroundStyle(Theme.record)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(Theme.record.opacity(0.16), in: .capsule)
+            .background(Theme.record.opacity(0.12), in: .capsule)
+            .overlay(Capsule().strokeBorder(Theme.record.opacity(0.28), lineWidth: 0.5))
             .accessibilityLabel(Self.spoken(count))
     }
 

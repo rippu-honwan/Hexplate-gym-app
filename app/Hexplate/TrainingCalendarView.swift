@@ -66,7 +66,10 @@ struct TrainingCalendarView: View {
                     monthKey = Challenges.shift(monthKey, -1)
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.body.weight(.semibold))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.Ink.primary)
+                        .frame(width: 34, height: 34)
+                        .background(Theme.Surface.inset, in: Circle())
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
                 }
@@ -77,6 +80,7 @@ struct TrainingCalendarView: View {
 
                 Text(monthTitle)
                     .font(.headline)
+                    .foregroundStyle(Theme.Ink.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .accessibilityAddTraits(.isHeader)
@@ -87,7 +91,10 @@ struct TrainingCalendarView: View {
                     monthKey = Challenges.shift(monthKey, 1)
                 } label: {
                     Image(systemName: "chevron.right")
-                        .font(.body.weight(.semibold))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(monthKey >= currentMonthKey ? Theme.Ink.tertiary : Theme.Ink.primary)
+                        .frame(width: 34, height: 34)
+                        .background(Theme.Surface.inset, in: Circle())
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
                 }
@@ -101,7 +108,7 @@ struct TrainingCalendarView: View {
                     ForEach(Array(weekdayHeaders.enumerated()), id: \.offset) { _, letter in
                         Text(letter)
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.Ink.secondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
                             .frame(maxWidth: .infinity)
@@ -155,19 +162,21 @@ struct TrainingCalendarView: View {
                     if trained {
                         Circle().fill(Theme.accent)
                     } else if isToday {
-                        Circle().strokeBorder(Theme.accent, lineWidth: 1.5)
+                        Circle()
+                            .fill(Theme.Surface.inset)
+                            .overlay(Circle().strokeBorder(Theme.accent, lineWidth: 1.5))
                     }
                     Text(verbatim: "\(day)")
-                        .font(.callout.weight(isToday || trained ? .semibold : .regular))
+                        .font(.system(.callout, design: .rounded).weight(isToday || trained ? .semibold : .regular))
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.45)
                         .padding(3)
                         .foregroundStyle(
                             trained ? AnyShapeStyle(trainedInk)
-                                : isToday ? AnyShapeStyle(.primary)
-                                : isFuture ? AnyShapeStyle(.tertiary)
-                                : AnyShapeStyle(.secondary)
+                                : isToday ? AnyShapeStyle(Theme.Ink.primary)
+                                : isFuture ? AnyShapeStyle(Theme.Ink.tertiary)
+                                : AnyShapeStyle(Theme.Ink.secondary)
                         )
                 }
                 .overlay(alignment: .bottom) {

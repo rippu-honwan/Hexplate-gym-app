@@ -1585,3 +1585,7 @@
 "1 session" = "1 次訓練";
 "%lld sessions" = "%lld 次訓練";
 "Running" = "進行中";
+
+/* Quiet-Luxury Phase 2: Nutrition, Analysis & Profile */
+"All time" = "累計";
+"1RM (4w)" = "1RM（4 週）";

@@ -80,16 +80,17 @@ struct AnalysisView: View {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "info.circle")
                                 .foregroundStyle(.tint)
+                                .accessibilityHidden(true)
                             Text(feedback)
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.Ink.secondary)
                             Spacer(minLength: 4)
                             Button("Dismiss", systemImage: "xmark") {
                                 undoFeedback = nil
                             }
                             .labelStyle(.iconOnly)
                             .buttonStyle(.borderless)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.Ink.secondary)
                         }
                     }
 
@@ -118,19 +119,19 @@ struct AnalysisView: View {
                                 Label("Coach profile & goals", systemImage: "target")
                                 Text(verbatim: summaryText)
                                     .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.Ink.secondary)
                             }
                         } else {
                             LabeledContent {
                                 Text(verbatim: summaryText)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.Ink.secondary)
                                     .lineLimit(1)
                             } label: {
                                 Label("Coach profile & goals", systemImage: "target")
                             }
                         }
                     }
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Theme.Ink.primary)
                 } header: {
                     Text("AI Coach")
                 } footer: {
@@ -140,6 +141,7 @@ struct AnalysisView: View {
                         Text("Review recovery, ask training questions, and preview safe adjustments to your upcoming plan.")
                     }
                 }
+                .bentoRowSurface()
 
                 // MARK: Muscle Fatigue BodyMap
 
@@ -169,18 +171,20 @@ struct AnalysisView: View {
                         } label: {
                             muscleQuickRow(slug: slug, detail: detail)
                         }
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Theme.Ink.primary)
                     }
                 } header: {
                     Text("Muscle fatigue")
                 } footer: {
                     Text("Tap any muscle to inspect fatigue, last session sets, and estimated hours until recovered.")
                 }
+                .bentoRowSurface()
 
                 // MARK: More (Existing StatsContent)
 
                 StatsContent(sheet: statsSheetBinding)
             }
+            .bentoListCanvas()
             .navigationTitle("Analysis")
             .sheet(item: $sheet, onDismiss: {
                 model.analysisSheetOpen = false
@@ -237,16 +241,12 @@ struct AnalysisView: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: "arrow.uturn.backward.circle.fill")
                     .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
                 Text(bannerTitle)
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.Ink.primary)
                 if depth > 1 {
-                    Text("\(depth)")
-                        .font(.caption2.weight(.bold))
-                        .monospacedDigit()
-                        .foregroundStyle(.tint)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.tint.opacity(0.16), in: Capsule())
+                    StatusPill(verbatim: "\(depth)")
                         .accessibilityLabel(String(localized: "\(depth) undoable AI changes"))
                 }
             }
@@ -277,7 +277,7 @@ struct AnalysisView: View {
                     }
                 }
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.Ink.secondary)
 
                 Button {
                     performUndo()
@@ -286,6 +286,7 @@ struct AnalysisView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
                 .controlSize(.small)
 
             case .blockedByActive:
@@ -345,11 +346,14 @@ struct AnalysisView: View {
     private func fatigueMapView(levels: [String: Double]) -> some View {
         if typeSize.isAccessibilitySize {
             VStack(spacing: 10) {
-                Picker("Body side", selection: $fatigueSide) {
-                    Text("Front").tag(BodyMap.Side.front)
-                    Text("Back").tag(BodyMap.Side.back)
-                }
-                .pickerStyle(.segmented)
+                QuietInlineTabs(
+                    label: "Body side",
+                    options: [
+                        .init(value: .front, title: "Front"),
+                        .init(value: .back, title: "Back"),
+                    ],
+                    selection: $fatigueSide
+                )
 
                 BodyMap(
                     side: fatigueSide,
@@ -371,7 +375,7 @@ struct AnalysisView: View {
                     .frame(height: 205)
                     Text("Front")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.Ink.secondary)
                 }
                 .frame(maxWidth: .infinity)
 
@@ -385,7 +389,7 @@ struct AnalysisView: View {
                     .frame(height: 205)
                     Text("Back")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.Ink.secondary)
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -399,22 +403,25 @@ struct AnalysisView: View {
                 ? String(localized: "1 muscle recovering")
                 : String(localized: "\(recoveringCount) muscles recovering"))
             .font(.footnote.weight(.medium))
-            .foregroundStyle(recoveringCount > 0 ? .primary : .secondary)
+            .foregroundStyle(recoveringCount > 0 ? Theme.Ink.primary : Theme.Ink.secondary)
     }
 
     private var fatigueLegend: some View {
         HStack(spacing: 10) {
             HStack(spacing: 4) {
-                Circle().fill(.tint).frame(width: 8, height: 8)
+                Circle().fill(Theme.accent).frame(width: 8, height: 8)
                 Text("Recovering")
             }
             HStack(spacing: 4) {
-                Circle().fill(.fill.secondary).frame(width: 8, height: 8)
+                Circle()
+                    .fill(Theme.Surface.inset)
+                    .overlay(Circle().strokeBorder(Theme.Ink.cardBorder, lineWidth: 0.5))
+                    .frame(width: 8, height: 8)
                 Text("Fresh")
             }
         }
         .font(.caption2)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Theme.Ink.secondary)
     }
 
     @ViewBuilder
@@ -426,27 +433,29 @@ struct AnalysisView: View {
             : String(localized: "~\(max(1, Int(detail.hoursToRecovered.rounded()))) h")
 
         if typeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(LocalizedStringKey(model.catalog.muscleName(slug)))
                     .font(.subheadline.weight(.medium))
-                Text("\(pct)% · \(hoursText)")
-                    .font(.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(recovering ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(Theme.Ink.primary)
+                HStack(spacing: 8) {
+                    Text("\(pct)%")
+                        .font(.system(.footnote, design: .rounded).weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(recovering ? Theme.accent : Theme.Ink.primary)
+                    StatusPill(verbatim: hoursText, color: recovering ? Theme.accent : Theme.Ink.secondary)
+                }
             }
         } else {
-            HStack {
+            HStack(spacing: 8) {
                 Text(LocalizedStringKey(model.catalog.muscleName(slug)))
                     .font(.subheadline)
-                Spacer()
+                    .foregroundStyle(Theme.Ink.primary)
+                Spacer(minLength: 6)
                 Text("\(pct)%")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(.subheadline, design: .rounded).weight(.semibold))
                     .monospacedDigit()
-                    .foregroundStyle(recovering ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-                Text("· \(hoursText)")
-                    .font(.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(recovering ? Theme.accent : Theme.Ink.primary)
+                StatusPill(verbatim: hoursText, color: recovering ? Theme.accent : Theme.Ink.secondary)
             }
         }
     }
@@ -482,15 +491,10 @@ private struct MuscleFatigueDetailSheet: View {
                     HStack {
                         Text("Status")
                         Spacer()
-                        Text(isRecovering ? "Recovering" : "Fresh")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(isRecovering ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(
-                                isRecovering ? AnyShapeStyle(.tint.opacity(0.14)) : AnyShapeStyle(.fill.tertiary),
-                                in: Capsule()
-                            )
+                        StatusPill(
+                            text: isRecovering ? "Recovering" : "Fresh",
+                            color: isRecovering ? Theme.accent : Theme.Ink.secondary
+                        )
                     }
 
                     LabeledContent("Fatigue") {

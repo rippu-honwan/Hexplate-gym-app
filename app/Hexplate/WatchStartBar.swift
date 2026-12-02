@@ -35,10 +35,22 @@ struct WatchStartBar: View {
             if recording || units.contains(where: { $0.contains(card) && $0.contains(e) }) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(ending ? "Waiting for the watch…" : recording ? "Recording on the watch" : "Next on the watch")
-                        .font(.caption.weight(.semibold)).foregroundStyle(recording ? Theme.accent : .secondary)
+                    HStack(spacing: 6) {
+                        if recording {
+                            Circle()
+                                .fill(Theme.accent)
+                                .frame(width: 6, height: 6)
+                                .accessibilityHidden(true)
+                        }
+                        Text(ending ? "Waiting for the watch…" : recording ? "Recording on the watch" : "Next on the watch")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(recording ? Theme.accent : Theme.Ink.secondary)
+                    }
                     // No picker: the exercise card on screen picks the exercise (ExerciseCards sets "cur").
-                    Text(verbatim: "\(next["exName"]?.stringValue ?? "") · \(line)").font(.subheadline).lineLimit(1)
+                    Text(verbatim: "\(next["exName"]?.stringValue ?? "") · \(line)")
+                        .font(.system(.subheadline, design: .rounded).weight(.medium))
+                        .foregroundStyle(Theme.Ink.primary)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 if recording {
@@ -47,6 +59,8 @@ struct WatchStartBar: View {
                         WatchBridge.shared.send()
                     }
                     .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .foregroundStyle(Theme.ink)
                     .disabled(ending)
                 } else {
                     Button("Start", systemImage: "applewatch") {
@@ -54,9 +68,10 @@ struct WatchStartBar: View {
                         WatchBridge.shared.send()
                     }
                     .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .foregroundStyle(Theme.ink)
                 }
             }
-            .foregroundStyle(.primary)
             .padding(.horizontal, 16).padding(.vertical, 10)
             .glassEffect(.regular, in: .rect(cornerRadius: 22))
             .padding(.horizontal, 12).padding(.bottom, 4)

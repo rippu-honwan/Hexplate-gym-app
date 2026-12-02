@@ -1,4 +1,3 @@
-import Charts
 import HexplateCore
 import SwiftUI
 
@@ -9,6 +8,11 @@ struct SegmentalBodyCard: View {
     @Binding var metric: BodyData.SegmentMetric
 
     @Environment(\.dynamicTypeSize) private var typeSize
+
+    private let metricOptions: [QuietInlineTabs<BodyData.SegmentMetric>.Option] = [
+        .init(value: .muscle, title: "Muscle"),
+        .init(value: .fat, title: "Body fat"),
+    ]
 
     private var unit: String { metric == .muscle ? "kg" : "%" }
 
@@ -31,11 +35,11 @@ struct SegmentalBodyCard: View {
         let v = values
 
         VStack(spacing: 12) {
-            Picker("Segment metric", selection: $metric) {
-                Text("Muscle").tag(BodyData.SegmentMetric.muscle)
-                Text("Body fat").tag(BodyData.SegmentMetric.fat)
-            }
-            .pickerStyle(.segmented)
+            QuietInlineTabs(
+                label: "Segment metric",
+                options: metricOptions,
+                selection: $metric
+            )
 
             if typeSize.isAccessibilitySize {
                 VStack(spacing: 10) {
@@ -84,10 +88,11 @@ struct SegmentalBodyCard: View {
         VStack(alignment: alignment, spacing: 2) {
             Text(label)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.Ink.secondary)
                 .lineLimit(1)
             Text(value)
-                .font(.subheadline.weight(.semibold))
+                .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                .foregroundStyle(Theme.Ink.primary)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
@@ -152,35 +157,48 @@ struct BodyScanView: View {
                 } header: {
                     Text(Day.date(latest.day)?.formatted(.dateTime.day().month(.wide).year().locale(Theme.locale)) ?? latest.day)
                 }
+                .bentoRowSurface()
 
-                let points: [(day: String, date: Date, value: Double)] = scans.compactMap { s in
+                let points: [QuietSplineDatum] = scans.compactMap { s in
                     guard let d = Day.date(s.day), let v = trendMetric.value(in: s) else { return nil }
-                    return (s.day, d, v)
+                    let unit = trendMetric == .bodyFat ? "%" : (trendMetric == .weight ? model.settings.unit : "kg")
+                    let spoken = d.formatted(.dateTime.day().month(.abbreviated).year().locale(Theme.locale))
+                    return QuietSplineDatum(
+                        id: s.day,
+                        date: d,
+                        value: v,
+                        valueText: "\(Format.number(v)) \(unit)",
+                        spokenLabel: spoken
+                    )
                 }
 
                 if scans.count >= 2 {
                     Section("Trends") {
-                        Picker("Metric", selection: $trendMetric) {
-                            ForEach(TrendMetric.allCases) { m in
-                                Text(m.title).tag(m)
-                            }
-                        }
-                        .pickerStyle(.segmented)
+                        QuietInlineTabs(
+                            label: "Metric",
+                            options: TrendMetric.allCases.map {
+                                QuietInlineTabs.Option(value: $0, title: $0.title)
+                            },
+                            selection: $trendMetric
+                        )
+                        .padding(.vertical, -4)
 
                         if points.count >= 2 {
-                            Chart(points, id: \.day) { p in
-                                LineMark(x: .value("Day", p.date), y: .value("Value", p.value))
-                                PointMark(x: .value("Day", p.date), y: .value("Value", p.value)).symbolSize(24)
-                            }
-                            .chartYScale(domain: .automatic(includesZero: false))
-                            .frame(height: 170)
-                            .accessibilityLabel("Body composition over time")
+                            QuietSplineChart(
+                                data: points,
+                                yAxisTitle: "Value",
+                                accessibilityTitle: "Body composition over time",
+                                includesZeroY: false,
+                                height: 176
+                            )
+                            .padding(.vertical, 4)
                         } else {
                             Text("Log at least two scans with this metric to see a trend.")
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.Ink.secondary)
                         }
                     }
+                    .bentoRowSurface()
                 }
 
                 Section("Scan history") {
@@ -191,7 +209,7 @@ struct BodyScanView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(Day.date(scan.day)?.formatted(.dateTime.day().month(.abbreviated).year().locale(Theme.locale)) ?? scan.day)
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(Theme.Ink.primary)
                                     let parts = [
                                         scan.bodyFat.map { "\(Format.number($0))%" },
                                         scan.muscleMass.map { "\(Format.number($0)) kg" },
@@ -201,29 +219,33 @@ struct BodyScanView: View {
                                         Text(parts.joined(separator: " · "))
                                             .font(.subheadline)
                                             .monospacedDigit()
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(Theme.Ink.secondary)
                                     }
                                 }
                                 Spacer()
                                 Image(systemName: "chevron.right")
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(Theme.Ink.tertiary)
+                                    .accessibilityHidden(true)
                             }
                             .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
                     }
                 }
+                .bentoRowSurface()
             } else {
                 Section {
                     Text("No body scans yet.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.Ink.secondary)
                     Button("Add scan", systemImage: "figure.arms.open") {
                         onEditScan(nil)
                     }
                 }
+                .bentoRowSurface()
             }
         }
+        .bentoListCanvas()
         .navigationTitle("Body scans")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

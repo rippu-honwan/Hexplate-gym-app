@@ -1,4 +1,3 @@
-import Charts
 import HexplateCore
 import SwiftUI
 
@@ -96,6 +95,7 @@ struct NutritionView: View {
                     } footer: {
                         Text("Allow Apple Health nutrition permissions to read third-party meals and write your Hexplate meals.")
                     }
+                    .bentoRowSurface()
                 }
 
                 // MARK: Summary & Day Selector
@@ -128,6 +128,7 @@ struct NutritionView: View {
                         }
                     }
                 }
+                .bentoRowSurface()
 
                 // MARK: Supplements (Low-Emphasis, Manual + Coach)
 
@@ -139,14 +140,16 @@ struct NutritionView: View {
                             HStack(spacing: 8) {
                                 Image(systemName: "plus.circle")
                                     .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.Ink.secondary)
+                                    .accessibilityHidden(true)
                                 Text("Add supplement")
                                     .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.Ink.secondary)
                                 Spacer(minLength: 4)
                                 Image(systemName: "chevron.right")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(Theme.Ink.tertiary)
+                                    .accessibilityHidden(true)
                             }
                         }
                         .buttonStyle(.plain)
@@ -175,29 +178,30 @@ struct NutritionView: View {
                             } label: {
                                 Label("Add supplement", systemImage: "plus")
                                     .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.Ink.secondary)
                             }
                             Button {
                                 present(.coach)
                             } label: {
                                 Label("Ask Coach", systemImage: "sparkles")
                                     .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.Ink.secondary)
                             }
                         } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Text("Supplements")
                                     .font(.subheadline)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.Ink.secondary)
                                 Spacer(minLength: 8)
                                 Text("\(activeSupplements.count)")
                                     .font(.footnote)
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(Theme.Ink.tertiary)
                                     .monospacedDigit()
                             }
                         }
                     }
                 }
+                .bentoRowSurface()
 
                 // MARK: Meals for Selected Day
 
@@ -205,7 +209,7 @@ struct NutritionView: View {
                     if dayMeals.isEmpty && externalMeals.isEmpty {
                         Text("No meals logged.")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.Ink.secondary)
                     } else {
                         ForEach(dayMeals) { meal in
                             Button {
@@ -248,78 +252,64 @@ struct NutritionView: View {
                 } header: {
                     Text("Meals")
                 }
+                .bentoRowSurface()
 
                 // MARK: Daily Trends
 
                 Section("Daily trends") {
-                    Picker("Period", selection: $period) {
-                        ForEach(Nutrition.Period.allCases) { p in
-                            Text(LocalizedStringKey(p.rawValue)).tag(p)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                    QuietInlineTabs(
+                        label: "Period",
+                        options: Nutrition.Period.allCases.map {
+                            QuietInlineTabs.Option(value: $0, title: LocalizedStringKey($0.rawValue))
+                        },
+                        selection: $period
+                    )
+                    .padding(.vertical, -4)
 
-                    Picker("Metric", selection: $trendMetric) {
-                        Text("Calories").tag(Nutrition.Metric.kcal)
-                        Text("Protein").tag(Nutrition.Metric.protein)
-                        Text("Carbs").tag(Nutrition.Metric.carbs)
-                        Text("Fat").tag(Nutrition.Metric.fat)
-                    }
-                    .pickerStyle(.segmented)
+                    QuietInlineTabs(
+                        label: "Metric",
+                        options: [
+                            .init(value: .kcal, title: "Calories"),
+                            .init(value: .protein, title: "Protein"),
+                            .init(value: .carbs, title: "Carbs"),
+                            .init(value: .fat, title: "Fat"),
+                        ],
+                        selection: $trendMetric
+                    )
+                    .padding(.vertical, -4)
 
                     if series.isEmpty {
                         Text("No nutrition data in this period.")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.Ink.secondary)
                     } else {
-                        let goalLine = goals.value(for: trendMetric)
-                        let domain = trendXDomain
-                        Chart {
-                            ForEach(series) { point in
-                                if let d = Day.date(point.day) {
-                                    let y = point.total.value(for: trendMetric)
-                                    LineMark(
-                                        x: .value("Day", d),
-                                        y: .value(metricUnit(trendMetric), y),
-                                        series: .value("Run", point.run)
-                                    )
-                                    PointMark(
-                                        x: .value("Day", d),
-                                        y: .value(metricUnit(trendMetric), y)
-                                    )
-                                    .symbolSize(24)
-                                }
-                            }
-                            if let goalLine, goalLine > 0 {
-                                RuleMark(y: .value("Goal", goalLine))
-                                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                                    .foregroundStyle(.secondary)
-                            }
+                        let unit = metricUnit(trendMetric)
+                        let splineData: [QuietSplineDatum] = series.compactMap { point in
+                            guard let d = Day.date(point.day) else { return nil }
+                            let y = point.total.value(for: trendMetric)
+                            let spoken = d.formatted(.dateTime.day().month(.abbreviated).locale(Theme.locale))
+                            return QuietSplineDatum(
+                                id: point.day,
+                                date: d,
+                                value: y,
+                                series: point.run,
+                                valueText: "\(Format.number(y, decimals: 0)) \(unit)",
+                                spokenLabel: spoken
+                            )
                         }
-                        .modifier(OptionalXDomain(domain: domain))
-                        .chartXAxis {
-                            switch period {
-                            case .week:
-                                AxisMarks(values: .stride(by: .day, count: 2)) {
-                                    AxisGridLine()
-                                    AxisValueLabel(format: .dateTime.month(.defaultDigits).day().locale(Theme.locale))
-                                }
-                            case .month:
-                                AxisMarks(values: .stride(by: .day, count: 7)) {
-                                    AxisGridLine()
-                                    AxisValueLabel(format: .dateTime.month(.defaultDigits).day().locale(Theme.locale))
-                                }
-                            case .sixMonths:
-                                AxisMarks(values: .stride(by: .month, count: 1)) {
-                                    AxisGridLine()
-                                    AxisValueLabel(format: .dateTime.month(.abbreviated).locale(Theme.locale))
-                                }
-                            }
-                        }
-                        .frame(height: 170)
-                        .accessibilityLabel(trendAccessibilityLabel)
+                        QuietSplineChart(
+                            data: splineData,
+                            yAxisTitle: unit,
+                            accessibilityTitle: trendAccessibilityLabel,
+                            goalLine: goals.value(for: trendMetric),
+                            xDomain: trendXDomain,
+                            includesZeroY: true,
+                            height: 176
+                        )
+                        .padding(.vertical, 4)
                     }
                 }
+                .bentoRowSurface()
 
                 // MARK: Body Composition
 
@@ -347,15 +337,17 @@ struct NutritionView: View {
                         } else {
                             Text("No body scans yet.")
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.Ink.secondary)
                         }
 
                         Button("Add scan", systemImage: "figure.arms.open") {
                             present(.addScan(day: nil))
                         }
                     }
+                    .bentoRowSurface()
                 }
             }
+            .bentoListCanvas()
             .navigationTitle("Nutrition")
             .navigationDestination(for: NutritionRoute.self) { route in
                 switch route {
@@ -483,7 +475,10 @@ struct NutritionView: View {
                 if let prev = Day.adding(-1, to: selectedDay) { selectedDay = prev }
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.body.weight(.semibold))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.Ink.primary)
+                    .frame(width: 34, height: 34)
+                    .background(Theme.Surface.inset, in: Circle())
                     .frame(width: 44, height: 44)
                     .contentShape(.rect)
             }
@@ -494,6 +489,7 @@ struct NutritionView: View {
 
             Text(dayHeading(selectedDay))
                 .font(.headline)
+                .foregroundStyle(Theme.Ink.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
 
@@ -505,7 +501,10 @@ struct NutritionView: View {
                 }
             } label: {
                 Image(systemName: "chevron.right")
-                    .font(.body.weight(.semibold))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(selectedDay >= model.today ? Theme.Ink.tertiary : Theme.Ink.primary)
+                    .frame(width: 34, height: 34)
+                    .background(Theme.Surface.inset, in: Circle())
                     .frame(width: 44, height: 44)
                     .contentShape(.rect)
             }
@@ -513,7 +512,7 @@ struct NutritionView: View {
             .disabled(selectedDay >= model.today)
             .accessibilityLabel("Next day")
         }
-        .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
+        .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
     }
 
     private func dayHeading(_ iso: String) -> String {
@@ -540,20 +539,22 @@ struct NutritionView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
 
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             headerLayout {
                 HStack(spacing: 6) {
                     Text(title)
+                        .foregroundStyle(Theme.Ink.primary)
                     if let subtitle {
                         Text(verbatim: subtitle)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.Ink.secondary)
                     }
                 }
                 if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 Text(verbatim: valueText)
+                    .font(.system(.subheadline, design: .rounded).weight(.medium))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.Ink.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
@@ -576,11 +577,11 @@ struct NutritionView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(verbatim: title)
                         .font(.subheadline)
-                        .foregroundStyle(counted ? .primary : .secondary)
+                        .foregroundStyle(counted ? Theme.Ink.primary : Theme.Ink.secondary)
                     if let doseText {
                         Text(verbatim: "· \(doseText)")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.Ink.secondary)
                             .monospacedDigit()
                             .accessibilityLabel(doseText)
                     }
@@ -596,25 +597,20 @@ struct NutritionView: View {
                     if !parts.isEmpty {
                         Text(verbatim: parts.joined(separator: " · "))
                             .font(.caption)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(Theme.Ink.tertiary)
                             .monospacedDigit()
                     }
                 }
                 if let note = item.note, !note.isEmpty {
                     Text(verbatim: note)
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Theme.Ink.tertiary)
                         .lineLimit(1)
                 }
             }
             Spacer(minLength: 6)
             if counted {
-                Text("Counted")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.secondary.opacity(0.14), in: Capsule())
+                StatusPill(text: "Counted", color: Theme.Ink.secondary)
             }
         }
         .padding(.vertical, 1)
@@ -629,7 +625,7 @@ struct NutritionView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
             : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
         return rowLayout {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 if !typeSize.isAccessibilitySize, let badgeTitle {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         if meal.starred {
@@ -640,13 +636,8 @@ struct NutritionView: View {
                         }
                         Text(title)
                             .font(.body)
-                            .foregroundStyle(.primary)
-                        Text(verbatim: badgeTitle)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color(.tertiarySystemFill), in: Capsule())
+                            .foregroundStyle(Theme.Ink.primary)
+                        StatusPill(verbatim: badgeTitle, color: Theme.Ink.secondary)
                     }
                 } else {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -658,24 +649,22 @@ struct NutritionView: View {
                         }
                         Text(title)
                             .font(.body)
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Theme.Ink.primary)
                     }
                     if let badgeTitle {
-                        Text(verbatim: badgeTitle)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
+                        StatusPill(verbatim: badgeTitle, color: Theme.Ink.secondary)
                     }
                 }
                 if !details.isEmpty {
                     Text(verbatim: details)
                         .font(.caption)
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.Ink.secondary)
                 }
                 if let note = meal.note, !note.isEmpty {
                     Text(note)
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.Ink.tertiary)
                         .lineLimit(1)
                 }
             }
@@ -686,7 +675,7 @@ struct NutritionView: View {
                 Text(verbatim: time)
                     .font(.caption)
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.Ink.secondary)
             }
         }
         .contentShape(.rect)
@@ -708,15 +697,16 @@ struct NutritionView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "heart.fill")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.Ink.secondary)
+                        .accessibilityHidden(true)
                     Text(ext.name)
                         .font(.body)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Theme.Ink.primary)
                 }
                 Text(verbatim: details.isEmpty ? ext.sourceName : "\(ext.sourceName) · \(details)")
                     .font(.caption)
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.Ink.secondary)
             }
             if !typeSize.isAccessibilitySize {
                 Spacer(minLength: 0)
@@ -725,7 +715,7 @@ struct NutritionView: View {
                 Text(verbatim: time)
                     .font(.caption)
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.Ink.secondary)
             }
         }
         .accessibilityElement(children: .combine)
@@ -758,18 +748,6 @@ struct NutritionView: View {
         case .protein: "Daily protein over time"
         case .carbs: "Daily carbs over time"
         case .fat: "Daily fat over time"
-        }
-    }
-}
-
-private struct OptionalXDomain: ViewModifier {
-    let domain: ClosedRange<Date>?
-
-    func body(content: Content) -> some View {
-        if let domain {
-            content.chartXScale(domain: domain)
-        } else {
-            content
         }
     }
 }

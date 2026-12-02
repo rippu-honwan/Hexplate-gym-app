@@ -262,21 +262,39 @@ struct KPISheenTile: View {
     }
 }
 
-/// Adaptive 2x2 container for `KPISheenTile`s: renders a 2-column grid at standard text sizes
-/// and collapses cleanly to a single-column vertical stack at Accessibility Dynamic Type sizes.
+/// Adaptive eager 2x2 container for `KPISheenTile`s: renders 2-up rows at standard text sizes
+/// and collapses to a single column at Accessibility Dynamic Type sizes. Uses eager `VStack`/`HStack`
+/// + `Group(subviews:)` keyed by `dynamicTypeSize` so self-sizing `List` rows always recalculate
+/// their exact height after live Dynamic Type changes, even when a tab was off-screen.
 struct KPIGrid<Content: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @ViewBuilder let content: () -> Content
 
-    private var columns: [GridItem] {
-        let count = typeSize.isAccessibilitySize ? 1 : 2
-        return Array(repeating: GridItem(.flexible(), spacing: DesignTokens.kpiGap), count: count)
-    }
-
     var body: some View {
-        LazyVGrid(columns: columns, spacing: DesignTokens.kpiGap) {
-            content()
+        Group(subviews: content()) { subviews in
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: DesignTokens.kpiGap) {
+                    ForEach(subviews) { view in
+                        view
+                    }
+                }
+            } else {
+                let rowCount = (subviews.count + 1) / 2
+                VStack(spacing: DesignTokens.kpiGap) {
+                    ForEach(0..<rowCount, id: \.self) { row in
+                        let first = row * 2
+                        let second = first + 1
+                        HStack(spacing: DesignTokens.kpiGap) {
+                            subviews[first]
+                            if second < subviews.count {
+                                subviews[second]
+                            }
+                        }
+                    }
+                }
+            }
         }
+        .id(typeSize)
     }
 }
 
@@ -354,9 +372,21 @@ struct QuietInlineTabs<Selection: Hashable>: View {
 struct StatusPill: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
-    let text: LocalizedStringKey
+    private let label: Text
     var color: Color = Theme.accent
     var systemImage: String? = nil
+
+    init(text: LocalizedStringKey, color: Color = Theme.accent, systemImage: String? = nil) {
+        self.label = Text(text)
+        self.color = color
+        self.systemImage = systemImage
+    }
+
+    init(verbatim: String, color: Color = Theme.accent, systemImage: String? = nil) {
+        self.label = Text(verbatim: verbatim)
+        self.color = color
+        self.systemImage = systemImage
+    }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -365,8 +395,9 @@ struct StatusPill: View {
                     .font(.caption2.weight(.semibold))
                     .accessibilityHidden(true)
             }
-            Text(text)
+            label
                 .font(.caption2.weight(.semibold))
+                .monospacedDigit()
                 .lineLimit(1)
         }
         .foregroundStyle(color)
@@ -520,6 +551,7 @@ struct QuietSplineDatum: Identifiable, Sendable {
     let series: Int
     let valueText: String
     let spokenLabel: String
+    let emphasized: Bool
 
     init(
         id: String,
@@ -527,7 +559,8 @@ struct QuietSplineDatum: Identifiable, Sendable {
         value: Double,
         series: Int = 0,
         valueText: String,
-        spokenLabel: String
+        spokenLabel: String,
+        emphasized: Bool = false
     ) {
         self.id = id
         self.date = date
@@ -535,6 +568,7 @@ struct QuietSplineDatum: Identifiable, Sendable {
         self.series = series
         self.valueText = valueText
         self.spokenLabel = spokenLabel
+        self.emphasized = emphasized
     }
 }
 
@@ -549,22 +583,53 @@ struct QuietSplineChart: View {
     var includesZeroY: Bool = true
     var height: CGFloat = 170
 
+    /// Explicit Y domain when `includesZeroY == false`, so `AreaMark` anchors to `lowerBound`
+    /// instead of implicitly pulling `0` into the axis and flattening tight trends.
+    private var zoomedYDomain: ClosedRange<Double>? {
+        guard !includesZeroY, !data.isEmpty else { return nil }
+        var values = data.map(\.value)
+        if let goalLine, goalLine > 0 {
+            values.append(goalLine)
+        }
+        guard let minVal = values.min(), let maxVal = values.max() else { return nil }
+        let span = maxVal - minVal
+        let pad = span > 0 ? max(span * 0.18, abs(maxVal) * 0.005) : max(abs(maxVal) * 0.05, 1.0)
+        let rawLower = minVal - pad
+        let lower = minVal >= 0 ? max(0, rawLower) : rawLower
+        let upper = maxVal + pad
+        return lower < upper ? lower...upper : (lower - 1)...(upper + 1)
+    }
+
     var body: some View {
+        let yDomain = zoomedYDomain
+        let areaGradient = LinearGradient(
+            colors: [Theme.accent.opacity(0.18), Theme.accent.opacity(0.0)],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+
         Chart {
             ForEach(data) { point in
-                AreaMark(
-                    x: .value("Date", point.date),
-                    y: .value(yAxisTitle, point.value),
-                    series: .value("Run", point.series)
-                )
-                .interpolationMethod(.monotone)
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [Theme.accent.opacity(0.18), Theme.accent.opacity(0.0)],
-                        startPoint: .top,
-                        endPoint: .bottom
+                if let yDomain {
+                    AreaMark(
+                        x: .value("Date", point.date),
+                        yStart: .value(yAxisTitle, yDomain.lowerBound),
+                        yEnd: .value(yAxisTitle, point.value),
+                        series: .value("Run", point.series)
                     )
-                )
+                    .interpolationMethod(.monotone)
+                    .foregroundStyle(areaGradient)
+                    .accessibilityHidden(true)
+                } else {
+                    AreaMark(
+                        x: .value("Date", point.date),
+                        y: .value(yAxisTitle, point.value),
+                        series: .value("Run", point.series)
+                    )
+                    .interpolationMethod(.monotone)
+                    .foregroundStyle(areaGradient)
+                    .accessibilityHidden(true)
+                }
 
                 LineMark(
                     x: .value("Date", point.date),
@@ -574,18 +639,26 @@ struct QuietSplineChart: View {
                 .interpolationMethod(.monotone)
                 .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                 .foregroundStyle(Theme.accent)
+                .accessibilityHidden(true)
 
                 PointMark(
                     x: .value("Date", point.date),
                     y: .value(yAxisTitle, point.value)
                 )
-                .symbolSize(36)
-                .foregroundStyle(Theme.Surface.card)
+                .symbolSize(point.emphasized ? 64 : 36)
+                .foregroundStyle(point.emphasized ? Theme.accent : Theme.Surface.card)
                 .symbol {
-                    Circle()
-                        .fill(Theme.Surface.card)
-                        .overlay(Circle().stroke(Theme.accent, lineWidth: 2))
-                        .frame(width: 7, height: 7)
+                    if point.emphasized {
+                        Circle()
+                            .fill(Theme.accent)
+                            .overlay(Circle().stroke(Theme.Surface.card, lineWidth: 1.75))
+                            .frame(width: 9, height: 9)
+                    } else {
+                        Circle()
+                            .fill(Theme.Surface.card)
+                            .overlay(Circle().stroke(Theme.accent, lineWidth: 2))
+                            .frame(width: 7, height: 7)
+                    }
                 }
                 .accessibilityLabel(Text(verbatim: point.spokenLabel))
                 .accessibilityValue(Text(verbatim: point.valueText))
@@ -597,7 +670,7 @@ struct QuietSplineChart: View {
                     .foregroundStyle(Theme.Ink.tertiary)
             }
         }
-        .chartYScale(domain: .automatic(includesZero: includesZeroY))
+        .modifier(QuietChartYScale(domain: yDomain, includesZero: includesZeroY))
         .modifier(QuietChartXDomain(domain: xDomain))
         .chartXAxis {
             AxisMarks(values: .automatic(desiredCount: 4)) { _ in
@@ -613,6 +686,19 @@ struct QuietSplineChart: View {
         }
         .frame(height: height)
         .accessibilityLabel(accessibilityTitle)
+    }
+}
+
+private struct QuietChartYScale: ViewModifier {
+    let domain: ClosedRange<Double>?
+    let includesZero: Bool
+
+    func body(content: Content) -> some View {
+        if let domain {
+            content.chartYScale(domain: domain)
+        } else {
+            content.chartYScale(domain: .automatic(includesZero: includesZero))
+        }
     }
 }
 

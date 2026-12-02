@@ -23,44 +23,70 @@ struct ProfileView: View {
 
     var body: some View {
         @Bindable var model = model
+        let bodyOn = Modules.isOn(model.root, "body")
+        let motivationOn = Modules.isOn(model.root, "motivation")
+        let strengthOn = Modules.isOn(model.root, "strength")
+        let lastWeight = bodyOn ? BodyData.weights(model.root).last : nil
+        let weekAvg = bodyOn ? BodyData.weekAverage(model.root, today: model.today) : nil
+        let rmRows = strengthOn ? Stats.groupRMProgress(model.root, today: model.today, catalog: model.catalog) : []
+
         NavigationStack(path: $path) {
             List {
-                if Modules.isOn(model.root, "motivation") {
+                // MARK: Profile Bento Hero Summary
+
+                Section {
+                    profileHeroGrid(
+                        bodyOn: bodyOn,
+                        motivationOn: motivationOn,
+                        strengthOn: strengthOn,
+                        lastWeight: lastWeight,
+                        weekAvg: weekAvg,
+                        rmRows: rmRows
+                    )
+                    .bentoFlushSection()
+                }
+
+                if motivationOn {
                     WrappedHomeSection()
+                        .bentoRowSurface()
                     StreakPartySection()
+                        .bentoRowSurface()
                     ChallengesSection()
+                        .bentoRowSurface()
                 }
 
                 // Look & Home -> Body weight (S.showWeightCard, Body module): latest weigh-in, weekly avg, and one-tap logging.
-                if Modules.isOn(model.root, "body"), model.root["showWeightCard"] != .bool(false) {
+                if bodyOn, model.root["showWeightCard"] != .bool(false) {
                     Section {
-                        let last = BodyData.weights(model.root).last
                         LabeledContent("Body weight") {
-                            Text(last.map { "\(Format.number($0.weight, decimals: model.settings.weightDecimals)) \(model.settings.unit)" } ?? "–")
+                            Text(lastWeight.map { "\(Format.number($0.weight, decimals: model.settings.weightDecimals)) \(model.settings.unit)" } ?? "–")
+                                .font(.system(.body, design: .rounded).weight(.medium))
                                 .monospacedDigit()
                         }
-                        if let week = BodyData.weekAverage(model.root, today: model.today) {
+                        if let week = weekAvg {
                             LabeledContent("This week avg") {
                                 HStack(spacing: 6) {
                                     Text("\(Format.number(week.avg, decimals: model.settings.weightDecimals)) \(model.settings.unit)")
                                     if let d = week.delta {
                                         Text("(\(signedDelta(d, decimals: model.settings.weightDecimals)))")
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(Theme.Ink.secondary)
                                     }
                                 }
                                 .monospacedDigit()
                             }
                         }
-                        Button(last?.day == model.today ? "Change today’s weight" : "Log weight", systemImage: "scalemass") {
+                        Button(lastWeight?.day == model.today ? "Change today’s weight" : "Log weight", systemImage: "scalemass") {
                             model.presentWeightSheet = true
                         }
                     }
+                    .bentoRowSurface()
                 }
 
                 if let latest = model.months.first?.items.first {
                     Section("Latest workout") {
                         NavigationLink(value: WorkoutLink(id: latest.id)) { WorkoutRow(item: latest) }
                     }
+                    .bentoRowSurface()
                 }
 
                 Section("Training calendar") {
@@ -81,11 +107,17 @@ struct ProfileView: View {
                     if model.months.isEmpty {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("No workouts yet").font(.headline)
-                                Text("Import your backup to see your history here.").font(.subheadline).foregroundStyle(.secondary)
+                                Text("No workouts yet")
+                                    .font(.headline)
+                                    .foregroundStyle(Theme.Ink.primary)
+                                Text("Import your backup to see your history here.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(Theme.Ink.secondary)
                             }
                         } icon: {
-                            Image(systemName: "dumbbell").foregroundStyle(.tint)
+                            Image(systemName: "dumbbell")
+                                .foregroundStyle(.tint)
+                                .accessibilityHidden(true)
                         }
                         Button("Import data", systemImage: "square.and.arrow.down") { importing = true }
                     } else {
@@ -94,13 +126,15 @@ struct ProfileView: View {
                         }
                     }
                 }
+                .bentoRowSurface()
 
-                if Modules.isOn(model.root, "strength") {
-                    RMProgressSection()
+                if strengthOn {
+                    RMProgressSection(rows: rmRows)
                 }
 
                 LastWeekTargetsSection()
             }
+            .bentoListCanvas()
             .navigationTitle("Profile")
             .workoutDestination()
             .navigationDestination(for: LiftLink.self) { OneRepMaxView(id: $0.id) }
@@ -155,6 +189,82 @@ struct ProfileView: View {
             }
             .onChange(of: model.analysisSheetOpen) {
                 if !model.analysisSheetOpen { drainWeighInRequest() }
+            }
+        }
+    }
+
+    private func profileHeroGrid(
+        bodyOn: Bool,
+        motivationOn: Bool,
+        strengthOn: Bool,
+        lastWeight: BodyData.Reading?,
+        weekAvg: BodyData.WeekAverage?,
+        rmRows: [Stats.GroupRMProgress]
+    ) -> some View {
+        let unit = model.settings.unit
+        let decimals = model.settings.weightDecimals
+        let totalWorkouts = model.history?.workouts.count ?? 0
+        let streak = motivationOn ? WidgetData.streak(model.root, today: model.today) : nil
+        let overall = rmRows.first { $0.id == "Overall" }
+
+        let weightValue = lastWeight.map { "\(Format.number($0.weight, decimals: decimals)) \(unit)" } ?? "–"
+        let weightDetail: String = if let d = weekAvg?.delta {
+            "\(signedDelta(d, decimals: decimals)) \(unit)"
+        } else {
+            String(localized: "Log weight")
+        }
+
+        let (rmValue, rmDetail): (String, String) = {
+            if let d = overall?.change4w {
+                let primary = d.pct.map { "\(signedDelta($0))%" } ?? "\(signedDelta(d.delta)) \(unit)"
+                return (primary, "\(Format.number(d.current)) \(unit)")
+            }
+            if let current = overall?.current {
+                return ("\(Format.number(current)) \(unit)", String(localized: "4 weeks"))
+            }
+            return ("–", String(localized: "4 weeks"))
+        }()
+
+        return KPIGrid {
+            if bodyOn {
+                KPISheenTile(
+                    title: "Body weight",
+                    value: weightValue,
+                    detail: weightDetail,
+                    systemImage: "scalemass.fill",
+                    style: .accent
+                ) {
+                    model.presentWeightSheet = true
+                }
+            }
+
+            KPISheenTile(
+                title: "Workouts",
+                value: "\(totalWorkouts)",
+                detail: String(localized: "All time"),
+                systemImage: "figure.strengthtraining.traditional",
+                style: bodyOn ? .neutral : .accent,
+                action: model.months.isEmpty ? nil : { path.append(ProfileRoute.history) }
+            )
+
+            if let streak {
+                KPISheenTile(
+                    title: "Week streak",
+                    value: "\(streak.current)",
+                    detail: tr("Best: {0}", streak.best),
+                    systemImage: "flame.fill",
+                    style: .neutral
+                )
+            }
+
+            if strengthOn {
+                KPISheenTile(
+                    title: "1RM (4w)",
+                    value: rmValue,
+                    detail: rmDetail,
+                    systemImage: "bolt.fill",
+                    style: .accent
+                )
             }
         }
     }
@@ -239,24 +349,29 @@ private struct RMProgressSection: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
+    let rows: [Stats.GroupRMProgress]
     @State private var comparison: Comparison = .fourWeeks
 
+    private let comparisonOptions: [QuietInlineTabs<Comparison>.Option] = [
+        .init(value: .fourWeeks, title: "4 weeks"),
+        .init(value: .firstRecord, title: "First record"),
+    ]
+
     var body: some View {
-        let rows = Stats.groupRMProgress(model.root, today: model.today, catalog: model.catalog)
         let activeGroups = rows.filter { $0.id != "Overall" && $0.current != nil }.count
 
         Section("Estimated 1RM progress") {
             if activeGroups == 0 {
                 Text("No 1RM data yet.")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.Ink.secondary)
             } else {
-                Picker("Compare against", selection: $comparison) {
-                    ForEach(Comparison.allCases) { mode in
-                        Text(LocalizedStringKey(mode.rawValue)).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
+                QuietInlineTabs(
+                    label: "Compare against",
+                    options: comparisonOptions,
+                    selection: $comparison
+                )
+                .padding(.vertical, -4)
 
                 ForEach(rows) { row in
                     if let exId = row.exerciseId {
@@ -269,6 +384,7 @@ private struct RMProgressSection: View {
                 }
             }
         }
+        .bentoRowSurface()
     }
 
     @ViewBuilder
@@ -276,22 +392,23 @@ private struct RMProgressSection: View {
         let delta = comparison == .fourWeeks ? row.change4w : row.changeFromFirst
         let headlineValue: Double? = row.id == "Overall" ? (delta?.current ?? row.current) : row.current
         let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
             : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
 
         layout {
             VStack(alignment: .leading, spacing: 2) {
                 Text(LocalizedStringKey(row.id))
                     .font(row.id == "Overall" ? .headline : .body)
+                    .foregroundStyle(Theme.Ink.primary)
                 if let exId = row.exerciseId, let name = model.catalog[exId]?.displayName {
                     Text(name)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.Ink.secondary)
                         .lineLimit(1)
                 } else if row.id == "Overall", let delta, delta.groupCount < activeGroups {
                     Text(String(localized: "\(delta.groupCount) of \(activeGroups) groups"))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.Ink.secondary)
                 }
             }
 
@@ -299,32 +416,31 @@ private struct RMProgressSection: View {
                 Spacer(minLength: 0)
             }
 
-            VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
+            VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 4) {
                 if let value = headlineValue {
                     Text("\(Format.number(value)) \(model.settings.unit)")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                        .foregroundStyle(Theme.Ink.primary)
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.65)
                 } else {
                     Text("–")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.Ink.secondary)
                 }
 
                 if let delta {
                     let unitText = "\(signedDelta(delta.delta)) \(model.settings.unit)"
                     let pctText = delta.pct.map { " (\(signedDelta($0))%)" } ?? ""
-                    Text(unitText + pctText)
-                        .font(.caption)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-                        .foregroundStyle(delta.delta > 0 ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.secondary))
+                    StatusPill(
+                        verbatim: unitText + pctText,
+                        color: delta.delta > 0 ? Theme.accent : Theme.Ink.secondary
+                    )
                 } else if headlineValue != nil {
                     Text("–")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.Ink.secondary)
                 }
             }
         }
@@ -347,5 +463,6 @@ private struct LastWeekTargetsSection: View {
         } footer: {
             Text("Ticked-off work sets, shared out by how much each exercise works a muscle.")
         }
+        .bentoRowSurface()
     }
 }

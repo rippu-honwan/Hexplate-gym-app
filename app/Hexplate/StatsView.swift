@@ -1,4 +1,3 @@
-import Charts
 import HexplateCore
 import SwiftUI
 
@@ -29,50 +28,73 @@ struct StatsContent: View {
     @Binding var sheet: StatsSheet?
 
     var body: some View {
-        if Modules.isOn(model.root, "motivation") { StreakSection() }
+        if Modules.isOn(model.root, "motivation") {
+            StreakSection()
+                .bentoRowSurface()
+        }
         if Modules.isOn(model.root, "body") { bodySection }
         MuscleSetsSection()
+            .bentoRowSurface()
         volumeSection
         daysSection
         if Modules.isOn(model.root, "strength") { strengthSection }
         if Modules.isOn(model.root, "motivation") {
             TrophyShelfSection()
+                .bentoRowSurface()
             WrappedYearsSection()
+                .bentoRowSurface()
         }
         Section {
             NavigationLink("Structural balance") { BalanceView() }
         } footer: {
             Text("How each lift compares with the others, against a strength standard.")
         }
+        .bentoRowSurface()
         Section {
             NavigationLink("Performance report (PDF)") { ReportView() }
         } footer: {
             Text("Totals, charts, new bests and every set over a stretch of days, to print or send to your coach.")
         }
+        .bentoRowSurface()
     }
 
     // MARK: Body
 
     @ViewBuilder private var bodySection: some View {
         let weights = BodyData.weights(model.root)
+        let goal = BodyData.goal(model.root)
         Section {
             if let last = weights.last {
                 LabeledContent("Body weight") {
-                    Text("\(Format.number(last.weight)) \(model.settings.unit)").monospacedDigit()
+                    Text("\(Format.number(last.weight)) \(model.settings.unit)")
+                        .font(.system(.body, design: .rounded).weight(.medium))
+                        .monospacedDigit()
                 }
-                if let goal = BodyData.goal(model.root) {
+                if let goal {
                     LabeledContent("Goal", value: "\(Format.number(goal)) \(model.settings.unit)")
+                        .monospacedDigit()
                 }
                 if weights.count > 1 {
-                    Chart(weights.suffix(90)) { r in
-                        if let d = Day.date(r.day) {
-                            LineMark(x: .value("Day", d), y: .value("Weight", r.weight))
-                            PointMark(x: .value("Day", d), y: .value("Weight", r.weight)).symbolSize(16)
-                        }
+                    let weightData: [QuietSplineDatum] = weights.suffix(90).compactMap { r in
+                        guard let d = Day.date(r.day) else { return nil }
+                        let spoken = d.formatted(.dateTime.day().month(.abbreviated).locale(Theme.locale))
+                        return QuietSplineDatum(
+                            id: r.day,
+                            date: d,
+                            value: r.weight,
+                            valueText: "\(Format.number(r.weight)) \(model.settings.unit)",
+                            spokenLabel: spoken
+                        )
                     }
-                    .chartYScale(domain: .automatic(includesZero: false))
-                    .frame(height: 140)
-                    .accessibilityLabel("Body weight over time")
+                    QuietSplineChart(
+                        data: weightData,
+                        yAxisTitle: "Weight",
+                        accessibilityTitle: "Body weight over time",
+                        goalLine: goal,
+                        includesZeroY: false,
+                        height: 156
+                    )
+                    .padding(.vertical, 4)
                 }
             }
             Button("Log weight", systemImage: "scalemass") { sheet = .weight }
@@ -87,6 +109,7 @@ struct StatsContent: View {
         } header: {
             Text("Body")
         }
+        .bentoRowSurface()
     }
 
     // MARK: Training
@@ -94,15 +117,29 @@ struct StatsContent: View {
     @ViewBuilder private var volumeSection: some View {
         let weeks = Stats.weeklyVolume(model.root, today: model.today)
         if weeks.contains(where: { $0.volume > 0 }) {
-            Section("Volume per week") {
-                Chart(weeks, id: \.week) { w in
-                    if let d = Day.date(w.week) {
-                        BarMark(x: .value("Week", d, unit: .weekOfYear), y: .value("Volume", w.volume))
-                    }
-                }
-                .frame(height: 140)
-                .accessibilityLabel("Volume per week, last 12 weeks")
+            let unit = model.settings.unit
+            let bars: [SelectedBarDatum] = weeks.compactMap { w in
+                guard let d = Day.date(w.week) else { return nil }
+                let label = d.formatted(.dateTime.day().month(.abbreviated).locale(Theme.locale))
+                return SelectedBarDatum(
+                    id: w.week,
+                    date: d,
+                    value: w.volume,
+                    valueText: "\(Format.number(w.volume, decimals: 0)) \(unit)",
+                    axisLabel: label,
+                    spokenLabel: label
+                )
             }
+            Section("Volume per week") {
+                SelectedBarChart(
+                    data: bars,
+                    yAxisTitle: "Volume",
+                    accessibilityTitle: "Volume per week, last 12 weeks",
+                    height: 176
+                )
+                .padding(.vertical, 4)
+            }
+            .bentoRowSurface()
         }
     }
 
@@ -117,19 +154,21 @@ struct StatsContent: View {
                         GridRow {
                             ForEach(weeks, id: \.self) { w in
                                 let day = Day.adding(d, to: w) ?? ""
-                                RoundedRectangle(cornerRadius: 3)
-                                    .fill(trained.contains(day) ? AnyShapeStyle(.tint) : AnyShapeStyle(.fill.tertiary))
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .fill(trained.contains(day) ? Theme.accent : Theme.Surface.inset)
                                     .opacity(day > model.today ? 0.3 : 1)
                                     .aspectRatio(1, contentMode: .fit)
                             }
                         }
                     }
                 }
+                .padding(.vertical, 4)
                 .accessibilityElement()
                 .accessibilityLabel("\(weeks.flatMap { w in (0..<7).compactMap { Day.adding($0, to: w) } }.filter(trained.contains).count) training days in the last 18 weeks")
             } header: {
                 Text("Training days")
             }
+            .bentoRowSurface()
         }
     }
 
@@ -139,21 +178,24 @@ struct StatsContent: View {
         Section {
             ForEach(levels, id: \.id) { l in
                 NavigationLink(value: LiftLink(id: l.id)) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 8) {
                             Text(model.catalog[l.id]?.displayName ?? l.lift)
-                            Spacer()
-                            Text(Stats.levels[l.level]).foregroundStyle(.tint)
+                                .foregroundStyle(Theme.Ink.primary)
+                            Spacer(minLength: 4)
+                            StatusPill(text: LocalizedStringKey(Stats.levels[l.level]))
                         }
                         Text("\(Format.number(l.ratio, decimals: 2))× body weight" + (l.nextWeight.map { " · \(Format.number($0)) \(model.settings.unit) for \(Stats.levels[l.level + 1].lowercased())" } ?? ""))
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.Ink.secondary)
                     }
+                    .padding(.vertical, 1)
                 }
             }
             ForEach(lifts.filter { id in !levels.contains { $0.id == id.id } }, id: \.id) { lift in
                 NavigationLink(value: LiftLink(id: lift.id)) {
                     LabeledContent(model.catalog[lift.id]?.displayName ?? lift.id, value: "\(Format.number(lift.best)) \(model.settings.unit)")
+                        .monospacedDigit()
                 }
             }
         } header: {
@@ -161,6 +203,7 @@ struct StatsContent: View {
         } footer: {
             Text(levels.isEmpty ? "Estimated one-rep maxes (\(Stats.formulaNames[Stats.formula(model.root)] ?? "Epley")). Log your body weight to see strength levels." : "Estimated one-rep maxes (\(Stats.formulaNames[Stats.formula(model.root)] ?? "Epley")).")
         }
+        .bentoRowSurface()
     }
 
     /// Exercises with an estimated one-rep max, best first.
@@ -180,29 +223,45 @@ struct OneRepMaxView: View {
 
     var body: some View {
         let series = Stats.oneRepMaxSeries(model.root, id, catalog: model.catalog)
+        let unit = model.settings.unit
+        let splineData: [QuietSplineDatum] = series.compactMap { p in
+            guard let d = Day.date(p.day) else { return nil }
+            let spoken = d.formatted(.dateTime.day().month(.abbreviated).year().locale(Theme.locale))
+            return QuietSplineDatum(
+                id: p.day,
+                date: d,
+                value: p.estimate,
+                valueText: "\(Format.number(p.estimate)) \(unit)",
+                spokenLabel: spoken
+            )
+        }
         List {
             Section {
-                Chart(series, id: \.day) { p in
-                    if let d = Day.date(p.day) {
-                        LineMark(x: .value("Day", d), y: .value("Estimated 1RM", p.estimate))
-                        PointMark(x: .value("Day", d), y: .value("Estimated 1RM", p.estimate)).symbolSize(20)
-                    }
-                }
-                .chartYScale(domain: .automatic(includesZero: false))
-                .frame(height: 200)
-                .accessibilityLabel("Estimated one-rep max over time")
+                QuietSplineChart(
+                    data: splineData,
+                    yAxisTitle: "Estimated 1RM",
+                    accessibilityTitle: "Estimated one-rep max over time",
+                    includesZeroY: false,
+                    height: 200
+                )
+                .padding(.vertical, 4)
             }
+            .bentoRowSurface()
             Section("Sessions") {
                 ForEach(series.reversed(), id: \.day) { p in
                     LabeledContent {
-                        Text("\(Format.number(p.estimate)) \(model.settings.unit)").monospacedDigit()
+                        Text("\(Format.number(p.estimate)) \(model.settings.unit)")
+                            .font(.system(.body, design: .rounded).weight(.medium))
+                            .monospacedDigit()
                     } label: {
                         Text(Day.date(p.day)?.formatted(.dateTime.day().month(.abbreviated).year().locale(Theme.locale)) ?? p.day)
                         Text("\(Format.number(p.weight)) × \(Int(p.reps))")
                     }
                 }
             }
+            .bentoRowSurface()
         }
+        .bentoListCanvas()
         .navigationTitle(model.catalog[id]?.displayName ?? id)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -325,6 +384,7 @@ private struct BalanceView: View {
                     ForEach(Balance.templates, id: \.id) { Text($0.label).tag($0.id) }
                 }
             }
+            .bentoRowSurface()
             if let template {
                 Section {
                     ForEach(Balance.compute(model.root, template, catalog: model.catalog), id: \.roleId) { r in
@@ -335,14 +395,16 @@ private struct BalanceView: View {
                                     Button("Use default exercise", systemImage: "arrow.uturn.backward") { setOverride(template, role, nil) }
                                 }
                             } label: { row(r, role: role) }
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Theme.Ink.primary)
                         }
                     }
                 } footer: {
                     Text("Balanced: at the standard. Borderline: within 5 points of it. Estimated from your best logged sets.")
                 }
+                .bentoRowSurface()
             }
         }
+        .bentoListCanvas()
         .navigationTitle("Structural balance")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: Binding(get: { picking != nil }, set: { if !$0 { picking = nil } })) {
@@ -392,18 +454,20 @@ struct MuscleTargetRow: View {
     let row: Stats.MuscleWeek
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(LocalizedStringKey(model.catalog.muscleName(row.slug)))
+                    .foregroundStyle(Theme.Ink.primary)
                 Spacer()
                 Text("\(Format.number(row.sets)) / \(Int(row.low))–\(Int(row.high))")
+                    .font(.system(.subheadline, design: .rounded).weight(.medium))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.Ink.secondary)
             }
             .font(.subheadline)
             Gauge(value: min(row.sets, row.high), in: 0...max(row.high, 1)) {}
                 .gaugeStyle(.linearCapacity)
-                .tint(row.status == "below" ? Color.secondary : Theme.accent)
+                .tint(row.status == "below" ? Theme.Ink.tertiary : Theme.accent)
         }
         .accessibilityElement(children: .combine)
     }

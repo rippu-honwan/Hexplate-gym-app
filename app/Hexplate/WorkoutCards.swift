@@ -1,4 +1,3 @@
-import Charts
 import HexplateCore
 import SwiftUI
 
@@ -13,23 +12,54 @@ import SwiftUI
 /// trains, darker for more of today's sets.
 struct WorkoutHeader: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let entries = model.activeEntries
         let p = ExerciseRecords.progress(entries)
         let unit = model.settings.unit
         let volume = entries.reduce(0) { $0 + ExerciseRecords.metrics([$1]).session }
+        let levels = ExerciseRecords.sessionMuscles(entries, catalog: model.catalog)
+
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(p.total > 0 ? "\(Int((Double(p.done) / Double(p.total) * 100).rounded()))%" : "–")
-                        .font(.title2.weight(.semibold)).monospacedDigit()
-                    Text("done").font(.subheadline).foregroundStyle(.secondary)
-                    Spacer()
+            VStack(alignment: .leading, spacing: 8) {
+                let headerLayout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                    : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+
+                headerLayout {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text(p.total > 0 ? "\(Int((Double(p.done) / Double(p.total) * 100).rounded()))%" : "–")
+                            .font(.system(.title2, design: .rounded).weight(.semibold))
+                            .foregroundStyle(Theme.Ink.primary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
+                        Text("done")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.Ink.secondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    if !typeSize.isAccessibilitySize {
+                        Spacer(minLength: 4)
+                    }
                     if let start = model.active?["start"]?.numberValue, !model.isPastSession {
                         TimelineView(.periodic(from: .now, by: 1)) { _ in
-                            Label(Format.seconds(Date.now.timeIntervalSince1970 - start / 1000), systemImage: "timer")
-                                .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                            HStack(spacing: 4) {
+                                Image(systemName: "timer")
+                                    .accessibilityHidden(true)
+                                Text(verbatim: Format.seconds(Date.now.timeIntervalSince1970 - start / 1000))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
+                            .font(.system(.caption, design: .rounded).weight(.semibold))
+                            .foregroundStyle(Theme.Ink.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Theme.Surface.inset, in: Capsule())
+                            .accessibilityElement(children: .combine)
                         }
                     }
                 }
@@ -38,30 +68,52 @@ struct WorkoutHeader: View {
                     .accessibilityLabel("Sets done")
                     .accessibilityValue(tr("{0} of {1}", p.done, p.total))
             }
-            HStack(alignment: .center, spacing: 12) {
+
+            if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 12) {
-                    stat("Lifted", Text(verbatim: "\(Format.number(volume)) \(unit)"))
-                    stat("Calories", calories)
-                    stat("Sets done", Text(verbatim: "\(p.done) / \(p.total)"))
+                    telemetryColumn(volume: volume, unit: unit, progress: p)
+                    bodyMaps(levels: levels)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 144)
                 }
-                Spacer(minLength: 8)
-                let levels = ExerciseRecords.sessionMuscles(entries, catalog: model.catalog)
-                HStack(spacing: 2) {
-                    BodyMap(side: .front, levels: levels, female: model.root["body"] == .string("female"))
-                    BodyMap(side: .back, levels: levels, female: model.root["body"] == .string("female"))
+            } else {
+                HStack(alignment: .center, spacing: 12) {
+                    telemetryColumn(volume: volume, unit: unit, progress: p)
+                    Spacer(minLength: 8)
+                    bodyMaps(levels: levels)
+                        .frame(width: 132, height: 136)
                 }
-                .frame(width: 132, height: 136)
-                .accessibilityElement()
-                .accessibilityLabel(muscleSummary(levels))
             }
         }
         .padding(.vertical, 6)
     }
 
+    private func telemetryColumn(volume: Double, unit: String, progress p: (done: Int, total: Int)) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            stat("Lifted", Text(verbatim: "\(Format.number(volume)) \(unit)"))
+            stat("Calories", calories)
+            stat("Sets done", Text(verbatim: "\(p.done) / \(p.total)"))
+        }
+    }
+
+    private func bodyMaps(levels: [String: Double]) -> some View {
+        HStack(spacing: 2) {
+            BodyMap(side: .front, levels: levels, female: model.root["body"] == .string("female"))
+            BodyMap(side: .back, levels: levels, female: model.root["body"] == .string("female"))
+        }
+        .accessibilityElement()
+        .accessibilityLabel(muscleSummary(levels))
+    }
+
     private func stat(_ title: LocalizedStringKey, _ value: Text) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            value.font(.headline).monospacedDigit()
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(Theme.Ink.secondary)
+            value
+                .font(.system(.headline, design: .rounded).weight(.semibold))
+                .foregroundStyle(Theme.Ink.primary)
+                .monospacedDigit()
         }
         .accessibilityElement(children: .combine)
     }
@@ -103,21 +155,29 @@ struct WorkoutEntryRow: View {
             Button(action: open) {
                 HStack(spacing: 12) {
                     ExerciseThumb(id: id)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(model.catalog[id]?.displayName ?? id).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(model.catalog[id]?.displayName ?? id)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(Theme.Ink.primary)
+                            .lineLimit(2)
                         HStack(spacing: 6) {
                             if let sg = entry["sg"]?.stringValue, !sg.isEmpty {
-                                Text("Superset").font(.caption.bold()).foregroundStyle(Theme.superset)
+                                StatusPill(text: "Superset", color: Theme.superset)
                             }
-                            Text(verbatim: plan(work)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                            Text(verbatim: plan(work))
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.Ink.secondary)
+                                .lineLimit(1)
                         }
                     }
                     Spacer(minLength: 4)
                     if !work.isEmpty && done == work.count {
-                        Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(.tint)
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(.tint)
                             .accessibilityLabel("All sets done")
                     } else if done > 0 {
-                        Text(verbatim: "\(done)/\(work.count)").font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                        StatusPill(verbatim: "\(done)/\(work.count)", color: Theme.Ink.secondary)
                     }
                 }
                 .contentShape(.rect)
@@ -126,7 +186,7 @@ struct WorkoutEntryRow: View {
             .accessibilityHint(Text("Opens the exercise"))
             EntryMenu(index: index, entry: entry, onAction: onAction)
                 .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.Ink.secondary)
         }
     }
 
@@ -165,14 +225,19 @@ struct ExerciseCards: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
-        .background(Color(.systemGroupedBackground))
+        .background(Theme.Surface.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
                     Text(verbatim: entries.indices.contains(index) ? (entries[index]["id"]?.stringValue).map { model.catalog[$0]?.displayName ?? $0 } ?? "" : "")
-                        .font(.headline).lineLimit(1)
-                    Text(tr("{0} of {1}", index + 1, entries.count)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        .font(.headline)
+                        .foregroundStyle(Theme.Ink.primary)
+                        .lineLimit(1)
+                    Text(tr("{0} of {1}", index + 1, entries.count))
+                        .font(.caption)
+                        .foregroundStyle(Theme.Ink.secondary)
+                        .monospacedDigit()
                 }
             }
             if entries.indices.contains(index) {
@@ -205,7 +270,7 @@ private struct ExerciseCard: View {
             EntrySection(index: index, entry: entry, next: next, card: true, onAction: onAction)
             ExerciseRecordSections(id: entry["id"]?.stringValue ?? "", entry: entry)
         }
-        .listSectionSpacing(.compact)
+        .bentoListCanvas()
         .keyboardDismissal()
     }
 }
@@ -216,6 +281,9 @@ private struct ExerciseCard: View {
 /// the last fourteen sessions.
 private struct ExerciseRecordSections: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dynamicTypeSize) private var typeSize
     let id: String
     let entry: AppModel.Object
     @State private var metric = Metric.oneRM
@@ -280,55 +348,69 @@ private struct ExerciseRecordSections: View {
         let best = { (m: Metric) in past.map { m.value($0.metrics) }.max() ?? 0 }
 
         Section {
-            Grid(horizontalSpacing: 10, verticalSpacing: 10) {
-                GridRow { tile(.heaviest, now, best(.heaviest), unit); tile(.oneRM, now, best(.oneRM), unit) }
-                GridRow { tile(.bestSet, now, best(.bestSet), unit); tile(.session, now, best(.session), unit) }
+            KPIGrid {
+                tile(.heaviest, now, best(.heaviest), unit)
+                tile(.oneRM, now, best(.oneRM), unit)
+                tile(.bestSet, now, best(.bestSet), unit)
+                tile(.session, now, best(.session), unit)
             }
-            .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
-            .listRowBackground(Color.clear)
+            .bentoFlushSection()
         } header: {
             Text("This session’s numbers")
         }
 
         Section {
             let points = chartPoints(past, now)
-            VStack(alignment: .leading, spacing: 12) {
-                Picker("Number", selection: $metric) {
-                    ForEach(Metric.allCases) { Text($0.short).tag($0) }
-                }
-                .pickerStyle(.segmented)
+            VStack(alignment: .leading, spacing: 10) {
+                QuietInlineTabs(
+                    label: "Number",
+                    options: Metric.allCases.map { .init(value: $0, title: $0.short) },
+                    selection: $metric
+                )
                 if let top = points.max(by: { $0.value < $1.value }) {
                     Text(tr("Best {0} on {1} · {2} sessions", "\(Format.number(top.value)) \(unit)",
                             top.date.formatted(.dateTime.day().month().locale(Theme.locale)), points.count))
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.Ink.secondary)
                 }
                 chart(points, unit: unit)
-                Picker("Time", selection: $span) {
-                    ForEach(Span.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
+                QuietInlineTabs(
+                    label: "Time",
+                    options: Span.allCases.map { .init(value: $0, title: $0.title) },
+                    selection: $span
+                )
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 2)
         } header: {
             Text("Records so far")
         }
+        .bentoRowSurface()
 
         Section {
             if past.isEmpty {
-                Text("No earlier sessions yet.").foregroundStyle(.secondary)
+                Text("No earlier sessions yet.").foregroundStyle(Theme.Ink.secondary)
             }
             ForEach(past.suffix(14).reversed(), id: \.workoutId) { s in
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(Day.date(s.day)?.formatted(.dateTime.weekday(.abbreviated).day().month().locale(Theme.locale)) ?? s.day)
                             .font(.subheadline)
+                            .foregroundStyle(Theme.Ink.primary)
                         Text(verbatim: s.metrics.top.map { "\(Format.number($0.w)) \(unit) × \(Int($0.r))" } ?? "–")
-                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                            .font(.caption)
+                            .foregroundStyle(Theme.Ink.secondary)
+                            .monospacedDigit()
                     }
                     Spacer()
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text(verbatim: s.metrics.best1RM > 0 ? "1RM \(Format.number(s.metrics.best1RM))" : "–").font(.subheadline).monospacedDigit()
-                        Text(verbatim: "\(Format.number(s.metrics.session)) \(unit)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        Text(verbatim: s.metrics.best1RM > 0 ? "1RM \(Format.number(s.metrics.best1RM))" : "–")
+                            .font(.system(.subheadline, design: .rounded).weight(.medium))
+                            .foregroundStyle(Theme.Ink.primary)
+                            .monospacedDigit()
+                        Text(verbatim: "\(Format.number(s.metrics.session)) \(unit)")
+                            .font(.caption)
+                            .foregroundStyle(Theme.Ink.secondary)
+                            .monospacedDigit()
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -336,29 +418,60 @@ private struct ExerciseRecordSections: View {
         } header: {
             Text("Last 14 sessions")
         }
+        .bentoRowSurface()
     }
 
-    /// A number today against the best before: a record shows as one.
+    /// A number today against the best before: a record shows as a purple PR StatusPill.
     private func tile(_ m: Metric, _ now: ExerciseRecords.Metrics, _ best: Double, _ unit: String) -> some View {
         let v = m.value(now)
         let record = v > 0 && v > best
-        return VStack(alignment: .leading, spacing: 4) {
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.cardRadius, style: .continuous)
+        let strokeColor = contrast == .increased ? Theme.Ink.cardBorderHighContrast : Theme.Ink.cardBorder
+        let strokeWidth: CGFloat = contrast == .increased ? 1 : (scheme == .dark ? 0.5 : 0)
+
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
-                Text(m.title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-                Spacer(minLength: 0)
+                Text(m.title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Theme.Ink.secondary)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                    .minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
                 if record {
-                    Text("PR").font(.caption2.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(Theme.accent.opacity(0.18), in: .capsule).foregroundStyle(Theme.accent)
+                    StatusPill(text: "PR", color: Theme.record)
                 }
             }
-            Text(verbatim: v > 0 ? Format.number(v) : "–").font(.title2.weight(.semibold)).monospacedDigit()
-                + Text(verbatim: v > 0 ? " \(unit)" : "").font(.subheadline).foregroundStyle(.secondary)
+
+            if v > 0 {
+                Text("\(Text(verbatim: Format.number(v)).font(.system(.title2, design: .rounded).weight(.semibold)).foregroundStyle(Theme.Ink.primary)) \(Text(verbatim: unit).font(.subheadline).foregroundStyle(Theme.Ink.secondary))")
+                    .monospacedDigit()
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                    .minimumScaleFactor(0.75)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(verbatim: "–")
+                    .font(.system(.title2, design: .rounded).weight(.semibold))
+                    .foregroundStyle(Theme.Ink.secondary)
+            }
+
             Text(best > 0 ? tr("Best before {0}", "\(Format.number(best)) \(unit)") : String(localized: "First time"))
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                .font(.caption)
+                .foregroundStyle(Theme.Ink.secondary)
+                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 14))
+        .background(Theme.Surface.card, in: shape)
+        .overlay(shape.strokeBorder(strokeColor, lineWidth: strokeWidth))
+        .shadow(
+            color: scheme == .light ? Color.black.opacity(0.05) : .clear,
+            radius: 1,
+            x: 0,
+            y: 0.5
+        )
         .accessibilityElement(children: .combine)
     }
 
@@ -372,28 +485,35 @@ private struct ExerciseRecordSections: View {
         return out
     }
 
-    /// One series: a 2 pt line through the sessions, today's point in the accent colour.
+    /// One series: quiet-luxury spline zoomed to the exercise's actual data range.
     @ViewBuilder
     private func chart(_ points: [Point], unit: String) -> some View {
         if points.count < 2 {
             Text(points.isEmpty ? "No sessions in this time." : "One session so far.")
-                .font(.subheadline).foregroundStyle(.secondary)
+                .font(.subheadline)
+                .foregroundStyle(Theme.Ink.secondary)
                 .frame(maxWidth: .infinity, minHeight: 120)
         } else {
-            Chart(points) { p in
-                LineMark(x: .value("Date", p.date), y: .value("Value", p.value))
-                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(Theme.accent.opacity(0.75))
-                PointMark(x: .value("Date", p.date), y: .value("Value", p.value))
-                    .symbolSize(p.today ? 70 : 28)
-                    .foregroundStyle(p.today ? Theme.accent : Theme.accent.opacity(0.75))
-                    .accessibilityLabel(p.today ? Text("Today") : Text(p.date, format: .dateTime.day().month()))
-                    .accessibilityValue(Text(verbatim: "\(Format.number(p.value)) \(unit)"))
+            let splineData: [QuietSplineDatum] = points.map { p in
+                let spoken = p.today
+                    ? String(localized: "Today")
+                    : p.date.formatted(.dateTime.day().month(.abbreviated).locale(Theme.locale))
+                return QuietSplineDatum(
+                    id: p.id,
+                    date: p.date,
+                    value: p.value,
+                    valueText: "\(Format.number(p.value)) \(unit)",
+                    spokenLabel: spoken,
+                    emphasized: p.today
+                )
             }
-            .chartYScale(domain: .automatic(includesZero: false))
-            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { AxisGridLine().foregroundStyle(.quaternary); AxisValueLabel(format: .dateTime.day().month()) } }
-            .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { AxisGridLine().foregroundStyle(.quaternary); AxisValueLabel() } }
-            .frame(height: 170)
+            QuietSplineChart(
+                data: splineData,
+                yAxisTitle: unit,
+                accessibilityTitle: metric.title,
+                includesZeroY: false,
+                height: 176
+            )
         }
     }
 }

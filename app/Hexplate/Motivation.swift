@@ -159,13 +159,20 @@ private struct ChallengeRow: View {
         let title = tr(t.key, t.arg ?? t.count.map(num) ?? "")
         HStack(spacing: 12) {
             Image(systemName: p.done ? "checkmark.circle.fill" : p.icon)
-                .foregroundStyle(p.done ? Theme.accent : Color.secondary)
-                .frame(width: 28)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(p.done ? Theme.accent : Theme.Ink.secondary)
+                .frame(width: 32, height: 32)
+                .background(Theme.Surface.inset, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(title)
+                        .foregroundStyle(Theme.Ink.primary)
                     Spacer()
-                    Text(Challenges.count(p, unit: unit, num: num)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    Text(Challenges.count(p, unit: unit, num: num))
+                        .font(.system(.subheadline, design: .rounded).weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.Ink.secondary)
                 }
                 ProgressView(value: min(1, max(0, p.pct))).tint(p.done ? Theme.accent : nil)
             }
@@ -183,28 +190,40 @@ struct StreakSection: View {
     var body: some View {
         let st = WidgetData.streak(model.root, today: model.today)
         Section {
-            HStack(alignment: .center) {
-                Image(systemName: "flame.fill").font(.largeTitle).foregroundStyle(st.current > 0 ? Color.orange : Color.secondary)
-                Text("\(st.current)").font(.largeTitle.bold().monospacedDigit())
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "flame.fill")
+                    .font(.title)
+                    .foregroundStyle(st.current > 0 ? Color.orange : Theme.Ink.secondary)
+                    .accessibilityHidden(true)
+                Text("\(st.current)")
+                    .font(.system(.largeTitle, design: .rounded).weight(.bold))
+                    .foregroundStyle(Theme.Ink.primary)
+                    .monospacedDigit()
                 Spacer()
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text(tr("Best: {0}", st.best)).foregroundStyle(.secondary)
+                    Text(tr("Best: {0}", st.best))
+                        .foregroundStyle(Theme.Ink.secondary)
                     HStack(spacing: 4) {
                         ForEach(0..<WidgetData.freezeMax, id: \.self) { i in
-                            Image(systemName: "snowflake").foregroundStyle(i < st.freezes ? Color.cyan : Color.secondary.opacity(0.4))
+                            Image(systemName: "snowflake").foregroundStyle(i < st.freezes ? Color.cyan : Theme.Ink.tertiary.opacity(0.45))
                         }
                     }
                     .accessibilityElement()
                     .accessibilityLabel(tr("Streak freezes: {0} of {1}", st.freezes, WidgetData.freezeMax))
                 }
             }
-            HStack {
+            HStack(spacing: 6) {
                 ForEach(Array(WidgetData.badges.enumerated()), id: \.offset) { i, b in
-                    VStack(spacing: 2) {
-                        Medal.view(st.badges.contains(b) ? i : nil).font(.title2)
-                        Text("\(b)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    VStack(spacing: 3) {
+                        Medal.view(st.badges.contains(b) ? i : nil).font(.title3)
+                        Text("\(b)")
+                            .font(.system(.caption, design: .rounded).weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.Ink.secondary)
                     }
+                    .padding(.vertical, 6)
                     .frame(maxWidth: .infinity)
+                    .background(Theme.Surface.inset, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
             if let next = st.next {
@@ -233,11 +252,12 @@ struct TrophyShelfSection: View {
         if Challenges.on(model.root) || !shelf.isEmpty {
             Section {
                 if shelf.isEmpty {
-                    Text("Every challenge you finish puts a badge here, one shelf per month.").foregroundStyle(.secondary)
+                    Text("Every challenge you finish puts a badge here, one shelf per month.").foregroundStyle(Theme.Ink.secondary)
                 }
                 ForEach(shelf, id: \.key) { m in
                     HStack {
                         Text(monthLabel(m.key))
+                            .foregroundStyle(Theme.Ink.primary)
                         if m.gold { Image(systemName: "crown.fill").foregroundStyle(Medal.tiers[2]) }
                         Spacer()
                         ForEach(0..<m.done, id: \.self) { i in Medal.view(m.gold ? 2 : min(i, 2)) }

@@ -372,7 +372,12 @@ struct WorkoutView: View {
         NavigationStack(path: $path) {
             List {
                 if model.isBackfill {
-                    Text("Logging a past workout, so no rest timers.").font(.subheadline).foregroundStyle(.secondary)
+                    Section {
+                        Text("Logging a past workout, so no rest timers.")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.Ink.secondary)
+                    }
+                    .bentoRowSurface()
                 }
                 if asksWeight {
                     Section {
@@ -386,22 +391,28 @@ struct WorkoutView: View {
                     } header: {
                         Text("Weigh in")
                     }
+                    .bentoRowSurface()
                 }
-                Section { WorkoutHeader() }
+                Section {
+                    WorkoutHeader()
+                }
+                .bentoRowSurface()
                 Section {
                     ForEach(Array(model.activeEntries.enumerated()), id: \.offset) { i, entry in
                         WorkoutEntryRow(index: i, entry: entry, open: { path.append(i) }) { act($0) }
                     }
                 }
+                .bentoRowSurface()
                 Section {
                     Button("Add exercise", systemImage: "plus") { picking = true }
                     Button { noteText = model.active?["note"]?.stringValue ?? ""; editingSessionNote = true } label: {
                         Label(model.active?["note"]?.stringValue ?? "Add session note", systemImage: "note.text")
-                            .foregroundStyle(model.active?["note"] == nil ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                            .foregroundStyle(model.active?["note"] == nil ? AnyShapeStyle(.tint) : AnyShapeStyle(Theme.Ink.primary))
                     }
                 }
+                .bentoRowSurface()
             }
-            .listSectionSpacing(.compact)
+            .bentoListCanvas()
             // The second question hangs on the list, not next to the first one: two alerts on
             // one view share a presenter, and the second then ignored taps.
             .alert("Really discard this workout?", isPresented: $confirmDiscard) {
@@ -431,6 +442,7 @@ struct WorkoutView: View {
                         } else { confirmFinish = true }
                     }
                     .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
                     .foregroundStyle(Theme.ink)
                 }
             }
@@ -640,6 +652,7 @@ enum EntryAction: Identifiable {
 struct EntrySection: View {
     @Environment(AppModel.self) private var model
     @Environment(RestTimer.self) private var timer
+    @Environment(\.dynamicTypeSize) private var typeSize
     let index: Int
     let entry: AppModel.Object
     let next: Int?
@@ -674,14 +687,20 @@ struct EntrySection: View {
             Section {
                 Button { withAnimation { expanded = true } } label: {
                     HStack {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
-                        Text(name).foregroundStyle(.primary)
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.tint)
+                            .accessibilityHidden(true)
+                        Text(name)
+                            .foregroundStyle(Theme.Ink.primary)
                         Spacer()
-                        Text(tr(sets.count == 1 ? "{0} set" : "{0} sets", sets.count)).foregroundStyle(.secondary)
+                        Text(tr(sets.count == 1 ? "{0} set" : "{0} sets", sets.count))
+                            .foregroundStyle(Theme.Ink.secondary)
+                            .monospacedDigit()
                     }
                 }
                 .accessibilityHint(Text("Shows the sets again"))
             }
+            .bentoRowSurface()
         } else {
             full
         }
@@ -717,8 +736,8 @@ struct EntrySection: View {
                     if !routineKeepsOut { Button("Undo") { model.changeActive { ActiveEdit.setNoProg(&$0, index, false) } }.buttonStyle(.borderless).font(.subheadline) }
                 }
             }
-            if let line = lastLine { Label(line, systemImage: "clock.arrow.circlepath").font(.subheadline).foregroundStyle(.secondary) }
-            if let why = advice { Label(why.text, systemImage: why.symbol).font(.subheadline).foregroundStyle(.secondary) }
+            if let line = lastLine { Label(line, systemImage: "clock.arrow.circlepath").font(.subheadline).foregroundStyle(Theme.Ink.secondary) }
+            if let why = advice { Label(why.text, systemImage: why.symbol).font(.subheadline).foregroundStyle(Theme.Ink.secondary) }
             ForEach(Array(sets.enumerated()), id: \.offset) { i, row in
                 SetRow(entry: index, index: i, number: number(of: i), row: row, mode: mode, step: step, rows: sets,
                        trend: trends.indices.contains(i) ? trends[i] : nil, onAction: onAction, onDone: { completed(set: i) })
@@ -727,12 +746,27 @@ struct EntrySection: View {
                     // The card pager takes horizontal drags, so a long press offers the same actions there.
                     .contextMenu { if card { setButtons(i, row); deleteButton(i) } }
             }
-            HStack {
+            let addRowLayout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                : AnyLayout(HStackLayout())
+            addRowLayout {
                 Button("Add set", systemImage: "plus") { model.changeSets(index) { sets in addSet(&sets) } }
-                Spacer()
+                if !typeSize.isAccessibilitySize { Spacer() }
                 if mode != "cardio" {
-                    Button("Warm-up", systemImage: "flame") { model.changeSets(index) { $0 = Session.addingWarmup($0, step: step) } }
-                        .tint(Theme.warmup)
+                    Button {
+                        model.changeSets(index) { $0 = Session.addingWarmup($0, step: step) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "flame.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(Theme.onWarmup)
+                                .frame(width: 22, height: 22)
+                                .background(Theme.warmup, in: Circle())
+                                .accessibilityHidden(true)
+                            Text("Warm-up")
+                                .foregroundStyle(Theme.Ink.primary)
+                        }
+                    }
                 }
             }
             .buttonStyle(.borderless)
@@ -741,15 +775,16 @@ struct EntrySection: View {
             let superset = entry["sg"]?.stringValue.map { !$0.isEmpty } ?? false
             // On the card the name is the page's title and the ⋯ menu sits in the top bar.
             if !card || superset {
-                HStack {
+                HStack(spacing: 8) {
                     if gifSize == "mini" && !card { WorkoutThumb(id: id).textCase(nil) }
                     if !card { Text(name) }
-                    if superset { Text("Superset").font(.caption.bold()).foregroundStyle(Theme.superset) }
+                    if superset { StatusPill(text: "Superset", color: Theme.superset).textCase(nil) }
                     Spacer()
                     if !card { EntryMenu(index: index, entry: entry, onAction: onAction).textCase(nil) }
                 }
             }
         }
+        .bentoRowSurface()
     }
 
     private var name: String { model.catalog[id]?.displayName ?? id }
@@ -935,11 +970,27 @@ private struct SetRow: View {
         let warm = Session.isWarmup(row)
         return HStack(spacing: 10) {
             Menu { setMenu(warm: warm) } label: {
-                Text(label)
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(warm ? Theme.warmup : .secondary)
-                    .frame(width: 32, alignment: .leading)
-                    .contentShape(.rect)
+                if warm {
+                    Text(label)
+                        .font(.system(.caption, design: .rounded).weight(.bold))
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                        .foregroundStyle(Theme.onWarmup)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .frame(minWidth: 26, minHeight: 24)
+                        .background(Theme.warmup, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .frame(minWidth: 32, alignment: .leading)
+                        .contentShape(.rect)
+                } else {
+                    Text(label)
+                        .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.Ink.secondary)
+                        .frame(minWidth: 32, alignment: .leading)
+                        .contentShape(.rect)
+                }
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(warm ? "Warm-up, options" : "Set \(label), options")
@@ -1100,10 +1151,11 @@ private struct EffortMenu: View {
             if value != nil { Button("Clear", role: .destructive) { commit(nil) } }
         } label: {
             Text(value.map { (kind == "rir" ? "RIR " : "RPE ") + Format.number($0) } ?? kind.uppercased())
-                .font(.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(value == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
-                .padding(.horizontal, 6).padding(.vertical, 4)
-                .background(.fill.tertiary, in: .capsule)
+                .font(.system(.caption, design: .rounded).weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(value == nil ? Theme.Ink.tertiary : Theme.Ink.primary)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(Theme.Surface.inset, in: .capsule)
         }
         .accessibilityLabel(kind == "rir" ? "Reps in reserve" : "Effort, RPE")
         .accessibilityValue(value.map { Format.number($0) } ?? "Not set")
@@ -1122,11 +1174,13 @@ private struct NumberField: View {
         TextField(unit, text: $text)
             .keyboardType(.decimalPad)
             .multilineTextAlignment(.center)
+            .font(.system(.body, design: .rounded).weight(.medium))
             .monospacedDigit()
+            .foregroundStyle(Theme.Ink.primary)
             .focused($focused)
             .frame(minWidth: 52, maxWidth: 72)
             .padding(.vertical, 6)
-            .background(.fill.tertiary, in: .rect(cornerRadius: 8))
+            .background(Theme.Surface.inset, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .accessibilityLabel(unit)
             // Two decimals: one would show 15.25 as "15.3" and save that on leaving the field.
             .onAppear { text = value.map { Format.number($0, decimals: 2) } ?? "" }
@@ -1149,16 +1203,18 @@ struct RestBar: View {
                 let over = -left
                 // Green: the rest can end. Red: a minute past it.
                 let colour: Color = left > 0 ? Theme.accent : over < 60 ? .green : .red
-                HStack(spacing: 16) {
+                HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(timer.kind == .hold ? (timer.overtime ? "Past the target" : "Hold") : left > 0 ? "Rest" : "Rest over")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(colour)
                         Text((left < 0 ? "+" : "") + Format.seconds(abs(left.rounded(.up))))
-                            .font(.title2.weight(.semibold).monospacedDigit())
+                            .font(.system(.title2, design: .rounded).weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.Ink.primary)
                             .contentTransition(.numericText(countsDown: true))
                     }
-                    Spacer()
+                    Spacer(minLength: 6)
                     if timer.kind == .rest {
                         Button("−15 s") { timer.add(-15, alerts: alerts) }
                         Button("+15 s") { timer.add(15, alerts: alerts) }
@@ -1171,8 +1227,9 @@ struct RestBar: View {
                     }
                 }
                 .buttonStyle(.bordered)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
+                .buttonBorderShape(.capsule)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
                 .glassEffect(.regular, in: .capsule)
                 .padding(.horizontal, 12)
                 .accessibilityElement(children: .contain)
@@ -1206,17 +1263,23 @@ private struct FinishSummary: View {
             List {
                 Section {
                     LabeledContent("Duration", value: Format.seconds(minutes))
+                        .monospacedDigit()
                     LabeledContent("Sets", value: "\(sets)")
+                        .monospacedDigit()
                     LabeledContent("Volume", value: "\(Format.number(w["vol"]?.numberValue ?? 0)) \(model.settings.unit)")
+                        .monospacedDigit()
                 }
+                .bentoRowSurface()
                 if !prs.isEmpty {
                     Section("Personal records") {
                         ForEach(prs, id: \.self) { id in
                             Label(model.catalog[id]?.displayName ?? id, systemImage: "trophy.fill").foregroundStyle(Theme.record)
                         }
                     }
+                    .bentoRowSurface()
                 }
             }
+            .bentoListCanvas()
             .navigationTitle("Workout saved")
             .toolbar { Button("Done") { dismiss() }.fontWeight(.semibold) }
         }
@@ -1293,11 +1356,16 @@ private struct WeighInRow: View {
         HStack {
             TextField(BodyData.weights(model.root).last.map { Format.number($0.weight) } ?? "–", text: $text)
                 .keyboardType(.decimalPad)
-                .font(.title3.monospacedDigit())
-            Text(model.settings.unit).foregroundStyle(.secondary)
-            Button("Skip") { done(nil) }.buttonStyle(.bordered)
+                .font(.system(.title3, design: .rounded).weight(.medium))
+                .monospacedDigit()
+            Text(model.settings.unit).foregroundStyle(Theme.Ink.secondary)
+            Button("Skip") { done(nil) }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
             Button("Save") { done(Double(text.replacingOccurrences(of: ",", with: "."))) }
                 .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .foregroundStyle(Theme.ink)
                 .disabled(Double(text.replacingOccurrences(of: ",", with: ".")).map { $0 <= 0 } ?? true)
         }
     }
