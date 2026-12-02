@@ -66,8 +66,7 @@ targets:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
         com.apple.security.application-groups: [group.com.rippuhonwan.mygym]
-    # The links the widgets open (opengym://…, the Capacitor app's scheme, kept so widgets
-    # already on a Home Screen keep working).
+    # The links the widgets open (hexplate:// primary; legacy opengym:// kept for existing widgets).
     info:
       path: Hexplate/Info.plist
       properties:
@@ -75,12 +74,12 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleURLTypes:
           - CFBundleURLName: com.rippuhonwan.mygym
-            CFBundleURLSchemes: [opengym]
+            CFBundleURLSchemes: [hexplate, opengym]
         NSSupportsLiveActivities: true
-        # The paired openGym server may be plain http:// on the home network, as in the old app.
+        # The paired Hexplate server may be plain http:// on the home network.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Used to reach your own openGym server on your home network, when you connect one.
+        NSLocalNetworkUsageDescription: Used to reach your own Hexplate server on your home network, when you connect one.
 
   # The Apple Watch app, moved from frontend/ios/App/Watch (copied, same bundle id). WatchCore's
   # sources compile into it, as they did there.
@@ -103,10 +102,10 @@ targets:
         WKCompanionAppBundleIdentifier: com.rippuhonwan.mygym
         WKRunsIndependentlyOfCompanionApp: false
         WKBackgroundModes: [workout-processing]
-        # The complications' links (opengym-watch://start, open).
+        # The complications' links (hexplate-watch://start, open; legacy opengym-watch:// accepted).
         CFBundleURLTypes:
           - CFBundleURLName: com.rippuhonwan.mygym.watchkitapp
-            CFBundleURLSchemes: [opengym-watch]
+            CFBundleURLSchemes: [hexplate-watch, opengym-watch]
         NSHealthShareUsageDescription: Hexplate shows your heart rate during a workout and next to each set.
         NSHealthUpdateUsageDescription: Hexplate saves your workouts to Apple Health.
     entitlements:

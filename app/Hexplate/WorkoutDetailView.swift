@@ -273,7 +273,7 @@ private struct SetLine: View {
             Text(row.isWarmup ? "W" : "\(number)")
                 .font(.caption.weight(.bold))
                 .monospacedDigit()
-                .foregroundStyle(row.isWarmup ? AnyShapeStyle(Theme.ink) : AnyShapeStyle(.secondary))
+                .foregroundStyle(row.isWarmup ? AnyShapeStyle(Theme.onWarmup) : AnyShapeStyle(.secondary))
                 .frame(minWidth: chip, minHeight: chip)
                 .background(row.isWarmup ? AnyShapeStyle(Theme.warmup) : AnyShapeStyle(.fill.tertiary), in: .rect(cornerRadius: 6))
                 .accessibilityLabel(row.isWarmup ? "Warm-up" : "Set \(number)")

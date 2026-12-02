@@ -94,81 +94,95 @@ struct GymHeader: View {
 
 private struct GymSummarySection: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Binding var period: Stats.SummaryPeriod
+
+    private var periodOptions: [QuietInlineTabs<Stats.SummaryPeriod>.Option] {
+        Stats.SummaryPeriod.allCases.map {
+            QuietInlineTabs.Option(value: $0, title: LocalizedStringKey($0.rawValue))
+        }
+    }
 
     var body: some View {
         // ponytail: decodes up to 1Y of workouts when root or period changes; cache keyed by (root._ts, period) if 1Y ever lags.
         let summary = Stats.dailyVolumeSummary(model.root, period: period, today: model.today, catalog: model.catalog)
         let radar = Stats.trainingBalanceRadar(model.root, today: model.today, catalog: model.catalog)
-        let kpiLayout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+        let periodLabel = tr(period.rawValue)
 
         Section {
-            VStack(alignment: .leading, spacing: 12) {
-                Picker("Summary period", selection: $period) {
-                    ForEach(Stats.SummaryPeriod.allCases) { p in
-                        Text(LocalizedStringKey(p.rawValue)).tag(p)
-                    }
-                }
-                .pickerStyle(.segmented)
+            BentoCard {
+                QuietInlineTabs(
+                    label: "Summary period",
+                    options: periodOptions,
+                    selection: $period
+                )
 
-                kpiLayout {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Daily avg volume")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text("\(Format.number(summary.avgDailyVolume, decimals: model.settings.weightDecimals)) \(model.settings.unit)")
-                            .font(.title3.weight(.semibold))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Daily avg sets")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(Format.number(summary.avgDailySets, decimals: 1))
-                            .font(.title3.weight(.semibold))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
+                KPIGrid {
+                    KPISheenTile(
+                        title: "Daily avg volume",
+                        value: "\(Format.number(summary.avgDailyVolume, decimals: model.settings.weightDecimals)) \(model.settings.unit)",
+                        detail: periodLabel,
+                        systemImage: "scalemass.fill",
+                        style: .accent
+                    )
+                    KPISheenTile(
+                        title: "Daily avg sets",
+                        value: Format.number(summary.avgDailySets, decimals: 1),
+                        detail: periodLabel,
+                        systemImage: "square.stack.3d.up.fill",
+                        style: .neutral
+                    )
                 }
 
-                Divider()
+                Rectangle()
+                    .fill(Theme.Ink.hairline)
+                    .frame(height: 1)
 
                 Text("4-week balance")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.Ink.secondary)
 
                 RadarChart(axes: radar)
             }
-            .padding(.vertical, 4)
+            .bentoFlushSection()
         }
     }
 }
 
 private struct GymSegmentSection: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private let options: [QuietInlineTabs<AppModel.GymSegment>.Option] = [
+        .init(value: .plan, title: "Plan"),
+        .init(value: .programmes, title: "Programmes"),
+        .init(value: .exercises, title: "Exercises"),
+    ]
 
     var body: some View {
         @Bindable var model = model
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.cardRadius, style: .continuous)
+        let strokeColor = contrast == .increased ? Theme.Ink.cardBorderHighContrast : Theme.Ink.cardBorder
+        let strokeWidth: CGFloat = contrast == .increased ? 1 : (scheme == .dark ? 0.5 : 0)
+
         Section {
-            Picker("Gym", selection: $model.gymSegment) {
-                Text("Plan").tag(AppModel.GymSegment.plan)
-                Text("Programmes").tag(AppModel.GymSegment.programmes)
-                Text("Exercises").tag(AppModel.GymSegment.exercises)
-            }
-            .pickerStyle(.segmented)
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
+            QuietInlineTabs(
+                label: "Gym",
+                options: options,
+                selection: $model.gymSegment
+            )
+            .padding(.horizontal, DesignTokens.cardPadding)
+            .padding(.vertical, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.Surface.card, in: shape)
+            .overlay(shape.strokeBorder(strokeColor, lineWidth: strokeWidth))
+            .shadow(
+                color: scheme == .light ? Color.black.opacity(0.05) : .clear,
+                radius: 1,
+                x: 0,
+                y: 0.5
+            )
+            .bentoFlushSection()
         }
     }
 }

@@ -93,7 +93,7 @@ struct WidgetView: View {
             } else {
                 ZStack {
                     AccessoryWidgetBackground()
-                    OpenGymLogo().padding(10)
+                    HexplateLogo().padding(10)
                 }
             }
         case .accessoryInline:
@@ -144,7 +144,7 @@ struct WidgetView: View {
                     }
                 } else {
                     HStack(spacing: 6) {
-                        OpenGymLogo().frame(width: 26, height: 16)
+                        HexplateLogo().frame(width: 26, height: 16)
                         Text(verbatim: "Hexplate").font(.headline)
                     }
                 }
@@ -157,19 +157,19 @@ struct WidgetView: View {
 @main
 struct HexplateWatchWidgets: WidgetBundle {
     var body: some Widget {
-        OpenGymWidget()
-        OpenGymLauncher()
+        HexplateWatchWidget()
+        HexplateWatchLauncher()
     }
 }
 
-struct OpenGymWidget: Widget {
+struct HexplateWatchWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "OpenGymWorkout", provider: Provider()) { entry in
             WidgetView(entry: entry)
                 .environment(\.locale, entry.state.locale)
                 .containerBackground(.black, for: .widget)
                 // A tap on "Start" opens the watch app and starts today's workout.
-                .widgetURL(entry.state.mode == "today" ? URL(string: "opengym-watch://start") : URL(string: "opengym-watch://open"))
+                .widgetURL(entry.state.mode == "today" ? URL(string: "hexplate-watch://start") : URL(string: "hexplate-watch://open"))
         }
         .configurationDisplayName("Hexplate")
         .description("Your rest, your next set, or today's workout.")
@@ -198,17 +198,17 @@ struct LauncherView: View {
         case .accessoryCircular:
             ZStack {
                 AccessoryWidgetBackground()
-                OpenGymLogo().padding(9)
+                HexplateLogo().padding(9)
             }
         case .accessoryCorner:
-            OpenGymLogo()
+            HexplateLogo()
                 .padding(4)
                 .widgetLabel { Text(verbatim: "Hexplate") }
         case .accessoryInline:
             Text(verbatim: "Hexplate")
         default:
             HStack(spacing: 8) {
-                OpenGymLogo().frame(width: 30, height: 20)
+                HexplateLogo().frame(width: 30, height: 20)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(verbatim: "Hexplate").font(.headline)
                     if entry.state.mode == "today" {
@@ -221,13 +221,13 @@ struct LauncherView: View {
     }
 }
 
-struct OpenGymLauncher: Widget {
+struct HexplateWatchLauncher: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "OpenGymLauncher", provider: LauncherProvider()) { entry in
             LauncherView(entry: entry)
                 .environment(\.locale, entry.state.locale)
                 .containerBackground(.black, for: .widget)
-                .widgetURL(URL(string: "opengym-watch://open"))
+                .widgetURL(URL(string: "hexplate-watch://open"))
         }
         .configurationDisplayName("Hexplate")
         .description("Opens Hexplate.")

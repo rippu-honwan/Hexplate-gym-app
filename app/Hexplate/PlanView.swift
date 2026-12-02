@@ -10,38 +10,52 @@ struct PlanContent: View {
     @State private var confirmWeek = false
     @State private var deleting: AppModel.Routine?
 
+    private let modeOptions: [QuietInlineTabs<String>.Option] = [
+        .init(value: "week", title: "Fixed Week"),
+        .init(value: "rotation", title: "Rotation"),
+    ]
+
     var body: some View {
         let mode = Schedule.scheduleMode(model.root)
         List {
             GymHeader(period: $period)
 
             Section {
-                Picker("How you train", selection: Binding(get: { mode }, set: choose)) {
-                    Text("Fixed Week").tag("week")
-                    Text("Rotation").tag("rotation")
-                }
-                .pickerStyle(.segmented)
+                QuietInlineTabs(
+                    label: "How you train",
+                    options: modeOptions,
+                    selection: Binding(get: { mode }, set: choose)
+                )
+                .padding(.vertical, -2)
             } footer: {
                 Text(mode == "week"
                     ? "The same routines on the same weekdays, every week."
                     : "Routines in a loop. Whatever is next stays next until you train it, whatever the day.")
             }
+            .bentoRowSurface()
 
             if mode == "week" { weekSection } else { loopSection }
 
             Section {
                 ForEach(model.routines) { routine in
                     NavigationLink(value: RoutineLink(id: routine.id)) {
-                        Label {
+                        HStack(spacing: 12) {
+                            Image(systemName: routine.symbol)
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(.tint)
+                                .frame(width: 32, height: 32)
+                                .background(Theme.Surface.inset, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .accessibilityHidden(true)
+
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(routine.name.isEmpty ? "Untitled" : routine.name)
+                                    .foregroundStyle(Theme.Ink.primary)
                                 Text(routine.slots.count == 1 ? "1 exercise" : "\(routine.slots.count) exercises")
                                     .font(.subheadline)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.Ink.secondary)
                             }
-                        } icon: {
-                            Image(systemName: routine.symbol).foregroundStyle(.tint)
                         }
+                        .padding(.vertical, 1)
                     }
                     .swipeActions {
                         Button("Delete", systemImage: "trash", role: .destructive) { deleting = routine }
@@ -68,7 +82,9 @@ struct PlanContent: View {
             } footer: {
                 if model.routines.isEmpty { Text("No routines yet. Make one to start planning.") }
             }
+            .bentoRowSurface()
         }
+        .bentoListCanvas()
         .sheet(item: $editingDay) { WeekdaySheet(weekday: $0.weekday) }
         .confirmationDialog("Back to a fixed week?", isPresented: $confirmWeek, titleVisibility: .visible) {
             Button("Use Fixed Week") { model.change { Schedule.chooseFixedWeek(&$0, today: model.today) } }
@@ -109,12 +125,16 @@ struct PlanContent: View {
                 Button { editingDay = WeekdayLink(weekday: weekday) } label: {
                     let names = Self.routineIds(model.root, weekday: weekday).compactMap { model.routine($0)?.name }
                     HStack {
-                        Text(Self.weekdayName(weekday)).foregroundStyle(.primary)
+                        Text(Self.weekdayName(weekday))
+                            .foregroundStyle(Theme.Ink.primary)
                         Spacer()
                         Text(names.isEmpty ? "Rest day" : names.joined(separator: " + "))
-                            .foregroundStyle(names.isEmpty ? .tertiary : .secondary)
+                            .foregroundStyle(names.isEmpty ? Theme.Ink.tertiary : Theme.Ink.secondary)
                             .multilineTextAlignment(.trailing)
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Theme.Ink.tertiary)
+                            .accessibilityHidden(true)
                     }
                     .contentShape(.rect)
                 }
@@ -125,6 +145,7 @@ struct PlanContent: View {
         } footer: {
             Text("Want two routines on one day? Tap the day and pick both.")
         }
+        .bentoRowSurface()
     }
 
     static func weekdayName(_ weekday: Int) -> String {
@@ -186,6 +207,7 @@ struct PlanContent: View {
                     : "\(view.items.count - view.remaining.count) of \(view.items.count) done this round. Swipe to take one out.")
             }
         }
+        .bentoRowSurface()
 
         if !sequence.isEmpty {
             Section {
@@ -195,6 +217,7 @@ struct PlanContent: View {
             } footer: {
                 Text("Trained out of order? The round starts again from the top and only counts what you log from now.")
             }
+            .bentoRowSurface()
         }
     }
 

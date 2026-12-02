@@ -8,7 +8,6 @@ struct TrainingCalendarView: View {
     let weekStart: Int
     let onSelectDay: (String, [String]) -> Void
 
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var monthKey: String
 
@@ -144,7 +143,7 @@ struct TrainingCalendarView: View {
         let trained = !ids.isEmpty
         let isToday = iso == today
         let isFuture = iso > today
-        let trainedInk: Color = scheme == .dark ? .black : .white
+        let trainedInk: Color = Theme.ink
         let circleInset: CGFloat = typeSize.isAccessibilitySize ? 1 : 4
 
         let cellContent = Color.clear

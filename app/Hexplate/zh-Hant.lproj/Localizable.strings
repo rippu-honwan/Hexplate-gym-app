@@ -161,7 +161,9 @@
 "It is running: ending it brings your plan back. Its routines stay." = "正在進行：結束後你的計畫會回來。課表會保留。";
 "Its routines stay." = "課表會保留。";
 "Its schedule takes over your plan until you end it. Then your plan comes back as it was." = "在你結束之前，它的安排會取代你的計畫。之後你的計畫恢復原樣。";
-"JSON is the openGym format and holds everything. A copy is also kept automatically once a day (the last seven days)." = "JSON 是 openGym 格式，包含所有資料。每日亦會自動備份一次（保留最近七日）。";
+"JSON is the Hexplate format (openGym-compatible) and holds everything. A copy is also kept automatically once a day (the last seven days)." = "JSON 是 Hexplate 格式（相容 openGym），包含所有資料。每日亦會自動備份一次（保留最近七日）。";
+"This JSON file is not a Hexplate or openGym backup." = "此 JSON 檔案並非 Hexplate 或 openGym 備份。";
+"%lld of %lld" = "%1$lld／%2$lld";
 "Just the bar." = "只有槓。";
 "Keep" = "保留";
 "Keep editing" = "繼續編輯";
@@ -450,7 +452,7 @@
 "Pairing code" = "配對碼";
 "Connect" = "連線";
 "Off: a sync only works out what it would change and writes it to sync-log.txt. Watch motion files are sent either way." = "關閉時，同步只會計算將要變更的內容並寫入 sync-log.txt。手錶動作檔無論如何都會上傳。";
-"On the computer, open openGym, then Settings → Pair the mobile app, and enter the code it shows." = "在電腦打開 openGym，前往「設定 → 配對手機 App」，然後輸入顯示的代碼。";
+"On the computer, open Hexplate, then Settings → Pair a phone, and enter the code it shows." = "在電腦打開 Hexplate，前往「設定 → 配對手機」，然後輸入顯示的代碼。";
 "Enter a valid server address." = "請輸入有效的伺服器位址。";
 "That code didn't work. Codes last 5 minutes and work once, so get a fresh one." = "代碼無效。代碼只限 5 分鐘內使用一次，請重新取得。";
 "Up to date" = "已是最新";
@@ -1574,3 +1576,12 @@
 "This supplement is no longer active." = "此補給品已停用或不存在。";
 "Ask Coach" = "詢問教練";
 "Supplements changed since this suggestion — ask again." = "補給品在這項建議之後已有變更，請再問一次。";
+
+/* Quiet-Luxury Phase 1: Today & Gym */
+"Ready" = "狀態良好";
+"Go light" = "建議減量";
+"All done" = "本週已完成";
+"%lld left" = "剩餘 %lld 次";
+"1 session" = "1 次訓練";
+"%lld sessions" = "%lld 次訓練";
+"Running" = "進行中";

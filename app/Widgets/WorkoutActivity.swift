@@ -124,13 +124,13 @@ enum LiveActivityQueue {
     }
 
     private static func read() -> [[String: Any]] {
-        guard let data = OpenGymGroup.defaults.data(forKey: key),
+        guard let data = HexplateGroup.defaults.data(forKey: key),
               let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
         return list
     }
 
     private static func write(_ list: [[String: Any]]) {
-        if let data = try? JSONSerialization.data(withJSONObject: list) { OpenGymGroup.defaults.set(data, forKey: key) }
+        if let data = try? JSONSerialization.data(withJSONObject: list) { HexplateGroup.defaults.set(data, forKey: key) }
     }
 }
 

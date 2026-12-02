@@ -106,8 +106,10 @@ private struct LibraryList: View {
                         ExerciseRow(exercise: ex, catalog: model.catalog, favourite: favourites.contains(ex.id))
                     }
                 }
+                .bentoRowSurface()
             }
         }
+        .bentoListCanvas()
     }
 
     private var profile: [String: JSONValue]? { ExerciseCatalog.activeProfile(model.root) }
@@ -151,10 +153,10 @@ struct ExerciseRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(exercise.displayName)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Theme.Ink.primary)
                 Text(verbatim: groups)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.Ink.secondary)
             }
             if favourite {
                 Spacer(minLength: 0)

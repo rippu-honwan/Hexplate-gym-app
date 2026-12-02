@@ -64,7 +64,7 @@ struct ExerciseSections<Row: View>: View {
 struct ExerciseFilterBar: View {
     @Binding var filter: ExerciseFilter
     @State private var open: Kind?
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     enum Kind: Identifiable { case equipment, muscle; var id: Self { self } }
 
@@ -88,25 +88,31 @@ struct ExerciseFilterBar: View {
     }
 
     private func chip(_ kind: Kind, _ picked: [String], all: LocalizedStringKey) -> some View {
-        // Ink on the accent: black on the bright dark-mode teal, white on the deeper light-mode one.
-        let ink: Color = scheme == .dark ? .black : .white
+        let isActive = !picked.isEmpty
+        let borderColor = contrast == .increased ? Theme.Ink.cardBorderHighContrast : Theme.Ink.cardBorder
         return Button { open = kind } label: {
             HStack(spacing: 6) {
                 if let first = picked.first {
-                    GroupIcon(kind: kind, name: first).frame(width: 18, height: 18).tint(ink)
+                    GroupIcon(kind: kind, name: first).frame(width: 18, height: 18).tint(Theme.ink)
                     Text(ExerciseFilter.label(first)).lineLimit(1)
                     if picked.count > 1 { Text(verbatim: "+\(picked.count - 1)").monospacedDigit() }
                 } else {
                     Text(all).lineLimit(1)
                 }
-                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .accessibilityHidden(true)
             }
             .font(.subheadline.weight(.medium))
             .padding(.horizontal, 12).padding(.vertical, 7)
-            .foregroundStyle(picked.isEmpty ? AnyShapeStyle(.primary) : AnyShapeStyle(ink))
-            .background(picked.isEmpty ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(Theme.accent), in: .capsule)
+            .foregroundStyle(isActive ? AnyShapeStyle(Theme.ink) : AnyShapeStyle(Theme.Ink.primary))
+            .background(isActive ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.Surface.card), in: .capsule)
+            .overlay(
+                Capsule().strokeBorder(isActive ? Color.clear : borderColor, lineWidth: contrast == .increased ? 1 : 0.5)
+            )
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }
 

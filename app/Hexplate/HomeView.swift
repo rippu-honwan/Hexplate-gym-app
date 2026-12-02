@@ -52,6 +52,8 @@ struct HomeView: View {
         let readiness = todayCtx.readiness
         let goals = Nutrition.effectiveGoals(model.root)
         let todayTotals = Nutrition.dailyTotals(model.root, day: model.today, external: todayCtx.externalToday)
+        let weekDays = week
+        let weekLeft = Schedule.workoutsLeft(model.root, today: model.today)
 
         NavigationStack {
             List {
@@ -67,6 +69,25 @@ struct HomeView: View {
                     } footer: {
                         Text("Allow Apple Health permissions for sleep, HRV, resting heart rate, and nutrition.")
                     }
+                    .bentoRowSurface()
+                }
+
+                // MARK: Bento Hero Summary (2x2 KPI Grid)
+
+                Section {
+                    todayHeroGrid(
+                        readiness: readiness,
+                        weekDays: weekDays,
+                        weekLeft: weekLeft,
+                        totals: todayTotals.total,
+                        goals: goals
+                    )
+                    .bentoFlushSection()
+                } header: {
+                    if let date = Day.date(model.today) {
+                        Text(date.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Theme.locale)))
+                            .foregroundStyle(Theme.Ink.secondary)
+                    }
                 }
 
                 // MARK: Readiness Card
@@ -78,15 +99,12 @@ struct HomeView: View {
                         load: load,
                         today: model.today
                     )
-                } header: {
-                    if let date = Day.date(model.today) {
-                        Text(date.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Theme.locale)))
-                    }
                 } footer: {
                     if let footer = readinessFooter(readiness) {
                         Text(footer)
                     }
                 }
+                .bentoRowSurface()
 
                 // MARK: Today's Planned Workout
 
@@ -100,16 +118,25 @@ struct HomeView: View {
                         if let next { Text(next) }
                     }
                 }
+                .bentoRowSurface()
 
                 // A new profile: a ready-made plan, your own, or your old app's data (Home.jsx Welcome).
                 if model.routines.isEmpty && model.active == nil {
                     Section {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Welcome!").font(.headline)
-                                Text("Set up your weekly routine to get going, or grab a ready-made starter plan.").font(.subheadline).foregroundStyle(.secondary)
+                                Text("Welcome!")
+                                    .font(.headline)
+                                    .foregroundStyle(Theme.Ink.primary)
+                                Text("Set up your weekly routine to get going, or grab a ready-made starter plan.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(Theme.Ink.secondary)
                             }
-                        } icon: { Image(systemName: "calendar").foregroundStyle(.tint) }
+                        } icon: {
+                            Image(systemName: "calendar")
+                                .foregroundStyle(.tint)
+                                .accessibilityHidden(true)
+                        }
                         Button("Load starter plan", systemImage: "list.clipboard") { present(.choosingPlan) }
                         Button("Build my own plan", systemImage: "square.and.pencil") {
                             model.gymSegment = .plan
@@ -117,6 +144,7 @@ struct HomeView: View {
                         }
                         Button("Import data", systemImage: "square.and.arrow.down") { present(.importing) }
                     }
+                    .bentoRowSurface()
                 }
 
                 // MARK: Nutrition Rings & AI Meal Capture
@@ -125,7 +153,7 @@ struct HomeView: View {
                     NutritionRingsCard(totals: todayTotals.total, goals: goals) {
                         model.tab = "nutrition"
                     }
-                    .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
+                    .listRowInsets(EdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14))
 
                     Button("Scan meal", systemImage: "camera.viewfinder") {
                         present(.scanMeal)
@@ -155,32 +183,42 @@ struct HomeView: View {
                         Text("Includes \(Format.number(ext.kcal, decimals: 0)) kcal from Apple Health.")
                     }
                 }
+                .bentoRowSurface()
 
                 // Look & Home -> Recovery tips (openGym S.recoveryHint, Health module).
                 if Modules.isOn(model.root, "health"), model.root["recoveryHint"] != .bool(false),
                    let hint = Recovery.hint(model.root, now: model.now, today: model.today, catalog: model.catalog) {
-                    Section { RecoveryCard(hint: hint) { present(.swapping) } }
+                    Section {
+                        RecoveryCard(hint: hint) { present(.swapping) }
+                    }
+                    .bentoRowSurface()
                 }
 
-                if model.root["homeMuscleSets"] == .bool(true) { MuscleSetsSection() }
+                if model.root["homeMuscleSets"] == .bool(true) {
+                    MuscleSetsSection()
+                        .bentoRowSurface()
+                }
 
                 Section {
-                    WeekStrip(days: week)
-                        .listRowInsets(EdgeInsets(top: 12, leading: 8, bottom: 12, trailing: 8))
+                    WeekStrip(days: weekDays)
+                        .listRowInsets(EdgeInsets(top: 14, leading: 10, bottom: 14, trailing: 10))
                 } header: {
                     Text("This week")
                 } footer: {
-                    if let left = Schedule.workoutsLeft(model.root, today: model.today) {
-                        Text(left.left == 0 ? "All done this week. Nice." : "\(left.left) of \(left.of) left this week")
+                    if let weekLeft {
+                        Text(weekLeft.left == 0 ? "All done this week. Nice." : "\(weekLeft.left) of \(weekLeft.of) left this week")
                     }
                 }
+                .bentoRowSurface()
 
                 if Schedule.scheduleMode(model.root) == "rotation", let view = Schedule.queueView(model.root, today: model.today) {
                     Section(view.label.isEmpty ? "The loop" : view.label) {
                         ForEach(view.items) { QueueRow(item: $0) }
                     }
+                    .bentoRowSurface()
                 }
             }
+            .bentoListCanvas()
             .navigationTitle("Today")
             .toolbar {
                 if model.active == nil {
@@ -222,39 +260,113 @@ struct HomeView: View {
         }
     }
 
+    private func todayHeroGrid(
+        readiness: Readiness.Result,
+        weekDays: [WeekStrip.DayCell],
+        weekLeft: Schedule.Left?,
+        totals: Nutrition.Macros,
+        goals: Nutrition.EffectiveGoals
+    ) -> some View {
+        let readinessDetail: String = switch readiness.verdict {
+        case .good: String(localized: "Ready")
+        case .light: String(localized: "Go light")
+        case .rest: String(localized: "Rest")
+        }
+
+        let (weekValue, weekDetail): (String, String) = {
+            if let weekLeft, weekLeft.of > 0 {
+                let done = max(0, weekLeft.of - weekLeft.left)
+                let detail = weekLeft.left == 0 ? String(localized: "All done") : String(localized: "\(weekLeft.left) left")
+                return ("\(done) / \(weekLeft.of)", detail)
+            } else {
+                let trained = weekDays.filter(\.trained).count
+                let detail = trained == 1 ? String(localized: "1 session") : String(localized: "\(trained) sessions")
+                return ("\(trained)", detail)
+            }
+        }()
+
+        let kcalDetail: String = if let goal = goals.kcal, goal > 0 {
+            "\(Int((totals.kcal / goal * 100).rounded()))%"
+        } else {
+            String(localized: "Set goal")
+        }
+
+        let proteinDetail: String = if let goal = goals.protein, goal > 0 {
+            "\(Int((totals.protein / goal * 100).rounded()))%"
+        } else {
+            String(localized: "Set goal")
+        }
+
+        return KPIGrid {
+            KPISheenTile(
+                title: "Readiness",
+                value: "\(readiness.score)",
+                detail: readinessDetail,
+                systemImage: "bolt.heart.fill",
+                style: .accent
+            )
+            KPISheenTile(
+                title: "This week",
+                value: weekValue,
+                detail: weekDetail,
+                systemImage: "calendar",
+                style: .neutral
+            )
+            KPISheenTile(
+                title: "Calories",
+                value: Format.number(totals.kcal, decimals: 0),
+                detail: kcalDetail,
+                systemImage: "flame.fill",
+                style: .neutral
+            ) {
+                model.tab = "nutrition"
+            }
+            KPISheenTile(
+                title: "Protein",
+                value: "\(Format.number(totals.protein, decimals: 0)) g",
+                detail: proteinDetail,
+                systemImage: "fork.knife",
+                style: .accent
+            ) {
+                model.tab = "nutrition"
+            }
+        }
+    }
+
     @ViewBuilder private func today(ids: [String]) -> some View {
         let canonicalIds = Set(ids.map { Schedule.canonical(model.root, $0) })
         let done = model.history?.workouts.filter { $0.date == model.today } ?? []
         if ids.isEmpty && done.isEmpty {
             Label("Rest day", systemImage: "moon.fill")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.Ink.secondary)
         }
         ForEach(ids, id: \.self) { id in
             if let routine = model.routine(id) {
                 let cid = Schedule.canonical(model.root, id)
                 let logged = done.first { $0.routineId == cid }
-                HStack {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(routine.name).font(.headline)
-                            HStack(spacing: 6) {
-                                Text(routine.slots.count == 1 ? "1 exercise" : "\(routine.slots.count) exercises")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                if routine.isAIClone {
-                                    Text("AI-adjusted")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.tint)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(.tint.opacity(0.14), in: Capsule())
-                                }
+                HStack(spacing: 12) {
+                    Image(systemName: routine.symbol)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.tint)
+                        .frame(width: 34, height: 34)
+                        .background(Theme.Surface.inset, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(routine.name)
+                            .font(.headline)
+                            .foregroundStyle(Theme.Ink.primary)
+                        HStack(spacing: 6) {
+                            Text(routine.slots.count == 1 ? "1 exercise" : "\(routine.slots.count) exercises")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.Ink.secondary)
+                            if routine.isAIClone {
+                                StatusPill(text: "AI-adjusted")
                             }
                         }
-                    } icon: {
-                        Image(systemName: routine.symbol).foregroundStyle(.tint)
                     }
-                    Spacer()
+
+                    Spacer(minLength: 8)
                     if logged != nil {
                         Label("Done", systemImage: "checkmark.circle.fill")
                             .font(.subheadline.weight(.semibold))
@@ -265,16 +377,19 @@ struct HomeView: View {
                             model.showWorkout = true
                         }
                         .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
                         .foregroundStyle(Theme.ink)
                         .accessibilityLabel("Start \(routine.name)")
                     }
                 }
+                .padding(.vertical, 2)
                 .accessibilityElement(children: .contain)
             }
         }
         // Trained today on something the plan did not hold.
         ForEach(done.filter { w in !canonicalIds.contains(w.routineId ?? "") }) { w in
             Label(w.name ?? "Workout", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(Theme.Ink.primary)
         }
     }
 
@@ -367,11 +482,11 @@ private struct ReadinessCard: View {
             headerLayout {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Readiness")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Theme.Ink.secondary)
                     Text(verdictTitle)
-                        .font(.title3.weight(.semibold))
+                        .font(.headline)
+                        .foregroundStyle(Theme.Ink.primary)
                 }
                 if !typeSize.isAccessibilitySize {
                     Spacer(minLength: 8)
@@ -405,16 +520,16 @@ private struct ReadinessCard: View {
             }
 
             if !result.reasons.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 5) {
                     ForEach(Array(result.reasons.prefix(3).enumerated()), id: \.offset) { _, scored in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
                             Circle()
-                                .fill(scored.impact < 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+                                .fill(scored.impact < 0 ? AnyShapeStyle(Theme.Ink.tertiary) : AnyShapeStyle(Theme.accent))
                                 .frame(width: 5, height: 5)
                                 .accessibilityHidden(true)
                             Text(reasonText(scored.reason))
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.Ink.secondary)
                         }
                     }
                 }
@@ -427,14 +542,15 @@ private struct ReadinessCard: View {
         let strokeWidth: CGFloat = typeSize.isAccessibilitySize ? 6 : 5
         return ZStack {
             Circle()
-                .stroke(Color.secondary.opacity(0.2), lineWidth: strokeWidth)
+                .stroke(Theme.Surface.inset, lineWidth: strokeWidth)
             Circle()
                 .trim(from: 0, to: CGFloat(result.score) / 100.0)
                 .stroke(Theme.accent, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             Text("\(result.score)")
-                .font(.callout.weight(.semibold))
+                .font(.system(.callout, design: .rounded).weight(.semibold))
                 .monospacedDigit()
+                .foregroundStyle(Theme.Ink.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.4)
                 .padding(.horizontal, 8)
@@ -456,25 +572,32 @@ private struct ReadinessCard: View {
     }
 
     private func metricCell(title: LocalizedStringKey, value: String, subtitle: String?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(title)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.Ink.secondary)
                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 .fixedSize(horizontal: false, vertical: true)
             Text(value)
-                .font(.subheadline.weight(.semibold))
+                .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                .foregroundStyle(Theme.Ink.primary)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
             if let subtitle {
                 Text(subtitle)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.Ink.tertiary)
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(
+            Theme.Surface.inset,
+            in: RoundedRectangle(cornerRadius: DesignTokens.insetRadius, style: .continuous)
+        )
         .accessibilityElement(children: .combine)
     }
 
@@ -541,7 +664,7 @@ private struct NutritionRingsCard: View {
         return VStack(spacing: 6) {
             ZStack {
                 Circle()
-                    .stroke(Color.secondary.opacity(0.2), lineWidth: strokeWidth)
+                    .stroke(Theme.Surface.inset, lineWidth: strokeWidth)
                 if progress > 0 {
                     Circle()
                         .trim(from: 0, to: progress)
@@ -549,7 +672,8 @@ private struct NutritionRingsCard: View {
                         .rotationEffect(.degrees(-90))
                 }
                 Text(valueText)
-                    .font(.caption.weight(.semibold))
+                    .font(.system(.caption, design: .rounded).weight(.semibold))
+                    .foregroundStyle(Theme.Ink.primary)
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.4)
@@ -559,13 +683,14 @@ private struct NutritionRingsCard: View {
 
             Text(title)
                 .font(.caption.weight(.medium))
+                .foregroundStyle(Theme.Ink.primary)
                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 .multilineTextAlignment(.center)
 
             if let goalText {
                 Text("/ \(goalText)")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.Ink.secondary)
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
@@ -591,26 +716,34 @@ private struct RecoveryCard: View {
         let words = Recovery.text(hint, today: model.today)
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "figure.strengthtraining.traditional")
-                .font(.title3)
+                .font(.callout.weight(.semibold))
                 .foregroundStyle(.tint)
-                .frame(width: 28)
+                .frame(width: 34, height: 34)
+                .background(Theme.Surface.inset, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Recovery").font(.caption.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
-                Text(words.0).font(.headline)
-                Text(words.1).font(.subheadline).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 5) {
+                StatusPill(text: "Recovery")
+                Text(words.0)
+                    .font(.headline)
+                    .foregroundStyle(Theme.Ink.primary)
+                Text(words.1)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.Ink.secondary)
                 if hint.kind == "lighter" {
                     Button("Swap session", systemImage: "arrow.left.arrow.right", action: swap)
                         .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
                         .controlSize(.small)
-                        .padding(.top, 4)
+                        .padding(.top, 2)
                 }
             }
             Spacer(minLength: 0)
             Button("Hide for today", systemImage: "xmark") { model.set("recoveryHintDay", .string(model.today)) }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.Ink.tertiary)
+                .frame(minWidth: 36, minHeight: 36, alignment: .topTrailing)
+                .contentShape(.rect)
         }
         .padding(.vertical, 4)
     }
@@ -681,7 +814,8 @@ private struct WeekStrip: View {
     }
 
     let days: [DayCell]
-    @ScaledMetric(relativeTo: .body) private var size = 36.0
+    @ScaledMetric(relativeTo: .body) private var rawSize = 36.0
+    private var size: CGFloat { min(rawSize, 42) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -689,18 +823,30 @@ private struct WeekStrip: View {
                 VStack(spacing: 6) {
                     Text(day.letter)
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.Ink.secondary)
+                        .lineLimit(1)
                     Text(day.number)
-                        .font(.callout.weight(day.isToday ? .bold : .regular))
+                        .font(.system(.callout, design: .rounded).weight(day.isToday ? .bold : .medium))
                         .monospacedDigit()
-                        .foregroundStyle(day.trained ? AnyShapeStyle(Theme.ink) : day.planned || day.isToday ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .foregroundStyle(
+                            day.trained
+                                ? AnyShapeStyle(Theme.ink)
+                                : (day.planned || day.isToday ? AnyShapeStyle(Theme.Ink.primary) : AnyShapeStyle(Theme.Ink.secondary))
+                        )
                         .frame(width: size, height: size)
                         .background {
-                            if day.trained { Circle().fill(.tint) }
-                            else if day.planned { Circle().strokeBorder(.tint.opacity(0.7), lineWidth: 1.5) }
+                            if day.trained {
+                                Circle().fill(.tint)
+                            } else if day.planned {
+                                Circle().strokeBorder(.tint.opacity(0.65), lineWidth: 1.5)
+                            } else if day.isToday {
+                                Circle().fill(Theme.Surface.inset)
+                            }
                         }
                     Circle()
-                        .fill(day.isToday ? AnyShapeStyle(.primary) : AnyShapeStyle(.clear))
+                        .fill(day.isToday ? AnyShapeStyle(Theme.Ink.primary) : AnyShapeStyle(.clear))
                         .frame(width: 4, height: 4)
                 }
                 .frame(maxWidth: .infinity)
@@ -718,16 +864,16 @@ struct QueueRow: View {
     var body: some View {
         HStack {
             Image(systemName: item.state == "done" ? "checkmark.circle.fill" : item.state == "next" ? "circle.inset.filled" : item.state == "pinned" ? "pin.fill" : "circle")
-                .foregroundStyle(item.state == "next" ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .foregroundStyle(item.state == "next" ? AnyShapeStyle(.tint) : AnyShapeStyle(Theme.Ink.secondary))
             Text(item.name)
-                .foregroundStyle(item.state == "done" ? .secondary : .primary)
+                .foregroundStyle(item.state == "done" ? Theme.Ink.secondary : Theme.Ink.primary)
             Spacer()
             if item.state == "next" {
-                Text("Up next").font(.subheadline).foregroundStyle(.tint)
+                StatusPill(text: "Up next")
             } else if let on = item.on, let date = Day.date(on) {
                 Text(date.formatted(.dateTime.weekday(.abbreviated).day().locale(Theme.locale)))
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.Ink.secondary)
             }
         }
         .accessibilityElement(children: .combine)

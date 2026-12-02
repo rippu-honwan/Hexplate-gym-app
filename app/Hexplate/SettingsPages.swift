@@ -405,10 +405,18 @@ struct LookPage: View {
             }
             Section {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 14) {
-                    ForEach(Theme.accents, id: \.id) { a in
+                    ForEach(Theme.accents) { a in
                         Button { accent = a.id } label: {
-                            Circle().fill(Theme.rgb(a.rgb)).frame(width: 40, height: 40)
-                                .overlay { if accent == a.id { Image(systemName: "checkmark").font(.headline).foregroundStyle(.black) } }
+                            Circle()
+                                .fill(a.color)
+                                .frame(width: 40, height: 40)
+                                .overlay {
+                                    if accent == a.id {
+                                        Image(systemName: "checkmark")
+                                            .font(.headline)
+                                            .foregroundStyle(Theme.ink)
+                                    }
+                                }
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(Text(a.name))

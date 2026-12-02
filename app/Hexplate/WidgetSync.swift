@@ -21,10 +21,10 @@ enum WidgetSync {
         } catch {}
     }
 
-    /// opengym://start?r=a,b (the running workout, else these routines), stats, analysis,
+    /// hexplate:// (and legacy opengym://) start?r=a,b, stats, analysis,
     /// weigh-in, home, today, plan, programmes, exercises, gym, nutrition, history, profile.
     static func open(_ url: URL, _ model: AppModel) {
-        guard url.scheme == "opengym" else { return }
+        guard url.scheme == "hexplate" || url.scheme == "opengym" else { return }
         let host = url.host()?.lowercased() ?? ""
 
         if host == "start" {

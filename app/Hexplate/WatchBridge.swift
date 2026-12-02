@@ -34,7 +34,7 @@ final class WatchLinkStatus {
 /// ponytail: exercise animations are not sent yet.
 final class WatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
     static let shared = WatchBridge()
-    private let log = Logger(subsystem: "com.rippuhonwan.mygym", category: "watch")
+    private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.hexplate.app", category: "watch")
 
     private struct WatchStatusRecord: Codable {
         let health: String
@@ -203,7 +203,7 @@ final class WatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
     }
 
     /// A workout started on the phone opens the watch app (HealthKit launches it with a workout
-    /// configuration; Watch/OpenGymWatchApp.swift handle(_:)). Pre-checks the Watch's last reported
+    /// configuration; Watch/HexplateWatchApp.swift handle(_:)). Pre-checks the Watch's last reported
     /// Apple Health status and logs full diagnostics to `watch-link.log`.
     @MainActor
     func openOnWatch(workoutId: String? = nil) {

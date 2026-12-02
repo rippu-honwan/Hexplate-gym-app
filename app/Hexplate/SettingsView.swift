@@ -277,7 +277,7 @@ struct SettingsView: View {
             NavigationLink("Export as spreadsheet (CSV)") { CSVExportView() }
             Button("Import backup", systemImage: "square.and.arrow.down") { importing = true }
         } footer: {
-            Text("JSON is the openGym format and holds everything. A copy is also kept automatically once a day (the last seven days).")
+            Text("JSON is the Hexplate format (openGym-compatible) and holds everything. A copy is also kept automatically once a day (the last seven days).")
         }
     }
 
@@ -548,7 +548,7 @@ struct ServerSection: View {
             if sync.paired {
                 Text("Off: a sync only works out what it would change and writes it to sync-log.txt. Watch motion files are sent either way. Meal photo sync is off by default; when enabled, saved meal photos are uploaded to your server and included in server backups for the web dashboard.")
             } else {
-                Text("On the computer, open openGym, then Settings → Pair the mobile app, and enter the code it shows.")
+                Text("On the computer, open Hexplate, then Settings → Pair a phone, and enter the code it shows.")
             }
         }
     }

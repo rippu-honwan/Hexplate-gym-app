@@ -50,7 +50,7 @@ final class AppModel {
     var gymResetToken = 0
     /// Presents the Body weight entry sheet on the Profile tab.
     var presentWeightSheet = false
-    /// Set when opengym://weigh-in arrived while a RootView fullScreenCover was open; promoted in cover onDismiss.
+    /// Set when hexplate://weigh-in (or legacy opengym://weigh-in) arrived while a RootView fullScreenCover was open; promoted in cover onDismiss.
     var pendingCoverWeighIn = false
     /// Consumed by ProfileView once no modal sheet is open (dismissing Settings/Import/LogPast first if needed).
     var weighInRequested = false
@@ -451,7 +451,7 @@ final class AppModel {
         } catch let error as StateDocument.ReadError {
             errorMessage = switch error {
             case .notJSON: "This file is not valid JSON. Pick the file from \"Export backup (JSON)\"."
-            case .notAnObject, .missingWorkouts: "This JSON file is not an openGym backup."
+            case .notAnObject, .missingWorkouts: "This JSON file is not a Hexplate or openGym backup."
             }
         } catch {
             errorMessage = "The file could not be read. \(error.localizedDescription)"

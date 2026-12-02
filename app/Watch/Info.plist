@@ -25,6 +25,7 @@
 			<string>com.rippuhonwan.mygym.watchkitapp</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>hexplate-watch</string>
 				<string>opengym-watch</string>
 			</array>
 		</dict>

@@ -23,6 +23,7 @@
 			<string>com.rippuhonwan.mygym</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>hexplate</string>
 				<string>opengym</string>
 			</array>
 		</dict>
@@ -35,7 +36,7 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Used to reach your own openGym server on your home network, when you connect one.</string>
+	<string>Used to reach your own Hexplate server on your home network, when you connect one.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 </dict>

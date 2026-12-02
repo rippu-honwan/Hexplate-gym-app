@@ -3,28 +3,27 @@ import HexplateCore
 import Observation
 import os
 
-/// MyGym: the paired openGym server (rep-counter plan, Stage C). Pairing (lib/remote.js), the
-/// watch's motion files (lib/motion-upload.js, PUT /api/motion) and the state document
-/// (store/useStore.js pullState / pushState, PUT /api/data). The merge is openGym's own
-/// (SyncMerge). With `writes` off, a sync only works out what it would do and logs it to
-/// Documents/sync-log.txt (dry run); motion files go up either way.
+/// Hexplate server sync: pairing, Watch motion uploads (`PUT /api/motion`), and state sync
+/// (`PUT /api/data` via `HexMerge`). With `writes` off, a sync only logs a dry run to
+/// `Documents/sync-log.txt`; motion files upload either way.
 @MainActor
 @Observable
 final class ServerSync {
     static let shared = ServerSync()
     typealias Object = [String: JSONValue]
 
-    /// The pairing, in the file the Capacitor app kept it in, so a phone paired before the switch
-    /// stays paired (and the old app, put back, would still find it).
+    /// Paired server credentials persisted in `Library/NoCloud/hexplate-remote.json`
+    /// (transparently migrated from legacy `opengym-remote.json` via copy-on-read).
     struct Remote: Codable { var mode: String; var base: String?; var token: String?; var user: JSONValue? }
 
-    static let remoteFile = URL.libraryDirectory.appending(path: "NoCloud/opengym-remote.json")
+    static let remoteFile = URL.libraryDirectory.appending(path: "NoCloud/hexplate-remote.json")
+    static let legacyRemoteFile = URL.libraryDirectory.appending(path: "NoCloud/opengym-remote.json")
     static let logFile = URL.documentsDirectory.appending(path: "sync-log.txt")
     static let dryFile = URL.documentsDirectory.appending(path: "sync-dryrun.json")
     static let motionDir = URL.documentsDirectory.appending(path: "motion")
-    private static let log = Logger(subsystem: "com.rippuhonwan.mygym", category: "sync")
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.hexplate.app", category: "sync")
 
-    private(set) var remote = (try? Data(contentsOf: remoteFile)).flatMap { try? JSONDecoder().decode(Remote.self, from: $0) }
+    private(set) var remote = ServerSync.loadRemote()
     var paired: Bool { remote?.mode == "remote" && remote?.base != nil && remote?.token != nil }
     var host: String { remote?.base.flatMap { URL(string: $0)?.host() } ?? "" }
 
@@ -96,6 +95,21 @@ final class ServerSync {
         note("disconnected")
     }
 
+    private static func loadRemote() -> Remote? {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: remoteFile.path) {
+            return (try? Data(contentsOf: remoteFile)).flatMap { try? JSONDecoder().decode(Remote.self, from: $0) }
+        }
+        guard fm.fileExists(atPath: legacyRemoteFile.path),
+              let data = try? Data(contentsOf: legacyRemoteFile),
+              let decoded = try? JSONDecoder().decode(Remote.self, from: data) else {
+            return nil
+        }
+        try? fm.createDirectory(at: remoteFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: remoteFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        return decoded
+    }
+
     private func save(_ r: Remote) {
         remote = r
         try? FileManager.default.createDirectory(at: Self.remoteFile.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -120,6 +134,9 @@ final class ServerSync {
         #if DEBUG
         if AIClient.shared.isFakeCoachMode { return nil }
         #endif
+        if remote == nil {
+            remote = Self.loadRemote()
+        }
         countMotion()
         guard paired else { return nil }
         if let running { return running }

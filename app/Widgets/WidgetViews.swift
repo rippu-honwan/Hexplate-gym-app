@@ -77,7 +77,7 @@ struct WidgetSnapshot: Codable {
     var challenges: Challenges?
 
     static func load() -> WidgetSnapshot? {
-        guard let url = OpenGymGroup.container?.appendingPathComponent("widget.json"),
+        guard let url = HexplateGroup.container?.appendingPathComponent("widget.json"),
               let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(WidgetSnapshot.self, from: data)
     }
@@ -254,7 +254,7 @@ struct WidgetEmpty: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Image(systemName: "dumbbell.fill").font(.title3).foregroundStyle(.secondary)
-            Text("Open openGym once to see your plan here.").font(.caption).foregroundStyle(.secondary)
+            Text("Open Hexplate once to see your plan here.").font(.caption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -407,15 +407,15 @@ enum GymWidgetKind: String, CaseIterable, Codable {
 
 /// The links a tap opens (lib/widget-links.js reads them; Android builds the same ones).
 enum GymLink {
-    static let home = URL(string: "opengym://home")!
-    static let stats = URL(string: "opengym://stats")!
-    static let weighIn = URL(string: "opengym://weigh-in")!
+    static let home = URL(string: "hexplate://home")!
+    static let stats = URL(string: "hexplate://stats")!
+    static let weighIn = URL(string: "hexplate://weigh-in")!
     /// The workout already running (a start with no routines goes back to it).
-    static let workout = URL(string: "opengym://start")!
+    static let workout = URL(string: "hexplate://start")!
     static func start(_ ids: [String]?) -> URL {
         let ok = (ids ?? []).filter { $0.range(of: "^[A-Za-z0-9_.:-]{1,64}$", options: .regularExpression) != nil }.prefix(8)
         if ok.isEmpty { return home }
-        return URL(string: "opengym://start?r=" + ok.joined(separator: ",")) ?? home
+        return URL(string: "hexplate://start?r=" + ok.joined(separator: ",")) ?? home
     }
 }
 

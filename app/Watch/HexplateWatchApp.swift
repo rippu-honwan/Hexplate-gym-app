@@ -4,7 +4,7 @@ import WatchKit
 import WidgetKit
 
 /*
- * openGym on the Apple Watch, laid out like the watch's own apps: one primary action per screen
+ * Hexplate on the Apple Watch, laid out like the watch's own apps: one primary action per screen
  * as a big round button in the middle, secondary actions small at the edges, the Digital Crown as
  * the obvious value control, black background, the accent colour only on the primary action.
  *
@@ -26,7 +26,7 @@ import WidgetKit
  * few seconds (WorkoutManager), and each animation is decoded once when it arrives.
  */
 @main
-struct OpenGymWatchApp: App {
+struct HexplateWatchApp: App {
     @WKApplicationDelegateAdaptor private var delegate: WatchAppDelegate
 
     var body: some Scene {
@@ -163,6 +163,7 @@ struct RootView: View {
         .simultaneousGesture(TapGesture().onEnded { store.ackRestOver(); store.cancelAutoEnd() })
         // The complication's Start: today's workout, when none runs yet.
         .onOpenURL { url in
+            guard url.scheme == "hexplate-watch" || url.scheme == "opengym-watch" else { return }
             if url.host == "start", store.workout == nil, let today = store.ready?.today { store.start(today) }
         }
         .onChange(of: store.widgetState) { state in
@@ -357,18 +358,18 @@ struct IdleView: View {
                 .padding(.horizontal, 4)
             }
         } else {
-            // Nothing from the phone yet (it sends only while openGym runs there): say so, rather
+            // Nothing from the phone yet (it sends only while Hexplate runs there): say so, rather
             // than a "no workout" that reads as if the two were in touch.
             let fresh = !store.heardFromPhone && store.ready == nil
             VStack(spacing: 10) {
-                OpenGymLogo()
+                HexplateLogo()
                     .fill(Theme.accent)
                     .frame(width: 60, height: 30)
                     .accessibilityHidden(true)
                 Text(fresh ? LocalizedStringKey("Not synced yet") : LocalizedStringKey("No workout running"))
                     .font(.headline)
                     .multilineTextAlignment(.center)
-                Text(fresh ? LocalizedStringKey("Open openGym on your iPhone once and your routines show up here.")
+                Text(fresh ? LocalizedStringKey("Open Hexplate on your iPhone once and your routines show up here.")
                      : LocalizedStringKey("Start one on your iPhone and it shows up here."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)

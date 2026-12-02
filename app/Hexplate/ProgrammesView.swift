@@ -14,16 +14,33 @@ struct ProgrammesContent: View {
         List {
             GymHeader(period: $period)
             RunningProgrammeCard()
+                .bentoRowSurface()
             Section {
                 ForEach(list.indices, id: \.self) { i in
                     let p = list[i], id = p["id"]?.stringValue ?? ""
                     NavigationLink(value: ProgrammeLink(id: id)) {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "calendar")
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(.tint)
+                                .frame(width: 32, height: 32)
+                                .background(Theme.Surface.inset, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .accessibilityHidden(true)
+
+                            VStack(alignment: .leading, spacing: 3) {
                                 Text(Programmes.name(p))
-                                Text(weeksText(p) + (id == running ? " · running" : "")).font(.subheadline).foregroundStyle(.secondary)
+                                    .foregroundStyle(Theme.Ink.primary)
+                                HStack(spacing: 6) {
+                                    Text(weeksText(p))
+                                        .font(.subheadline)
+                                        .foregroundStyle(Theme.Ink.secondary)
+                                    if id == running {
+                                        StatusPill(text: "Running")
+                                    }
+                                }
                             }
-                        } icon: { Image(systemName: "calendar").foregroundStyle(.tint) }
+                        }
+                        .padding(.vertical, 1)
                     }
                 }
                 Button("New programme", systemImage: "plus") {
@@ -34,7 +51,9 @@ struct ProgrammesContent: View {
             } header: { Text("Your programmes") } footer: {
                 Text(list.isEmpty ? "No programmes yet. Make one from your plan." : "Your routines as a block of weeks, each week with its own %1RM or RPE.")
             }
+            .bentoRowSurface()
         }
+        .bentoListCanvas()
         .navigationDestination(item: $opened) { ProgrammeEditor(id: $0.id) }
     }
 

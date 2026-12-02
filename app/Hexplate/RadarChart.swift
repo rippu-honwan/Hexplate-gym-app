@@ -1,10 +1,11 @@
 import HexplateCore
 import SwiftUI
 
-/// Apple-plain SwiftUI Path 6-axis radar chart (grey rings, single Theme.accent polygon, VoiceOver summary).
+/// Quiet-luxury SwiftUI Path 6-axis radar chart (hairline rings, single Theme.accent polygon, VoiceOver summary).
 struct RadarChart: View {
     let axes: [Stats.RadarAxis]
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ScaledMetric(relativeTo: .caption) private var horizontalGutter: CGFloat = 58
     @ScaledMetric(relativeTo: .caption) private var verticalGutter: CGFloat = 24
     @ScaledMetric(relativeTo: .body) private var chartHeight: CGFloat = 216
@@ -21,38 +22,52 @@ struct RadarChart: View {
     var body: some View {
         if axes.count >= 3 {
             GeometryReader { geo in
-                let hGutter = min(horizontalGutter, geo.size.width * 0.34)
-                let vGutter = min(verticalGutter, geo.size.height * 0.28)
+                let hGutter = min(horizontalGutter, min(72, geo.size.width * 0.28))
+                let vGutter = min(verticalGutter, min(32, geo.size.height * 0.22))
                 let radius = max(16, min((geo.size.width - hGutter * 2) / 2, (geo.size.height - vGutter * 2) / 2))
                 let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
 
                 ZStack {
                     ForEach(ringScales, id: \.self) { scale in
                         polygonPath(center: center, radius: radius * scale, count: axes.count)
-                            .stroke(Color.secondary.opacity(0.24), lineWidth: 1)
+                            .stroke(
+                                Theme.Ink.tertiary.opacity(scale == 1.0 ? 0.30 : 0.16),
+                                lineWidth: scale == 1.0 ? 1 : 0.75
+                            )
                     }
 
                     spokesPath(center: center, radius: radius, count: axes.count)
-                        .stroke(Color.secondary.opacity(0.18), lineWidth: 1)
+                        .stroke(Theme.Ink.tertiary.opacity(0.15), lineWidth: 0.75)
 
                     if hasData {
                         let dataPath = valuePath(center: center, radius: radius)
-                        dataPath.fill(Theme.accent.opacity(0.22))
-                        dataPath.stroke(Theme.accent, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                        if reduceTransparency {
+                            dataPath.fill(Theme.accent.opacity(0.20))
+                        } else {
+                            dataPath.fill(
+                                LinearGradient(
+                                    colors: [Theme.accent.opacity(0.24), Theme.accent.opacity(0.08)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                        }
+                        dataPath.stroke(Theme.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
 
                         ForEach(Array(axes.enumerated()), id: \.element.id) { index, axis in
                             if axis.pct > 0 {
                                 let p = point(center: center, radius: radius * clampedRatio(axis.pct), index: index, count: axes.count)
                                 Circle()
-                                    .fill(Theme.accent)
-                                    .frame(width: 5, height: 5)
+                                    .fill(Theme.Surface.card)
+                                    .overlay(Circle().stroke(Theme.accent, lineWidth: 1.75))
+                                    .frame(width: 6, height: 6)
                                     .position(p)
                             }
                         }
                     } else {
                         Text("No sets in the last 4 weeks")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.Ink.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 12)
                             .frame(maxWidth: max(80, radius * 1.8))
@@ -121,7 +136,7 @@ struct RadarChart: View {
         let vertex = point(center: center, radius: radius, index: index, count: axes.count)
         let label = Text(LocalizedStringKey(axis.id))
             .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.Ink.secondary)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
 
