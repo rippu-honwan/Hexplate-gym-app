@@ -1123,6 +1123,14 @@
 "Body composition over time" = "身體組成變化趨勢";
 "Segmental fat (%)" = "各部位體脂率（%）";
 "Segmental muscle (kg)" = "各部位肌肉量（kg）";
+"Scan DF870 QR code" = "掃描 DF870 QR 碼";
+"Imported from the body scanner. Review the values, then tap Save." = "已從身體組成分析儀匯入，請檢查數值後按「儲存」。";
+"Camera scanning unavailable" = "無法使用相機掃描";
+"This device cannot scan QR codes with the camera." = "此裝置無法使用相機掃描 QR 碼。";
+"Camera access needed" = "需要相機權限";
+"Allow camera access in Settings to scan the body scanner QR code." = "請在「設定」中允許相機權限，以掃描身體組成分析儀的 QR 碼。";
+"This is not a DF870 QR code." = "這不是 DF870 的 QR 碼。";
+"Point the camera at the QR code on the scanner screen." = "請將相機對準分析儀螢幕上的 QR 碼。";
 "Skeletal muscle" = "骨骼肌";
 "Body fat mass" = "體脂肪量";
 "Visceral fat index" = "內臟脂肪指數";

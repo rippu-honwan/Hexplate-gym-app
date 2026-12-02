@@ -275,6 +275,9 @@ struct BodyScanSheet: View {
     @State private var initialWeight: Double?
     @State private var texts: [String: String] = [:]
     @State private var initialized = false
+    @State private var showScanner = false
+    @State private var pendingImport: DF870QR.Result?
+    @State private var imported = false
 
     private static let overviewIds = [
         "bodyFat", "scale-fatMass", "scale-visceral", "scale-muscleMass", "scale-muscle",
@@ -296,6 +299,14 @@ struct BodyScanSheet: View {
         NavigationStack {
             Form {
                 Section {
+                    Button("Scan DF870 QR code", systemImage: "qrcode.viewfinder") { showScanner = true }
+                } footer: {
+                    if imported {
+                        Text("Imported from the body scanner. Review the values, then tap Save.")
+                    }
+                }
+
+                Section {
                     DatePicker("Date", selection: $date, in: ...Date.now, displayedComponents: .date)
                     row("Body weight", unit: model.settings.unit, text: $weight)
                 }
@@ -316,16 +327,46 @@ struct BodyScanSheet: View {
                 }
             }
             .onAppear {
-                if !initialized {
-                    initialized = true
-                    if let initialDay, let parsed = Day.date(initialDay) {
-                        date = parsed
-                    }
+                // Load once: onAppear can re-fire after the scanner cover closes and must not wipe imported values.
+                guard !initialized else { return }
+                initialized = true
+                if let initialDay, let parsed = Day.date(initialDay) {
+                    date = parsed
                 }
                 loadForDate()
             }
-            .onChange(of: date) { loadForDate() }
+            .onChange(of: date) {
+                loadForDate()
+                if let pending = pendingImport {
+                    pendingImport = nil
+                    applyImport(pending)
+                }
+            }
+            .fullScreenCover(isPresented: $showScanner) {
+                DF870ScannerSheet { importScan($0) }
+            }
         }
+    }
+
+    /// Moves the form to the scan's day (loading that day's saved values first), then overlays the QR readings.
+    private func importScan(_ result: DF870QR.Result) {
+        if let day = result.day, let scanDate = Day.date(day), day != Day.iso(date) {
+            pendingImport = result
+            date = scanDate
+        } else {
+            applyImport(result)
+        }
+    }
+
+    private func applyImport(_ result: DF870QR.Result) {
+        for (id, value) in result.values {
+            texts[id] = Format.number(value, decimals: 2)
+        }
+        if let kg = result.weightKg {
+            let shown = model.settings.unit == "lb" ? kg * 2.2046226218 : kg
+            weight = Format.number(shown, decimals: model.settings.weightDecimals)
+        }
+        imported = true
     }
 
     private func fieldSection(_ title: LocalizedStringKey, ids: [String], lookup: [String: BodyData.Field]) -> some View {
