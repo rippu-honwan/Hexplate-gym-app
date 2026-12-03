@@ -41,15 +41,18 @@ enum LiveActivitySync {
         }
         // One after another, so two quick changes never start two activities.
         let start = model.active?["start"]?.numberValue
+        // Lock Screen and Dynamic Island sit on pure black: always pass the curated Dark swatch and black ink.
+        let accent = Theme.activeSwatch.darkHex
+        let ink = "#000000"
         queue = Task { [queue] in
             await queue?.value
-            await apply(state, wid: wid, start: start)
+            await apply(state, wid: wid, start: start, accent: accent, ink: ink)
         }
     }
 
     private static var queue: Task<Void, Never>?
 
-    private nonisolated static func apply(_ state: WorkoutActivityAttributes.ContentState?, wid: String, start: Double?) async {
+    private nonisolated static func apply(_ state: WorkoutActivityAttributes.ContentState?, wid: String, start: Double?, accent: String, ink: String) async {
         for a in Activity<WorkoutActivityAttributes>.activities {
             if let state, a.attributes.wid == wid {
                 if a.content.state != state { await a.update(ActivityContent(state: state, staleDate: nil)) }
@@ -60,7 +63,10 @@ enum LiveActivitySync {
         guard let state, !Activity<WorkoutActivityAttributes>.activities.contains(where: { $0.attributes.wid == wid }),
               ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         // Fails in the background (iOS starts activities from the front only): the next change tries again.
-        _ = try? Activity.request(attributes: WorkoutActivityAttributes(wid: wid, start: start), content: ActivityContent(state: state, staleDate: nil))
+        _ = try? Activity.request(
+            attributes: WorkoutActivityAttributes(wid: wid, start: start, accent: accent, ink: ink),
+            content: ActivityContent(state: state, staleDate: nil)
+        )
     }
 
     /// Applies the queued taps, then takes them out (the document is saved by then).

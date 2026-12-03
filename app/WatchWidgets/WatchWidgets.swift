@@ -196,7 +196,7 @@ struct HexplateWatchWidgets: WidgetBundle {
 
 struct HexplateWatchWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "OpenGymWorkout", provider: Provider()) { entry in
+        StaticConfiguration(kind: "HexplateWorkout", provider: Provider()) { entry in
             WidgetView(entry: entry)
                 .environment(\.locale, entry.state.locale)
                 .containerBackground(.black, for: .widget)
@@ -264,7 +264,7 @@ struct LauncherView: View {
 
 struct HexplateWatchLauncher: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "OpenGymLauncher", provider: LauncherProvider()) { entry in
+        StaticConfiguration(kind: "HexplateLauncher", provider: LauncherProvider()) { entry in
             LauncherView(entry: entry)
                 .environment(\.locale, entry.state.locale)
                 .containerBackground(.black, for: .widget)

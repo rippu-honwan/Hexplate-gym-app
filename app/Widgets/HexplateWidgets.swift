@@ -71,7 +71,7 @@ struct TodayWidgetView: View {
             if family == .accessoryRectangular || family == .accessoryInline {
                 Color.clear
             } else {
-                Color(UIColor.systemBackground)
+                WidgetPalette.card
             }
         }
     }
@@ -79,7 +79,7 @@ struct TodayWidgetView: View {
 
 struct TodayWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "OpenGymToday", provider: SnapshotProvider()) { entry in
+        StaticConfiguration(kind: "HexplateToday", provider: SnapshotProvider()) { entry in
             TodayWidgetView(entry: entry)
         }
         .configurationDisplayName("Today’s workout")
@@ -90,7 +90,7 @@ struct TodayWidget: Widget {
 
 struct StreakWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "OpenGymStreak", provider: SnapshotProvider()) { entry in
+        StaticConfiguration(kind: "HexplateStreak", provider: SnapshotProvider()) { entry in
             StreakCircleView(model: WidgetModel(snap: entry.snapshot, date: entry.date))
                 .widgetURL(GymLink.stats)
                 .containerBackground(for: .widget) { Color.clear }
@@ -167,7 +167,7 @@ struct GymProvider: AppIntentTimelineProvider {
 
 struct ConfigurableWidget: Widget {
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: "OpenGymPick", intent: GymWidgetIntent.self, provider: GymProvider()) { entry in
+        AppIntentConfiguration(kind: "HexplatePick", intent: GymWidgetIntent.self, provider: GymProvider()) { entry in
             ConfigurableWidgetView(entry: entry)
         }
         .configurationDisplayName("Hexplate")
@@ -184,7 +184,7 @@ struct ConfigurableWidgetView: View {
         KindWidgetView(model: WidgetModel(snap: entry.snapshot, date: entry.date), kind: entry.kind, second: entry.second)
             .containerBackground(for: .widget) {
                 if family == .systemSmall || family == .systemMedium {
-                    Color(UIColor.systemBackground)
+                    WidgetPalette.card
                 } else {
                     Color.clear
                 }

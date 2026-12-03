@@ -12,7 +12,11 @@ enum WidgetSync {
     static func write(_ model: AppModel) {
         guard let history = model.history,
               let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return }
-        let snap = WidgetData.snapshot(model.root, history: history, today: model.today, catalog: model.catalog)
+        var snap = WidgetData.snapshot(model.root, history: history, today: model.today, catalog: model.catalog)
+        // Supply curated Light and Dark accent hexes from the phone's selected swatch
+        // without altering HexplateCore's WidgetData or golden fixtures.
+        snap["accent"] = .string(Theme.activeSwatch.lightHex)
+        snap["accentDark"] = .string(Theme.activeSwatch.darkHex)
         guard let data = try? JSONEncoder().encode(JSONValue.object(snap)), data != last else { return }
         do {
             try data.write(to: dir.appending(path: "widget.json"), options: .atomic)

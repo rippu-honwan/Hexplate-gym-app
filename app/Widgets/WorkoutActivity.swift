@@ -88,7 +88,7 @@ struct WorkoutActivityAttributes: ActivityAttributes {
 
     var wid: String
     var start: Double?
-    var accent = "#40C8E0"
+    var accent = "#5BBAC6"
     var ink = "#000000"
     var labels = Labels()
 }
