@@ -62,8 +62,10 @@ struct ProgressRing: View {
             Image(systemName: "dumbbell.fill")
         } currentValueLabel: {
             Text(verbatim: "\(done)")
+                .font(.system(.body, design: .rounded).weight(.semibold).monospacedDigit())
         }
         .gaugeStyle(.accessoryCircularCapacity)
+        .widgetAccentable()
     }
 }
 
@@ -80,25 +82,32 @@ struct WidgetView: View {
                 ProgressView(timerInterval: entry.date...end, countsDown: true) {
                     Image(systemName: "timer")
                 } currentValueLabel: {
-                    Text(timerInterval: entry.date...end, countsDown: true).monospacedDigit()
+                    Text(timerInterval: entry.date...end, countsDown: true)
+                        .font(.system(.caption, design: .rounded).weight(.semibold).monospacedDigit())
                 }
                 .progressViewStyle(.circular)
+                .widgetAccentable()
             } else if s.mode == "today" {
                 ZStack {
                     AccessoryWidgetBackground()
-                    Image(systemName: "play.fill").font(.title3)
+                    Image(systemName: "play.fill")
+                        .font(.title3.weight(.semibold))
+                        .widgetAccentable()
                 }
             } else if s.total > 0 {
                 ProgressRing(done: s.done, total: s.total)
             } else {
                 ZStack {
                     AccessoryWidgetBackground()
-                    HexplateLogo().padding(10)
+                    HexplateLogo()
+                        .padding(10)
+                        .widgetAccentable()
                 }
             }
         case .accessoryInline:
             if resting, let end = s.restEndsAt {
                 Text(timerInterval: entry.date...end, countsDown: true)
+                    .monospacedDigit()
             } else if s.mode == "today" {
                 Text("Start workout")
             } else {
@@ -108,9 +117,12 @@ struct WidgetView: View {
             Group {
                 if s.total > 0 && s.mode != "today" {
                     Text(verbatim: "\(s.done)")
-                        .font(.title3.monospacedDigit())
+                        .font(.system(.title3, design: .rounded).weight(.semibold).monospacedDigit())
+                        .widgetAccentable()
                 } else {
-                    Image(systemName: s.mode == "today" ? "play.fill" : "dumbbell.fill").font(.title3)
+                    Image(systemName: s.mode == "today" ? "play.fill" : "dumbbell.fill")
+                        .font(.title3.weight(.semibold))
+                        .widgetAccentable()
                 }
             }
             .widgetLabel {
@@ -118,34 +130,54 @@ struct WidgetView: View {
                     Text(timerInterval: entry.date...end, countsDown: true)
                 } else if s.total > 0 && s.mode != "today" {
                     Gauge(value: Double(s.done), in: 0...Double(max(s.total, 1))) { Text(verbatim: "") }
+                        .widgetAccentable()
                 } else {
                     Text(verbatim: s.title)
                 }
             }
         default:
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 if resting, let end = s.restEndsAt {
-                    Label("Rest", systemImage: "timer").font(.caption2).foregroundStyle(.secondary)
+                    Label("Rest", systemImage: "timer")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
                     Text(timerInterval: entry.date...end, countsDown: true)
                         .font(.system(.title2, design: .rounded).weight(.semibold).monospacedDigit())
-                    Text(verbatim: s.title).font(.caption2).lineLimit(1)
+                        .widgetAccentable()
+                    Text(verbatim: s.title)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 } else if s.mode == "today" {
-                    Label("Start workout", systemImage: "play.fill").font(.caption2).foregroundStyle(.secondary)
-                    Text(verbatim: s.title).font(.system(.headline, design: .rounded)).lineLimit(2)
+                    Label("Start workout", systemImage: "play.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .widgetAccentable()
+                    Text(verbatim: s.title)
+                        .font(.system(.headline, design: .rounded).weight(.semibold))
+                        .lineLimit(2)
                 } else if s.mode == "set" {
-                    Text(verbatim: s.title).font(.system(.headline, design: .rounded)).lineLimit(1)
+                    Text(verbatim: s.title)
+                        .font(.system(.headline, design: .rounded).weight(.semibold))
+                        .lineLimit(1)
                     if !s.detail.isEmpty {
                         Text(verbatim: s.setLabel.isEmpty ? s.detail : "\(s.setLabel) · \(s.detail)")
-                            .font(.system(.body, design: .rounded).monospacedDigit()).lineLimit(1)
+                            .font(.system(.subheadline, design: .rounded).weight(.medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                     if s.total > 0 {
                         Gauge(value: Double(s.done), in: 0...Double(s.total)) { Text(verbatim: "") }
                             .gaugeStyle(.accessoryLinearCapacity)
+                            .widgetAccentable()
                     }
                 } else {
                     HStack(spacing: 6) {
-                        HexplateLogo().frame(width: 26, height: 16)
-                        Text(verbatim: "Hexplate").font(.headline)
+                        HexplateLogo()
+                            .frame(width: 26, height: 16)
+                            .widgetAccentable()
+                        Text(verbatim: "Hexplate")
+                            .font(.system(.headline, design: .rounded).weight(.semibold))
                     }
                 }
             }
@@ -198,21 +230,30 @@ struct LauncherView: View {
         case .accessoryCircular:
             ZStack {
                 AccessoryWidgetBackground()
-                HexplateLogo().padding(9)
+                HexplateLogo()
+                    .padding(9)
+                    .widgetAccentable()
             }
         case .accessoryCorner:
             HexplateLogo()
                 .padding(4)
+                .widgetAccentable()
                 .widgetLabel { Text(verbatim: "Hexplate") }
         case .accessoryInline:
             Text(verbatim: "Hexplate")
         default:
             HStack(spacing: 8) {
-                HexplateLogo().frame(width: 30, height: 20)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(verbatim: "Hexplate").font(.headline)
+                HexplateLogo()
+                    .frame(width: 30, height: 20)
+                    .widgetAccentable()
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: "Hexplate")
+                        .font(.system(.headline, design: .rounded).weight(.semibold))
                     if entry.state.mode == "today" {
-                        Text(verbatim: entry.state.title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        Text(verbatim: entry.state.title)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
             }
