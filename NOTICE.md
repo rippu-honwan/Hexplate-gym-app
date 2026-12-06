@@ -2,9 +2,30 @@
 
 Hexplate is a native rewrite of the openGym app (upstream: https://github.com/DuarteSantos8/openGym;
 this project grew out of the fork rippu-honwan/mygym). Ported logic, the
-exercise catalogue, the body map geometry and the bundled merge script (`app/HexplateCore/
-Sources/HexplateCore/Resources/sync.js`) come from openGym, so the whole project is licensed
-under the **GNU AGPL v3.0** (see [LICENSE](LICENSE)). openGym's own notices follow.
+exercise catalogue and the body map geometry come from openGym, so the whole project is licensed
+under the **GNU AGPL v3.0** (see [LICENSE](LICENSE)).
+
+## Hexplate modification notice
+
+Hexplate is a modified version of openGym (AGPL v3.0, section 5(a)). rippu-honwan has been
+modifying it since the Hexplate repository started on 2026-11-15: a native SwiftUI iPhone and
+Apple Watch app, its own server and dashboard, and Swift ports of openGym logic. The git history
+records the individual changes. Hexplate's changes are under the same AGPL v3.0.
+
+Unlike openGym's app packages, a Hexplate build contains no exercise media unless the person
+building it points `HEXPLATE_MEDIA_ROOT` at a copy they are allowed to use (see "Exercise media"
+below).
+
+## Japanese translation
+
+The Japanese interface text and exercise names were produced for Hexplate with AI assistance; the
+exercise names are generated from the English ones with `scripts/build_ja_exercises.py` and
+`scripts/l10n/ja-exercise-glossary.json`. They have not had a full human review and are not part
+of openGym. They are covered by the AGPL v3.0.
+
+_These two sections describe what was done; they are not legal advice._
+
+openGym's own notices follow, unchanged.
 
 ---
 
@@ -113,62 +134,3 @@ English source produced with OpenAI Codex and Anthropic Claude Code
 language-model assistance. They are not copied from a separate Portuguese
 dataset. Their review status and translation policy are documented alongside
 the source files.
-
-## Gym check-in QR codes and barcodes
-
-The gym check-in feature (a saved membership code shown as a QR code or barcode on the phone,
-added by importing a photo or scanning with the camera) uses three third-party packages. All are
-permissively licensed and compatible with openGym's AGPL, and all load on demand: the QR renderer
-and the browser decoder only when a card is shown or scanned, the ML Kit plugin only in the
-Android/iOS app. Barcodes (Code 128, Code 39, EAN-13, EAN-8, UPC-A) are drawn, and read in
-browsers without a native `BarcodeDetector`, by openGym's own code (`frontend/src/lib/barcode.js`),
-under openGym's license.
-
-### QR rendering — `lean-qr`
-
-openGym renders each saved code on the phone with [**lean-qr**](https://github.com/davidje13/lean-qr)
-by David Evans, used under the **MIT License** and reproduced below. Only the code's stored value
-is kept; the picture is generated fresh from that value each time it is shown, never stored.
-It runs the same way in the app and in the browser/PWA.
-
-```
-MIT License
-
-Copyright (c) 2021-2025 David Evans
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-### Camera scan & photo decode in the browser — `jsQR`
-
-In a browser (including the installed PWA), reading a code from the camera or from an imported
-photo uses [**jsQR**](https://github.com/cozmo/jsQR) by Cosmo Wolfe, under the **Apache License
-2.0** (text at <https://www.apache.org/licenses/LICENSE-2.0> and in the package's own `LICENSE`).
-Where the browser has a native `BarcodeDetector`, that is tried first and jsQR is the fallback
-(with openGym's own reader for barcodes).
-Video frames are decoded in memory and never uploaded or stored.
-
-### Camera scan & photo decode in the app — `@capacitor-mlkit/barcode-scanning`
-
-In the Android/iOS app, reading a code — from the camera or from an imported photo — uses the
-[**@capacitor-mlkit/barcode-scanning**](https://github.com/capawesome-team/capacitor-mlkit) plugin
-by the Capawesome Team (Robin Genz), a Capacitor wrapper around Google's ML Kit, used under the
-**Apache License 2.0**. openGym pins the `7.x` line to stay on Capacitor 7. The full license text is
-available at <https://www.apache.org/licenses/LICENSE-2.0> and in the package's own `LICENSE` file.
-The decoded string is what openGym keeps; the photo itself is never stored.

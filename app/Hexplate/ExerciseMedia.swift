@@ -57,7 +57,7 @@ struct ExerciseClip: View {
     }
 }
 
-/// The animation at the top of an exercise in a workout, as openGym draws it: a white 320 pt tile
+/// The animation at the top of an exercise in a workout: a white 320 pt tile
 /// (120 pt in a superset), tap to pause, and a Minimise pill that switches every exercise to a
 /// small picture beside its name (setting `gifSize`: "full", "mini" or "off").
 struct WorkoutMedia: View {

@@ -2,7 +2,7 @@
 # folder; the generated Hexplate.xcodeproj is not committed.
 name: Hexplate
 options:
-  # Traditional Chinese by default; the phone app can switch to English (en.lproj, Settings → Units & language).
+  # Traditional Chinese by default; the phone app can switch to English (en.lproj) or Japanese (ja.lproj), Settings → Units & language. The Watch app and both widget targets carry the same three languages.
   developmentLanguage: zh-Hant
   deploymentTarget:
     iOS: "26.0"
@@ -21,24 +21,39 @@ targets:
       # The Live Activity's types and buttons, shared with the widget extension.
       - Widgets/WorkoutActivity.swift
       - Widgets/Group.swift
-      # Licensed 180 px exercise media from the openGym checkout (its catalogue/media/NOTICE.md),
-      # not in this repo: link it locally (`ln -s <openGym checkout>/catalogue catalogue`, git-ignored).
-      # ponytail: optional, so the app builds without it and shows no media.
-      - path: ../catalogue/media/still
-        type: folder
-        buildPhase: resources
-        optional: true
-      - path: ../catalogue/media/clip
-        type: folder
-        buildPhase: resources
-        optional: true
     dependencies:
       - package: HexplateCore
       - target: HexplateWatch
       - target: HexplateWidgets
+    # Exercise pictures are licensed separately (NOTICE.md) and are only bundled on request:
+    # set HEXPLATE_MEDIA_ROOT in Local.xcconfig (see Config.xcconfig) to a folder holding still/ and clip/.
+    postBuildScripts:
+      - name: Copy exercise media
+        basedOnDependencyAnalysis: false
+        # Declared so Xcode signs the app again when the pictures come or go.
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/still
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/clip
+        script: |
+          set -eu
+          dest="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+          # Also clears what an earlier build left behind, so unset really means no pictures.
+          rm -rf "$dest/still" "$dest/clip"
+          root="${HEXPLATE_MEDIA_ROOT:-}"
+          [ -n "$root" ] || exit 0
+          for kind in still clip; do
+            if [ ! -d "$root/$kind" ]; then
+              echo "error: HEXPLATE_MEDIA_ROOT has no $kind/ folder: $root"
+              exit 1
+            fi
+          done
+          cp -RL "$root/still" "$dest/still"
+          cp -RL "$root/clip" "$dest/clip"
     settings:
       base:
-        # Same id as the Capacitor app on purpose: Hexplate installs over it.
+        # The media script reads a folder outside the project.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        # Same id as the earlier builds on purpose: Hexplate installs over them.
         PRODUCT_BUNDLE_IDENTIFIER: com.rippuhonwan.mygym
         SWIFT_VERSION: "6.0"
         # Explicit pins of current effective Swift 6 concurrency defaults so future Xcode upgrades
@@ -66,7 +81,7 @@ targets:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
         com.apple.security.application-groups: [group.com.rippuhonwan.mygym]
-    # The links the widgets open (hexplate:// primary; legacy opengym:// kept for existing widgets).
+    # The links the widgets open (hexplate://).
     info:
       path: Hexplate/Info.plist
       properties:
@@ -74,15 +89,14 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleURLTypes:
           - CFBundleURLName: com.rippuhonwan.mygym
-            CFBundleURLSchemes: [hexplate, opengym]
+            CFBundleURLSchemes: [hexplate]
         NSSupportsLiveActivities: true
         # The paired Hexplate server may be plain http:// on the home network.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: Used to reach your own Hexplate server on your home network, when you connect one.
 
-  # The Apple Watch app, moved from frontend/ios/App/Watch (copied, same bundle id). WatchCore's
-  # sources compile into it, as they did there.
+  # The Apple Watch app. WatchCore's sources compile into it.
   HexplateWatch:
     type: application
     platform: watchOS
@@ -102,10 +116,10 @@ targets:
         WKCompanionAppBundleIdentifier: com.rippuhonwan.mygym
         WKRunsIndependentlyOfCompanionApp: false
         WKBackgroundModes: [workout-processing]
-        # The complications' links (hexplate-watch://start, open; legacy opengym-watch:// accepted).
+        # The complications' links (hexplate-watch://start, open).
         CFBundleURLTypes:
           - CFBundleURLName: com.rippuhonwan.mygym.watchkitapp
-            CFBundleURLSchemes: [hexplate-watch, opengym-watch]
+            CFBundleURLSchemes: [hexplate-watch]
         NSHealthShareUsageDescription: Hexplate shows your heart rate during a workout and next to each set.
         NSHealthUpdateUsageDescription: Hexplate saves your workouts to Apple Health.
     entitlements:
@@ -124,8 +138,7 @@ targets:
         # ponytail: defensive/unproven — keep Watch debug bundles monolithic (no split .debug.dylib stub) for untethered installs.
         ENABLE_DEBUG_DYLIB: NO
 
-  # The Home Screen and Lock Screen widgets, moved from frontend/ios/App/OpenGymWidgets (same
-  # bundle id, so widgets already placed stay), and the workout's Live Activity.
+  # The Home Screen and Lock Screen widgets, and the workout's Live Activity.
   HexplateWidgets:
     type: app-extension
     platform: iOS
@@ -149,7 +162,7 @@ targets:
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
 
-  # The watch's complications and Smart Stack widget, moved from frontend/ios/App/WatchWidgets.
+  # The watch's complications and Smart Stack widget.
   # They show what the watch app writes (Watch/WidgetState.swift) to the App Group.
   HexplateWatchWidgets:
     type: app-extension

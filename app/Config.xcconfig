@@ -5,4 +5,8 @@ CURRENT_PROJECT_VERSION = 2
 // Signing. Put your Apple team id in Local.xcconfig next to this file (not committed):
 //   DEVELOPMENT_TEAM = <TEAM_ID>
 CODE_SIGN_STYLE = Automatic
+
+// Exercise pictures (licensed separately, see ../NOTICE.md) are left out unless Local.xcconfig names
+// a folder holding still/ and clip/:
+//   HEXPLATE_MEDIA_ROOT = $(SRCROOT)/../catalogue/media
 #include? "Local.xcconfig"
