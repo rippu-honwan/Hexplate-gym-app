@@ -1,7 +1,7 @@
 import XCTest
 @testable import HexplateCore
 
-/// Watch events applied to the document (the flow of watch-sync.js applyEach).
+/// Verifies Watch events applied to the state document.
 final class WatchEventTests: XCTestCase {
     func object(_ json: String) throws -> [String: JSONValue] {
         try XCTUnwrap(try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)).object)
@@ -57,7 +57,7 @@ final class WatchEventTests: XCTestCase {
         }
     }
 
-    /// MyGym: the watch's rating of the whole workout lands on the saved record; nonsense is dropped.
+    /// The watch's rating of the whole workout lands on the saved record; nonsense is dropped.
     func testSessionEffort() throws {
         var s = try object(#"{"workouts":[{"id":"w1","entries":[]}],"active":{"id":"w2","entries":[]}}"#)
         let rate = { (json: String) throws in _ = WatchLink.apply(try self.object(json), to: &s, today: "2026-11-18", now: 0, newId: "n", catalog: .builtIn) }

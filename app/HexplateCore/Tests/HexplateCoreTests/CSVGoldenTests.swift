@@ -1,8 +1,8 @@
 import XCTest
 @testable import HexplateCore
 
-/// Holds the CSV export to openGym's over date ranges (lib/export-csv.js workoutsCSV, bodyCSV,
-/// csvCounts). Golden file from app/scripts/golden.sh.
+/// Holds the CSV export to its golden file over date ranges (lib/export-csv.js workoutsCSV, bodyCSV,
+/// csvCounts). Verified against its frozen canonical regression fixture.
 final class CSVGoldenTests: XCTestCase {
     struct Case: Decodable { let name: String; let state: JSONValue; let from: String?; let to: String? }
     struct Golden: Decodable {

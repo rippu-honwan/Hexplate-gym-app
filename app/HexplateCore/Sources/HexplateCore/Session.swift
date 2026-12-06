@@ -1,8 +1,8 @@
 import Foundation
 
-/// A workout in progress: the entries a routine starts with, progression included
-/// (lib/session-start.js, lib/progression.js, lib/history.js buildSets), and the saved workout a
-/// live session finishes as (lib/finish-workout.js). Everything stays openGym JSON.
+/// A workout in progress: the entries a routine starts with, progression included,
+/// and the saved workout a
+/// live session finishes as. Everything stays state-document JSON.
 ///
 /// ponytail: not ported, because no routine of the imported data uses them: triple progression
 /// (treated as no progression), owned dumbbells and weight stacks as the progression grid,
@@ -67,7 +67,7 @@ public enum Session {
         n(cfg["inc"]) > 0 ? n(cfg["inc"]) : defaultIncrement(cfg["id"]?.stringValue, unit: unit, c)
     }
 
-    // MARK: Weight arithmetic (lib/progression.js)
+    // MARK: Weight arithmetic
 
     static let deloadFactor = 0.9
     static let deloadAfter: [String: Int] = ["linear": 3, "greyskull": 1, "double": 3, "triple": 3, "time": 3]
@@ -160,12 +160,12 @@ public enum Session {
     }
     static func across(_ s: Object) -> Bool { s["lastFrom"] == .string("any") }
 
-    /// The last logged work rows of an exercise (history.js lastEntryFor).
+    /// The last logged work rows of an exercise.
     static func lastSets(_ s: Object, _ exId: String, _ rid: String?) -> [JSONValue]? {
         lastEntry(s, exId, rid)?["sets"]?.arrayValue
     }
 
-    /// Last time's entry of an exercise (history.js lastEntryFor): the same routine first unless
+    /// Last time's entry of an exercise: the same routine first unless
     /// "Last time means: Any workout", with `sets` cut to its done work sets.
     public static func lastEntry(_ s: Object, _ exId: String, _ rid: String?) -> Object? {
         func lastIn(_ rid: String?) -> Object? {
@@ -265,7 +265,7 @@ public enum Session {
         return count
     }
 
-    // MARK: Progression (lib/progression.js nextPrescription)
+    // MARK: Progression
 
     static func policyFor(_ cfg: Object, _ routine: Object?, _ m: String, fallback: String) -> String {
         // ponytail: pyramids are not ported; a pyramid slot stays off, as in the original.
@@ -457,7 +457,7 @@ public enum Session {
         return .object(out)
     }
 
-    /// The work rows a slot starts with (history.js buildWorkSets).
+    /// The work rows a slot starts with.
     static func buildSets(_ s: Object, _ cfg: Object, rid: String?, useTarget: Bool, planReps planOption: Bool, _ c: ExerciseCatalog) -> [JSONValue] {
         let last = lastSets(s, cfg["id"]?.stringValue ?? "", rid)
         let count = Int(max(1, or(cfg["sets"], 1)))
@@ -506,7 +506,7 @@ public enum Session {
         }
     }
 
-    /// Writes a prescription into freshly built rows (progression.js applyPrescription).
+    /// Writes a prescription into freshly built rows.
     static func applyPrescription(_ sets: [JSONValue], _ p: Object) -> [JSONValue] {
         let kind = p["kind"]?.stringValue
         if kind == "off" || kind == "first" { return sets }
@@ -563,7 +563,7 @@ public enum Session {
         return (routine["ex"]?.arrayValue ?? []).compactMap(\.object).map { cfg in
             var plan: Object = noProg ? ["policy": .string("off"), "kind": .string("off")] : nextPrescription(s, cfg, routine, c)
             let policyKind = plan["kind"]?.stringValue
-            // A running programme's target replaces the policy's prescription (programmes.js).
+            // A running programme's target replaces the policy's prescription.
             let slot = noProg ? nil : Programmes.slot(s, rid: rid, exId: cfg["id"]?.stringValue ?? "", iso: day)
             if let slot {
                 let step = mode(cfg, c) == "reps" ? weightIncrement(cfg, unit: s["unit"]?.stringValue ?? "kg", c) : defaultIncrement(cfg["id"]?.stringValue, unit: s["unit"]?.stringValue ?? "kg", c)
@@ -589,7 +589,7 @@ public enum Session {
         }
     }
 
-    /// A new live session (`S.active`) for these routines, in order (sheets.jsx beginWorkout).
+    /// A new live session (`S.active`) for these routines, in order.
     public static func begin(_ s: Object, routineIds: [String], bodyweight: Double?, id: String, now: Double, day: String, catalog: ExerciseCatalog, today: String? = nil) -> Object {
         let routines = (s["routines"]?.arrayValue ?? []).compactMap(\.object)
         var seen = Set<String>()
@@ -612,7 +612,7 @@ public enum Session {
                 "entries": .array(picked.flatMap { entries(s, routine: $0, catalog: catalog, today: today) })]
     }
 
-    // MARK: Finishing (lib/finish-workout.js)
+    // MARK: Finishing
 
     public static let forgottenGapMs: Double = 20 * 60 * 1000
 
@@ -648,7 +648,7 @@ public enum Session {
         return now - reach > gap ? reach : now
     }
 
-    /// The heaviest completed work weight of an entry (history.js bestWeightForEntry), lightest for
+    /// The heaviest completed work weight of an entry, lightest for
     /// an assistance machine.
     // ponytail: ignores the stored-topW fallback, which only matters for imported old workouts.
     public static func bestWeight(_ entry: Object, _ c: ExerciseCatalog) -> Double {
@@ -691,7 +691,7 @@ public enum Session {
         if !entries.isEmpty && entries.allSatisfy({ $0.object?["noProg"] == .bool(true) }) { w["excludeFromProgression"] = .bool(true) }
         let note = (active["note"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !note.isEmpty { w["note"] = .string(note) }
-        // MyGym: the watch's rating of the whole workout, when it came before the finish.
+        // The watch's rating of the whole workout, when it came before the finish.
         if case .number? = active["sessionEffort"] { w["sessionEffort"] = active["sessionEffort"] }
         // The gym it was done at (Gyms), so History can say where.
         if let g = active["gym"]?.object, let id = g["id"], id != .null { w["gym"] = .object(["id": id, "name": .string(g["name"]?.stringValue ?? "")]) }
@@ -699,7 +699,7 @@ public enum Session {
         return w
     }
 
-    /// Stored workout volume: completed work rows only, no body weight (history.js workoutVolume).
+    /// Stored workout volume: completed work rows only, no body weight.
     static func volume(_ w: Object, _ c: ExerciseCatalog) -> Double {
         guard let workout = try? JSONValue.object(w).decoded(as: Workout.self) else { return 0 }
         return WorkoutMath.volume(workout, settings: ProfileSettings([:]), catalog: c, weighIns: [])
@@ -707,8 +707,7 @@ public enum Session {
 
     // MARK: Editing a live session
 
-    /// An exercise added mid-session or to a freestyle workout: last time's rows, no progression
-    /// (session-start.js freestyle entries).
+    /// An exercise added mid-session or to a freestyle workout: last time's rows, no progression.
     public static func freestyleEntry(_ s: Object, cfg: Object, catalog c: ExerciseCatalog) -> JSONValue {
         let rows = buildSets(s, cfg, rid: nil, useTarget: false, planReps: false, c)
         return .object(["id": cfg["id"] ?? .null, "target": .object(cfg), "plan": .null, "sets": .array(rows), "planned": .object(plannedOf(cfg, c))])
@@ -743,7 +742,7 @@ public enum Session {
         return .object(o)
     }
 
-    /// Adds a drop to a set: 20 % lighter on the exercise's weight steps (workout-model.js addDrop).
+    /// Adds a drop to a set: 20 % lighter on the exercise's weight steps.
     public static func addingDrop(_ row: JSONValue, step: Double) -> JSONValue {
         guard case .object(var o) = row else { return row }
         let drops = o["drops"]?.arrayValue ?? []
@@ -756,7 +755,7 @@ public enum Session {
         return .object(o)
     }
 
-    /// Adds a rest-pause burst: half the reps after a short rest (workout-model.js addCluster).
+    /// Adds a rest-pause burst: half the reps after a short rest.
     public static func addingCluster(_ row: JSONValue, restSec: Double) -> JSONValue {
         guard case .object(var o) = row else { return row }
         let clusters = o["clusters"]?.arrayValue ?? []
@@ -784,7 +783,7 @@ public enum Session {
         mode(cfg, c) == "reps" ? weightIncrement(cfg, unit: unit, c) : defaultIncrement(cfg["id"]?.stringValue, unit: unit, c)
     }
 
-    /// The best weight ever logged for an exercise (history.js bestWeightFor).
+    /// The best weight ever logged for an exercise.
     public static func bestWeightFor(_ s: Object, _ exId: String, catalog c: ExerciseCatalog) -> Double {
         let assisted = isAssisted(["id": .string(exId)], c)
         var best = 0.0
@@ -795,7 +794,7 @@ public enum Session {
         return best
     }
 
-    /// Exercises whose heaviest work set beat every earlier workout (sheets.jsx doFinishWorkout).
+    /// Exercises whose heaviest work set beat every earlier workout.
     public static func records(_ active: Object, in s: Object, catalog c: ExerciseCatalog) -> [String] {
         (active["entries"]?.arrayValue ?? []).compactMap(\.object).compactMap { e in
             guard let id = e["id"]?.stringValue else { return nil }
@@ -812,7 +811,7 @@ public enum Session {
         lastSets(s, exId, routineId) ?? []
     }
 
-    // MARK: Automatic warm-ups (lib/warmup-ramp.js, warmup-snap.js, bar.js)
+    // MARK: Automatic warm-ups
     // ponytail: a slot's own warm-up rows (`warmup: "own"`), a planned warm-up count and owned
     // plates as the snapping grid are not ported; such slots start without automatic warm-ups.
 
@@ -825,7 +824,7 @@ public enum Session {
         return compoundName.firstMatch(in: ex.name, range: r) != nil && isolationName.firstMatch(in: ex.name, range: r) == nil
     }
 
-    /// Your own weight for a bar type (bar.js ownBarDefault): `barDefaults = {kg: {eq: w}, lb: {…}}`.
+    /// Your own weight for a bar type: `barDefaults = {kg: {eq: w}, lb: {…}}`.
     static func barDefault(_ s: Object, _ eq: String) -> Double? {
         guard barEquipment[eq] != nil, let v = s["barDefaults"]?.object?[s["unit"] == .string("lb") ? "lb" : "kg"]?.object?[eq]?.numberValue,
               v.isFinite, v > 0 else { return nil }

@@ -1,5 +1,4 @@
-"""schedule.py against the golden files the app's own tests use (written by app/scripts/golden.sh
-from openGym's JavaScript): the plan per day, the week's tally and goal, and the streak."""
+"""schedule.py against the frozen canonical fixtures shared with HexplateCore: the plan per day, the week's tally and goal, and the streak."""
 import json
 from pathlib import Path
 

@@ -1,7 +1,6 @@
 import Foundation
 
-/// Stamps a change the way the openGym store does (frontend/src/lib/sync-merge.js stampChange),
-/// so a document Hexplate wrote merges on a server exactly like one the Capacitor app wrote:
+/// Stamps a change so the document merges correctly on the server:
 /// every routine, setting, plan day and removal the change touched gets one time that comes after
 /// every stamp the previous copy carried. SyncStampGoldenTests holds this to the JavaScript.
 public enum SyncStamps {
@@ -318,9 +317,27 @@ extension JSONValue {
     var num: Double {
         switch self {
         case .number(let n): return n.isNaN ? 0 : n
-        case .string(let s): return Double(s.trimmingCharacters(in: .whitespaces)) ?? 0
+        case .string(let s): return Self.number(from: s).flatMap { $0.isFinite ? $0 : nil } ?? 0
         case .bool(let b): return b ? 1 : 0
         default: return 0
         }
+    }
+
+    /// What JavaScript trims: not Foundation's `.whitespacesAndNewlines`, which also takes U+0085.
+    static let jsBlanks = CharacterSet(charactersIn: "\t\n\u{b}\u{c}\r \u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}")
+
+    /// Text read by JavaScript's number grammar (Swift's `Double` also takes "nan", "inf" and hex
+    /// floats); nil where JavaScript reads NaN. `num` reads an infinity as 0: a stamp has to stay
+    /// writable as JSON.
+    static func number(from text: String) -> Double? {
+        let s = text.trimmingCharacters(in: jsBlanks)
+        if s.wholeMatch(of: /[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?/) != nil {
+            return Double(s)
+        }
+        if s.isEmpty { return 0 }
+        if s.wholeMatch(of: /[+-]?Infinity/) != nil { return s.hasPrefix("-") ? -.infinity : .infinity }
+        guard let m = s.wholeMatch(of: /0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)/) else { return nil }
+        let radix = ["x": 16, "o": 8, "b": 2][m.1.prefix(1).lowercased()] ?? 10
+        return UInt64(m.1.dropFirst(), radix: radix).map { Double($0) }
     }
 }

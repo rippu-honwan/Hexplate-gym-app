@@ -12,12 +12,10 @@ final class ServerSync {
     static let shared = ServerSync()
     typealias Object = [String: JSONValue]
 
-    /// Paired server credentials persisted in `Library/NoCloud/hexplate-remote.json`
-    /// (transparently migrated from legacy `opengym-remote.json` via copy-on-read).
+    /// Paired server credentials persisted in `Library/NoCloud/hexplate-remote.json`.
     struct Remote: Codable { var mode: String; var base: String?; var token: String?; var user: JSONValue? }
 
     static let remoteFile = URL.libraryDirectory.appending(path: "NoCloud/hexplate-remote.json")
-    static let legacyRemoteFile = URL.libraryDirectory.appending(path: "NoCloud/opengym-remote.json")
     static let logFile = URL.documentsDirectory.appending(path: "sync-log.txt")
     static let dryFile = URL.documentsDirectory.appending(path: "sync-dryrun.json")
     static let motionDir = URL.documentsDirectory.appending(path: "motion")
@@ -57,7 +55,7 @@ final class ServerSync {
     private var lastDryRun = ""
     private var pushSoon: Task<Void, Never>?
     // No cookies: the server lets a Bearer request past its CSRF check only when no session
-    // cookie rides along (api/server.js csrfOk).
+    // cookie rides along.
     private let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.httpShouldSetCookies = false
@@ -96,18 +94,7 @@ final class ServerSync {
     }
 
     private static func loadRemote() -> Remote? {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: remoteFile.path) {
-            return (try? Data(contentsOf: remoteFile)).flatMap { try? JSONDecoder().decode(Remote.self, from: $0) }
-        }
-        guard fm.fileExists(atPath: legacyRemoteFile.path),
-              let data = try? Data(contentsOf: legacyRemoteFile),
-              let decoded = try? JSONDecoder().decode(Remote.self, from: data) else {
-            return nil
-        }
-        try? fm.createDirectory(at: remoteFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: remoteFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        return decoded
+        (try? Data(contentsOf: remoteFile)).flatMap { try? JSONDecoder().decode(Remote.self, from: $0) }
     }
 
     private func save(_ r: Remote) {
@@ -406,7 +393,7 @@ final class ServerSync {
         }
         let (data, response) = try await session.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        // Not JSON: a login page or a proxy answered in openGym's place.
+        // Not JSON: a login page or a proxy answered in the server's place.
         guard case .object(let o)? = try? JSONDecoder().decode(JSONValue.self, from: data) else { throw HTTPError(status: status) }
         guard (200..<300).contains(status) else { throw HTTPError(status: status, body: o) }
         return o

@@ -50,7 +50,7 @@ def test_push_pull_and_conflict(phone):
     assert r2["rev"] == 2 and doc["_wids"] == [r["wid"]]
 
 
-def test_refuses_what_openGym_refuses(phone):
+def test_refuses_malformed_documents(phone):
     for b in [{}, {"state": {}}, {"state": {"_rev": 3}}, {"state": {"workouts": {}}}, {"state": []}]:
         assert phone.put("/api/data", json=b).status_code == 400
 

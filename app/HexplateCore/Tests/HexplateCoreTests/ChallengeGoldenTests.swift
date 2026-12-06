@@ -1,8 +1,8 @@
 import XCTest
 @testable import HexplateCore
 
-/// Holds Challenges and the week streak to openGym (lib/challenges.js, lib/challenge-copy.js,
-/// lib/streak.js) for the same profiles. Golden file from app/scripts/golden.sh.
+/// Holds Challenges and the week streak to their golden file (lib/challenges.js, lib/challenge-copy.js,
+/// lib/streak.js) for the same profiles. Verified against its frozen canonical regression fixture.
 final class ChallengeGoldenTests: XCTestCase {
     struct Case: Decodable { let name: String; let state: JSONValue; let month: String; let today: String }
 

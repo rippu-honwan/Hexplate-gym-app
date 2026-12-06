@@ -1,7 +1,7 @@
 import XCTest
 @testable import HexplateCore
 
-/// The workout CSV against lib/export-csv.js (golden written by golden.sh), and daily backups.
+/// Verifies workout CSV export against the frozen canonical fixture, and daily backups.
 final class ExportTests: XCTestCase {
     func fixture(_ name: String, _ ext: String) throws -> Data {
         try Data(contentsOf: try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: ext, subdirectory: "Fixtures")))

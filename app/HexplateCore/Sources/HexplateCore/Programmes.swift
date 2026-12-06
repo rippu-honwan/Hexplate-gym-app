@@ -1,6 +1,6 @@
 import Foundation
 
-/// Programmes (programmes.js): routines run as a block of 1 to 16 weeks, each week with its own
+/// Programmes: routines run as a block of 1 to 16 weeks, each week with its own
 /// intensity (a %1RM or an RPE per exercise, a week-wide RPE, a deload week).
 ///
 ///   S.programmes = { [id]: { id, name, at, weeks: [{deload?, rpe?, t?: {exId | "rid:exId": {pct?, rpe?}}}], days? | sequence? } }
@@ -178,12 +178,21 @@ public enum Programmes {
                       current: done || paused ? nil : weeks[week - 1].object)
     }
 
+    /// `chip` as a "{0}" template and its arguments (the app translates the template).
+    public static func chipTemplate(_ s: Object, today: String) -> (String, [String])? {
+        guard let st = status(s, today: today) else { return nil }
+        if st.done { return ("Programme done", []) }
+        if st.paused {
+            guard let name = st.programme["name"]?.stringValue, !name.isEmpty else { return ("Programme, paused", []) }
+            return ("{0}, paused", [name])
+        }
+        return ("Week {0} of {1}", [String(st.week), String(st.weeks)])
+    }
+
     /// "Week 2 of 6", "Push block, paused", "Programme done", or nil.
     public static func chip(_ s: Object, today: String) -> String? {
-        guard let st = status(s, today: today) else { return nil }
-        if st.done { return "Programme done" }
-        if st.paused { return "\(st.programme["name"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? "Programme"), paused" }
-        return "Week \(st.week) of \(st.weeks)"
+        guard let (t, args) = chipTemplate(s, today: today) else { return nil }
+        return args.enumerated().reduce(t) { $0.replacingOccurrences(of: "{\($1.offset)}", with: $1.element) }
     }
 
     static func applySchedule(_ s: inout Object, _ p: Object, today: String, now: Double, newId: () -> String) {
@@ -288,7 +297,7 @@ public enum Programmes {
         return max(w, floor)
     }
 
-    /// The prescription a slot makes of the policy's (session-start.js programmePlan).
+    /// The prescription a slot makes of the policy's.
     static func plan(_ s: Object, _ cfg: Object, _ plan: Object, _ slot: Slot, step: Double, catalog c: ExerciseCatalog) -> Object {
         let reps = Session.mode(cfg, c) == "reps" && !RoutineOps.isBodyweight(cfg, catalog: c) && !Session.isAssisted(cfg, c)
         let id = cfg["id"]?.stringValue ?? ""

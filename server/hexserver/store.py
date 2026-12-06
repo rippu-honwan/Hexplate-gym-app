@@ -34,11 +34,11 @@ CREATE TABLE IF NOT EXISTS motion_files (
     bytes INTEGER, received_at REAL NOT NULL);
 """
 
-# Same rule as openGym's server (api/server.js MOTION_NAME): `20261118-120000_<exercise>_s<set>.csv`.
+# Motion file names: `20261118-120000_<exercise>_s<set>.csv`.
 MOTION_NAME = re.compile(r"^(\d{8}-\d{6})_([A-Za-z0-9_-]{1,40})_s(\d{1,3})\.csv$")
 # The phone's meal photo ids (app/Hexplate/MealPhotos.swift isValidId): checked before any path join.
 MEAL_PHOTO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-WID_KEEP = 50          # earlier write ids a document carries (`_wids`), as openGym keeps
+WID_KEEP = 50          # earlier write ids a document carries (`_wids`)
 PAIR_SECONDS = 300
 
 
@@ -160,7 +160,7 @@ class Store:
 
     def put(self, state: dict, base_rev=None, base_wid=None):
         """Stores `state` as the next revision. A `base_rev` (and `base_wid`) that is not the
-        current document's raises Conflict, as openGym's PUT /api/data does; none overwrites."""
+        current document's raises Conflict; none overwrites."""
         with self.db:   # one transaction: the compare and the write cannot interleave
             self.db.execute("BEGIN IMMEDIATE")
             rev, cur = self.current()

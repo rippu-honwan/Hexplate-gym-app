@@ -84,8 +84,8 @@ public struct History: Sendable {
         public let isWarmup: Bool
     }
 
-    /// Entries done as a superset stay together: adjacent entries sharing a group
-    /// (history.js supersetUnits). Each unit is a run of entry indices.
+    /// Entries done as a superset stay together: adjacent entries sharing a group.
+    /// Each unit is a run of entry indices.
     public func units(of w: Workout) -> [[Int]] {
         var units: [[Int]] = []
         for (i, e) in w.entries.enumerated() {

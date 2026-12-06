@@ -1,7 +1,7 @@
 # Hexplate server
 
 Python FastAPI + SQLite, on your own Mac. Speaks the few routes the phone app uses (pairing, the
-state document, motion files), so Hexplate syncs with it as it did with openGym's server.
+state document, motion files), so Hexplate syncs with it.
 
 ```sh
 cd dashboard && npm install && npm run build   # build the web dashboard once (optional for `pair`)
@@ -53,8 +53,8 @@ The dashboard's Connect page shows this config with this Mac's paths filled in.
 
 Dashboard › Connect adds them: a URL (Home Assistant, n8n, Node-RED, ntfy…), the events
 (`workout.finished`, `workout.pr`, `weighin.logged`) and a signing secret shown once. When the
-phone syncs, what is new since the last copy and from the last seven days is POSTed as openGym's
+phone syncs, what is new since the last copy and from the last seven days is POSTed as a
 payload (`{version, id, type, createdAt, data}`), with `X-Hexplate-Event`, `X-Hexplate-Delivery` and
 `X-Hexplate-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. Three tries over
-about a minute; redirects are not followed. `node server/scripts/webhook-golden.mjs` rebuilds the
-test fixture from openGym's own code (needs `frontend/` linked to the openGym checkout).
+about a minute; redirects are not followed. `server/tests/fixtures/webhook-golden.json` is the
+frozen canonical regression fixture verified by `server/tests/test_webhooks.py`.

@@ -4,7 +4,7 @@ import Foundation
 /// - `meals`: `{ "<id>": { id, date, time?, mealType?, name, kcal?, protein?, carbs?, fat?, source, photoId?, _ts } | { deleted: true, photoId?, _ts } }`
 ///   merged per-entry LWW in Swift by `HexMerge` and stamped by `HexStamps`.
 /// - `nutritionGoals`: `{ kcal?, protein?, carbs?, fat?, proteinPerKg? }` storing only user overrides
-///   (reset writes `{}` so whole-key LWW in `sync.js` propagates the reset across devices).
+///   (reset writes `{}` so whole-key LWW in `HexSyncEngine` propagates the reset across devices).
 public enum Nutrition {
     public typealias Object = [String: JSONValue]
 
@@ -586,7 +586,7 @@ public enum Nutrition {
     }
 
     /// Writes `nutritionGoals` as a concrete object (writing `{}` on reset so `edited["nutritionGoals"]`
-    /// propagates the cleared goals cleanly through whole-key LWW in `sync.js`).
+    /// propagates the cleared goals cleanly through whole-key LWW in `HexSyncEngine`).
     public static func setGoals(_ s: inout Object, _ goals: Goals) {
         var obj: Object = [:]
         if let v = positive(goals.kcal) { obj["kcal"] = .number(v) }

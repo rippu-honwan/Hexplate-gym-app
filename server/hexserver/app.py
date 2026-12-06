@@ -1,7 +1,6 @@
 """The HTTP API Hexplate's phone app talks to (app/Hexplate/ServerSync.swift).
 
-The routes and answers are the ones openGym's server gives the phone (pair, me, data, data/rev,
-motion), so the app syncs with this server unchanged. One user, on your own Mac.
+The routes (pair, me, data, data/rev, motion) are the contract the app's ServerSync relies on. One user, on your own Mac.
 
 ponytail: handlers are `async` with blocking SQLite calls inside, so requests run one at a time on
 the event loop; for one person's phone and dashboard that is plenty, and it keeps the database
@@ -100,7 +99,7 @@ def create_app(folder: Path | None = None) -> FastAPI:
             return err(401, "not signed in")
         b = await body(req)
         state = (b or {}).get("state")
-        # The shapes openGym refuses: no document, nothing of the profile in it, lists that are not lists.
+        # Malformed shapes are refused: no document, nothing of the profile in it, lists that are not lists.
         if not isinstance(state, dict) or not any(k not in ("_rev", "_ts") for k in state):
             return err(400, "state required")
         if any(state.get(k) is not None and not isinstance(state.get(k), list) for k in ("workouts", "routines")):

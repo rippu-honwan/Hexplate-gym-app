@@ -1,9 +1,8 @@
 import XCTest
 @testable import HexplateCore
 
-/// SyncMerge runs the bundled JS: this holds the bundle (and the trip through JavaScriptCore) to
-/// what frontend/src/lib/sync-merge.js gives under Node. Cases: app/scripts/merge-cases.mjs;
-/// golden: golden.sh.
+/// Verifies `HexSyncEngine` against the frozen 1,070-case canonical merge regression corpus
+/// (`Fixtures/merge-cases.json` / `Fixtures/merge-golden.json`) and tests `SyncPlan.decide`.
 final class MergeGoldenTests: XCTestCase {
     typealias Object = [String: JSONValue]
 
@@ -12,16 +11,17 @@ final class MergeGoldenTests: XCTestCase {
         return try JSONDecoder().decode([JSONValue].self, from: Data(contentsOf: url)).compactMap(\.object)
     }
 
-    func testMatchesTheJavaScript() throws {
+    func testMatchesFrozenCanonicalCorpus() throws {
         let cases = try fixture("merge-cases"), golden = try fixture("merge-golden")
         XCTAssertEqual(cases.count, golden.count)
+        XCTAssertGreaterThanOrEqual(cases.count, 500)
         for (c, g) in zip(cases, golden) {
             let local = try XCTUnwrap(c["local"]?.object), server = try XCTUnwrap(c["server"]?.object)
-            let merged = try SyncMerge.merge(local, server)
+            let merged = HexSyncEngine.merge(local, server)
             let name = g["name"]?.stringValue ?? ""
             XCTAssertEqual(JSONValue.object(merged), g["merged"], name)
-            XCTAssertEqual(Double(try SyncMerge.changes(merged, since: local)), g["here"]?.numberValue, name)
-            XCTAssertEqual(Double(try SyncMerge.changes(merged, since: server)), g["there"]?.numberValue, name)
+            XCTAssertEqual(Double(HexSyncEngine.changes(merged, since: local)), g["here"]?.numberValue, name)
+            XCTAssertEqual(Double(HexSyncEngine.changes(merged, since: server)), g["there"]?.numberValue, name)
         }
     }
 

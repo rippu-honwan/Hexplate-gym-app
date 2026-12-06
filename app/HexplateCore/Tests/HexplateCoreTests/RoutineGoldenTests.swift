@@ -1,8 +1,8 @@
 import XCTest
 @testable import HexplateCore
 
-/// Holds RoutineOps to the original JavaScript (routines.js, history.js, superset-meta.js).
-/// The golden file is written by app/scripts/golden.sh; never edit it by hand.
+/// Holds RoutineOps to the original JavaScript.
+/// Verified against its frozen canonical regression fixture (review any intentional diff).
 final class RoutineGoldenTests: XCTestCase {
     struct Golden: Decodable { let name: String; let result: JSONValue? }
 

@@ -1,7 +1,7 @@
 import XCTest
 @testable import HexplateCore
 
-/// Holds Report to openGym's lib/report.js reportData. Golden file from app/scripts/golden.sh.
+/// Holds Report to its golden file. Verified against its frozen canonical regression fixture.
 final class ReportGoldenTests: XCTestCase {
     struct Cases: Decodable {
         struct Case: Decodable { let name: String; let state: Int; let range: String; let from: String?; let to: String?; let today: String }

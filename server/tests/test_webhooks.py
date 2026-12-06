@@ -13,14 +13,14 @@ GOLDEN = json.loads((Path(__file__).parent / "fixtures/webhook-golden.json").rea
 
 
 @pytest.mark.parametrize("case", GOLDEN["cases"], ids=lambda c: c["name"])
-def test_events_match_opengym(case):
-    """Same events and payloads as openGym's api/integrations/events.js (scripts/webhook-golden.mjs)."""
+def test_events_match_golden(case):
+    """Events and payloads match webhook-golden.json."""
     got = [{"type": e["type"], "entity": e["entity"], "at": e["at"], "data": event_data(e, case["next"])}
            for e in detect_events(case["prev"], case["next"], GOLDEN["now"])]
     assert json.loads(json.dumps(got)) == case["events"]
 
 
-def test_envelope_test_data_and_signature_match_opengym():
+def test_envelope_test_data_and_signature_match_golden():
     for t, want in GOLDEN["test"].items():
         assert sample_data(t, GOLDEN["now"]) == want
     assert envelope("d1", "workout.finished", {"a": 1}, GOLDEN["now"], test=True) == GOLDEN["envelope"]

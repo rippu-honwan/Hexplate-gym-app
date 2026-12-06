@@ -124,7 +124,7 @@ public enum LiveActivity {
         return (units[(i + 1)...] + units[..<i]).first(where: open)?.first
     }
 
-    /// MyGym: the set the phone's "Start set on the watch" offers: the next open set, when the
+    /// The set the phone's "Start set on the watch" offers: the next open set, when the
     /// watch records that exercise's motion (reps, not legs; WatchStartBar.jsx nextWatchSet).
     public static func watchSet(_ s: Object, catalog c: ExerciseCatalog, setLine line: @escaping SetLine = english) -> Object? {
         guard let entries = s["active"]?.object?["entries"]?.arrayValue, let p = upcoming(s).first else { return nil }

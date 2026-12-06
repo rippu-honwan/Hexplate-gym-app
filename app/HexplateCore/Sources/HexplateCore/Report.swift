@@ -1,7 +1,7 @@
 import Foundation
 
-/// The performance report: everything a stretch of training adds up to, as plain data
-/// (openGym lib/report.js reportData). The app draws it as a PDF; this file only counts.
+/// The performance report: everything a stretch of training adds up to, as plain data.
+/// The app draws it as a PDF; this file only counts.
 public enum Report {
     public typealias Object = [String: JSONValue]
 
@@ -99,7 +99,7 @@ public enum Report {
         }.map(\.element)
     }
 
-    /// Effective sets per muscle: ticked work sets by each exercise's muscle weights (muscles.js loadOfWorkouts).
+    /// Effective sets per muscle: ticked work sets by each exercise's muscle weights.
     static func muscleLoad(_ ws: [Object], _ c: ExerciseCatalog) -> [String: Double] {
         var load: [String: Double] = [:]
         for w in ws {

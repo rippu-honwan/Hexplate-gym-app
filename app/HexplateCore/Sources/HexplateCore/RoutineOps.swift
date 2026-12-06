@@ -1,6 +1,6 @@
 import Foundation
 
-/// Editing a plan: routines and the exercises in them. Ported from frontend/src/lib/routines.js,
+/// Editing a plan: routines and the exercises in them.
 /// history.js and superset-meta.js; RoutineGoldenTests holds it to their output. A planned
 /// exercise ("slot") is kept as the document has it, so fields Hexplate does not edit survive.
 public enum RoutineOps {
@@ -8,8 +8,8 @@ public enum RoutineOps {
 
     // MARK: Routines
 
-    /// Ephemeral date-scoped AI Coach clones (`aiClone: true`) live in `routines[]` for openGym
-    /// sync compatibility but stay hidden from user-facing routine lists.
+    /// Ephemeral date-scoped AI Coach clones (`aiClone: true`) live in `routines[]` for sync
+    /// compatibility but stay hidden from user-facing routine lists.
     public static func isAIClone(_ routine: Object) -> Bool {
         routine["aiClone"] == .bool(true)
     }
@@ -137,7 +137,7 @@ public enum RoutineOps {
         ["id": .string(id), "name": .string(name), "emoji": .string("figureStrength"), "ex": .array([])]
     }
 
-    /// An id as the Capacitor app makes them: the time in base 36 and five random characters.
+    /// A new id: the time in base 36 and five random characters.
     public static func newId(now: Double = Date().timeIntervalSince1970 * 1000) -> String {
         let alphabet = Array("0123456789abcdefghijklmnopqrstuvwxyz")
         return String(Int(now), radix: 36) + String((0..<5).map { _ in alphabet.randomElement()! })
@@ -196,7 +196,7 @@ public enum RoutineOps {
     }
 
     /// After any edit of the list: tags that lost their partner go, and every member of a group
-    /// carries the group's name and rest (superset-meta.js syncSupersetMeta).
+    /// carries the group's name and rest.
     public static func cleanupSupersets(_ ex: inout [JSONValue]) {
         dropLonelyTags(&ex)
         var names: [String: String] = [:], rests: [String: Double] = [:], order: [String] = []
@@ -226,7 +226,7 @@ public enum RoutineOps {
     // MARK: A planned exercise
 
     /// What a freshly picked exercise starts with: a hold is timed, cardio has minutes and a
-    /// speed, a one-limb exercise is per side (history.js pickedExerciseConfig).
+    /// speed, a one-limb exercise is per side.
     public static func pickedConfig(id: String, catalog: ExerciseCatalog) -> Object {
         let ex = catalog[id]
         if ex?.isHold != true, ex?.isCardio == true {
@@ -243,7 +243,7 @@ public enum RoutineOps {
         return cfg
     }
 
-    /// How a slot is logged (history.js modeOf).
+    /// How a slot is logged.
     public static func mode(_ cfg: Object, catalog: ExerciseCatalog) -> String {
         if let m = cfg["mode"]?.stringValue, ["reps", "time", "cardio"].contains(m) { return m }
         if present(cfg["min"]) || present(cfg["speed"]) { return "cardio" }
@@ -258,8 +258,7 @@ public enum RoutineOps {
     private static func present(_ v: JSONValue?) -> Bool { v != nil && v != .null }
     private static func positive(_ v: JSONValue?, or fallback: Double) -> Double { (v?.num ?? 0) != 0 ? v!.num : fallback }
 
-    /// "3 × 8–10 · 62.5 kg", "3 × 12–16 · 20 kg · 6–8/side", "2 × 0:45": what a slot asks for
-    /// (history.js exLine).
+    /// "3 × 8–10 · 62.5 kg", "3 × 12–16 · 20 kg · 6–8/side", "2 × 0:45": what a slot asks for.
     // ponytail: pyramids and back-off sets read as their plain sets × reps; port pyramid.js and
     // backoff.js when the editor can make them.
     public static func line(_ cfg: Object, catalog: ExerciseCatalog, settings: ProfileSettings) -> String {

@@ -1,7 +1,7 @@
 import Foundation
 
-// Read-only views of a logged workout. Field names follow the openGym document
-// (frontend/src/lib/workout-model.js, docs/dev/SET_TYPES.md); only what Hexplate reads is here.
+// Read-only views of a logged workout. Field names follow the state document;
+// only what Hexplate reads is here.
 // Reading is lenient the way the JavaScript is: a field of the wrong type reads as absent rather
 // than making the whole workout unreadable.
 
@@ -114,7 +114,7 @@ public struct Target: Decodable, Equatable, Sendable {
         unit = c.string(.unit)
         bodyweight = c.bool(.bodyweight)
         side = c.bool(.side) == true
-        // A plain string, or a stamped map { mode, _ts } (lib/dumbbells.js dbLoadOf).
+        // A plain string, or a stamped map { mode, _ts }.
         let load = c.string(.dbLoad)
             ?? (try? c.nestedContainer(keyedBy: ModeKey.self, forKey: .dbLoad))?.string(.mode)
         dbLoad = load.flatMap { ["each", "total", "as"].contains($0) ? $0 : nil }
@@ -206,7 +206,7 @@ public struct WorkoutSet: Decodable, Equatable, Sendable {
         speed = c.number(.speed)
         incline = c.number(.incline)
         done = c.bool(.done) == true
-        // An explicit phase wins over the legacy warmup boolean (workout-model.js phaseForSet).
+        // An explicit phase wins over the legacy warmup boolean.
         if c.present(.phase), c.string(.phase) != "" {
             let token = c.string(.phase)?.trimmingCharacters(in: .whitespaces).lowercased()
             isWarmup = ["warmup", "warm-up", "warm_up"].contains(token)
@@ -230,7 +230,7 @@ public struct WorkoutSet: Decodable, Equatable, Sendable {
         hasRepFields = c.present(.r) || c.present(.reps) || c.present(.actualReps)
     }
 
-    /// Logged per side: both sides are there (workout-model.js isSideSet).
+    /// Logged per side: both sides are there.
     public var perSide: (left: WorkoutSet, right: WorkoutSet)? {
         guard let l = sides["L"], let r = sides["R"] else { return nil }
         return (l, r)

@@ -1,7 +1,7 @@
 import XCTest
 @testable import HexplateCore
 
-// The file cases mirror frontend/src/lib/mobile-state-file.test.js. Its fifth case (a plugin
+// Atomic state-file persistence and backup recovery cases. Its fifth case (a plugin
 // without a move operation) has no counterpart: FileManager always has one.
 final class StateStoreTests: XCTestCase {
     var dir: URL!
@@ -72,24 +72,5 @@ final class StateStoreTests: XCTestCase {
         let backup = try XCTUnwrap(try store.replace(with: try doc(ts: 2, marker: "second")))
         XCTAssertEqual(try StateDocument(data: Data(contentsOf: backup)), try doc(ts: 1, marker: "first"))
         XCTAssertEqual(store.load(), try doc(ts: 2, marker: "second"))
-    }
-
-    func testLegacyFileIsReadAndLeftExactlyAsItWas() throws {
-        let documents = dir.appending(path: "Documents")
-        try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
-        let file = documents.appending(path: "opengym-state.json")
-        let bytes = try fixtureData()
-        try bytes.write(to: file)
-
-        let legacy = try XCTUnwrap(LegacyState.load(documents: documents))
-        try store.replace(with: legacy)
-
-        XCTAssertEqual(store.load(), legacy)
-        XCTAssertEqual(try Data(contentsOf: file), bytes)
-        XCTAssertEqual(names(documents), ["opengym-state.json"])
-    }
-
-    func testNoLegacyFile() {
-        XCTAssertNil(LegacyState.load(documents: dir))
     }
 }

@@ -26,7 +26,6 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>hexplate-watch</string>
-				<string>opengym-watch</string>
 			</array>
 		</dict>
 	</array>

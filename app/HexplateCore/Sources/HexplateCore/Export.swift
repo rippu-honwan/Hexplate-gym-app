@@ -1,6 +1,6 @@
 import Foundation
 
-/// What leaves the app: the workout CSV (lib/export-csv.js workoutsCSV) and daily automatic
+/// What leaves the app: the workout CSV and daily automatic
 /// backups of the document. The JSON export is the state file itself.
 public enum Export {
     public typealias Object = [String: JSONValue]
@@ -121,9 +121,9 @@ public enum Export {
         return rows
     }
 
-    // MARK: Body (lib/export-csv.js bodyCSV)
+    // MARK: Body
 
-    /// The built-in measurements in openGym's order, as their CSV columns.
+    /// The built-in measurements in their fixed order, as their CSV columns.
     static let measurementColumns: [(key: String, column: String)] = [
         "neck", "shoulders", "chest", "waist", "hips", "abdomen", "upperArmLeft", "upperArmRight", "forearmLeft", "forearmRight",
         "wristLeft", "wristRight", "thighLeft", "thighRight", "calfLeft", "calfRight", "ankleLeft", "ankleRight", "bodyFat",
@@ -241,7 +241,7 @@ extension StateStore {
     }
 }
 
-/// Plates per side of a bar (lib/plates.js).
+/// Plates per side of a bar.
 public enum Plates {
     public static let sizes: [String: [Double]] = ["kg": [25, 20, 15, 10, 5, 2.5, 2, 1.5, 1.25, 1, 0.5], "lb": [45, 35, 25, 15, 10, 5, 2.5, 1.25, 1, 0.5]]
     static let uncommon: [String: Set<Double>] = ["kg": [2, 1.5, 1, 0.5], "lb": [15, 1.25, 1, 0.5]]

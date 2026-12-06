@@ -1,8 +1,8 @@
 import XCTest
 @testable import HexplateCore
 
-/// Holds Backfill to the original JavaScript (backfill.js and the past branch of doFinishWorkout).
-/// Cases: app/scripts/backfill-cases.py; golden: golden.sh.
+/// Holds Backfill to the original JavaScript.
+/// Verified against its frozen canonical regression fixture.
 final class BackfillGoldenTests: XCTestCase {
     struct Golden: Decodable { let name: String; let result: JSONValue }
 

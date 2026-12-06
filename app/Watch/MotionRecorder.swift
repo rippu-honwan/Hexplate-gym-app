@@ -30,7 +30,7 @@ final class MotionRecorder {
     private var tilt = TiltCounter()
     /// How long the wrist has been still (auto-end of a set); only touched on `queue`.
     private var stillness = Stillness()
-    /// MyGym rep counter v3 (WatchCore RepFusion): which of the two counters' reps count; only
+    /// Rep counter v3 (WatchCore RepFusion): which of the two counters' reps count; only
     /// touched on `queue`.
     private var fusion = RepFusion()
     private var lastT = 0.0
@@ -143,12 +143,12 @@ final class MotionRecorder {
         meta["exId"] = e.id
         meta["name"] = e.name
         meta["set"] = si + 1
-        // the side of a per-side set, so its two sides stay two files (MyGym)
+        // the side of a per-side set, so its two sides stay two files
         if e.sets.indices.contains(si), meta["side"] == nil, let side = e.sets[si].sideUp { meta["side"] = side }
         meta["start"] = (a * 1000).rounded()
         meta["end"] = (b * 1000).rounded()
         if let bp = e.bodyPart { meta["bodyPart"] = bp }
-        // MyGym: the wrist the watch is worn on, a label for the rep counter's training data.
+        // The wrist the watch is worn on, a label for the rep counter's training data.
         meta["wrist"] = SessionStore.wristSide
         let url = MotionRecorder.outbox.appendingPathComponent(MotionLog.fileName(start: a, exId: e.id, set: si + 1))
         DispatchQueue.global(qos: .utility).async {

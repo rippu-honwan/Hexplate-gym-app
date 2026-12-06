@@ -1,7 +1,7 @@
 import Foundation
 
-/// A saved workout copied forward: "Save as routine" (session-routines.js routineFromSession) and
-/// "Repeat today" (session-repeat.js repeatSessionEntries). The saved record is never touched.
+/// A saved workout copied forward: "Save as routine" and
+/// "Repeat today". The saved record is never touched.
 public enum SessionCopy {
     public typealias Object = [String: JSONValue]
 
@@ -23,7 +23,7 @@ public enum SessionCopy {
     static func positive(_ v: JSONValue?) -> Double? { finite(v).flatMap { $0 > 0 ? $0 : nil } }
     static func present(_ v: JSONValue?) -> Bool { v != nil && v != .null }
 
-    // MARK: Modes (workout-model.js modeForEntry, history.js defaultConfig)
+    // MARK: Modes
 
     static let modes = ["reps", "time", "cardio"]
     static func token(_ v: JSONValue?) -> String { v?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "" }
@@ -67,7 +67,7 @@ public enum SessionCopy {
         if ex?.isBodyweightEquipment == true { cfg["bodyweight"] = .bool(true) }
         return cfg
     }
-    /// Planned sets a count of logged rows stands for: a per-side hold logs L and R rows (history.js setsFromRows).
+    /// Planned sets a count of logged rows stands for: a per-side hold logs L and R rows.
     static func setsFromRows(_ cfg: Object, _ rows: Int, _ c: ExerciseCatalog) -> Int {
         RoutineOps.mode(cfg, catalog: c) == "time" && Session.isPerSide(cfg) ? (rows + 1) / 2 : rows
     }
@@ -97,7 +97,7 @@ public enum SessionCopy {
     }
     static let sessionOnly = ["planned", "plan", "carried", "rid", "noProg", "muscleSnapshot", "rowReps"]
 
-    /// One saved entry as a plan (session-routines.js copiedEntry).
+    /// One saved entry as a plan.
     static func copiedEntry(_ entry: Object, _ source: Object?, _ c: ExerciseCatalog) -> Object {
         let rows = entry["sets"]?.arrayValue ?? []
         let work = rows.filter { !Session.isWarmup($0) }
@@ -137,7 +137,7 @@ public enum SessionCopy {
         return cfg
     }
 
-    /// Fresh superset tags for each run of a shared tag; a run of one is no group (session-routines.js groupIds).
+    /// Fresh superset tags for each run of a shared tag; a run of one is no group.
     static func groupIds(_ ex: [Object], newId: () -> String) -> [Object] {
         var next = ex, i = 0
         while i < next.count {
@@ -168,7 +168,7 @@ public enum SessionCopy {
 
     // MARK: Repeat today
 
-    /// One warm-up row in front of the work, half way from the last warm-up (history.js insertWarmupRow).
+    /// One warm-up row in front of the work, half way from the last warm-up.
     // ponytail: numeric steps only; owned dumbbell lists (ownedWeightsFor) are not ported.
     static func insertWarmupRow(_ rows: [JSONValue], _ mode: String, _ target: Object, step: Double, floor: Double, assisted: Bool) -> [JSONValue] {
         let firstWork = rows.firstIndex { !Session.isWarmup($0) }

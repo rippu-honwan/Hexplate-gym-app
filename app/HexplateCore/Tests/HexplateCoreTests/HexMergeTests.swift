@@ -120,7 +120,7 @@ final class HexMergeTests: XCTestCase {
         XCTAssertEqual(steadyDoc.root["_ts"], .number(8_000))
     }
 
-    // T4 (R3): Both sync.js `kn` reset branches mirrored in HexMerge.mergeMeals.
+    // T4 (R3): Both `HexSyncEngine.sinceReset` reset branches mirrored in HexMerge.mergeMeals.
     func testResetBranchesForMeals() throws {
         let m1 = meal(id: "m1", name: "Old 1", kcal: 400, ts: 1_000)
         let m2 = meal(id: "m2", name: "Old 2", kcal: 500, ts: 2_000)

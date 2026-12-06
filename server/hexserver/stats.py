@@ -1,5 +1,5 @@
 """What the dashboard shows, read from the latest document the phone sent (the same numbers the
-app shows, by the same rules: openGym's lib/history.js, muscles.js and muscle-targets.js).
+app shows, by the same rules as HexplateCore).
 
 Volume is the workout's own `vol`, as the app saved it (warm-ups and body weight counted or not,
 by your settings). Work sets are ticked sets that are not warm-ups, a per-side set once per side.

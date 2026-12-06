@@ -1,7 +1,7 @@
 import XCTest
 @testable import HexplateCore
 
-/// Holds Gyms to openGym's lib/gym-inventory.js (syncGymInventory, switchGym). Golden file from app/scripts/golden.sh.
+/// Holds Gyms (inventory sync, gym switch) to its golden file. Verified against its frozen canonical regression fixture.
 final class GymGoldenTests: XCTestCase {
     struct Case: Decodable { let name, op: String; let state: JSONValue; let prev: JSONValue?; let id: String?; let now: Double }
 

@@ -1,6 +1,6 @@
 import Foundation
 
-/// The phone's side of the Apple Watch link (lib/watch-sync.js): the snapshot the watch runs a
+/// The phone's side of the Apple Watch link: the snapshot the watch runs a
 /// workout from, and the events it sends back. The watch app is app/Watch; its model of the
 /// snapshot is WatchCore/Model.swift.
 ///
@@ -112,7 +112,7 @@ public enum WatchLink {
         return .object(out)
     }
 
-    /// The target of the entry `lastSets` read (history.js lastEntryFor).
+    /// The target of the entry `lastSets` read.
     static func lastTargetOf(_ s: Object, _ exId: String, _ rid: String?) -> Object? {
         func lastIn(_ rid: String?) -> Object?? {
             for w in Session.workouts(s).reversed() {
@@ -143,8 +143,8 @@ public enum WatchLink {
         return .object(["today": todayIds.isEmpty ? .null : session(todayIds) ?? .null, "others": .array(others)])
     }
 
-    /// What the watch shows and runs (watch-sync.js buildSnapshot); `restEndsAt` in ms.
-    /// `startSet`: MyGym's Start set pressed on the phone ({entryIdx, setIdx, at}), sent while fresh.
+    /// What the watch shows and runs; `restEndsAt` in ms.
+    /// `startSet`: the Start set pressed on the phone ({entryIdx, setIdx, at}), sent while fresh.
     public static func snapshot(_ s: Object, today: String, restEndsAt: Double?, health: Bool, lang: String = "en", startSet: Object? = nil, doneSet: Object? = nil, catalog c: ExerciseCatalog) -> Object {
         let unit = s["unit"] == .string("lb") ? "lb" : "kg"
         let restSec = n(s["restSec"]) ?? 0
@@ -193,8 +193,8 @@ public enum WatchLink {
         return [:]
     }
 
-    /// Writes fields into one set of the running session or of a saved workout
-    /// (watch-sync.js patchSetIn). `ifNewer`: a saved set logged after the event keeps its
+    /// Writes fields into one set of the running session or of a saved workout.
+    /// `ifNewer`: a saved set logged after the event keeps its
     /// numbers and only takes heart rate and a missing effort.
     @discardableResult
     public static func patchSet(_ s: inout Object, wid: String, exId: String, entryIdx: Int, setIdx: Int, side: String?, _ fields: Object, ifNewer: Double? = nil) -> Bool {
@@ -321,7 +321,7 @@ public enum WatchLink {
                 BodyData.addWeighIn(&s, day: Day.iso(when), time: nil, weight: w, at: when, id: newId)
             }
         case "effort":
-            // MyGym: how hard the whole workout was (1-5), asked on the watch once it ended.
+            // How hard the whole workout was (1-5), asked on the watch once it ended.
             if let wid, let v = n(ev["effort"]), (1...5).contains(v), v == v.rounded() { setEffort(&s, wid: wid, v) }
         case "rest" where ours: return .rest(endsAt: n(ev["endsAt"]))
         case "finish" where ours: return .finish

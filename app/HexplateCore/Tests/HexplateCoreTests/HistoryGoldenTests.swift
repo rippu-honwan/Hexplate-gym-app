@@ -2,7 +2,7 @@ import XCTest
 @testable import HexplateCore
 
 /// Holds the Swift port to what the original JavaScript produces for the same history.
-/// The golden file is written by app/scripts/golden.sh from frontend/src/lib; regenerate it
+/// Verified against the frozen canonical fixture (`Fixtures/history-golden.json`); review any
 /// there, never edit it by hand.
 final class HistoryGoldenTests: XCTestCase {
     struct Golden: Decodable {
@@ -101,7 +101,7 @@ final class HistoryGoldenTests: XCTestCase {
     }
 
     /// Against the developer's own data (never committed): every workout's volume, as Hexplate
-    /// counts it, next to the number the Capacitor app cached when the workout was saved.
+    /// counts it, next to the number cached in the document when the workout was saved.
     func testRealProfileVolumes() throws {
         let data = URL(filePath: #filePath).appending(path: "../../../../../data").standardized
         let files = ((try? FileManager.default.contentsOfDirectory(at: data, includingPropertiesForKeys: nil)) ?? [])

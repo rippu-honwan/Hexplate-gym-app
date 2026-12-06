@@ -101,7 +101,7 @@ final class SetTypesTests: XCTestCase {
         s = SessionCore.tick(s, entry: 0, set: 1, w: 12, r: 10, at: 2, id: "2").0
         n = SessionCore.next(after: s, entry: 0, set: 1)
         XCTAssertEqual(n.entry, 1, "the last set done: the next exercise")
-        XCTAssertFalse(n.rest, "MyGym: no rest after an exercise's last set")
+        XCTAssertFalse(n.rest, "No rest after an exercise's last set")
     }
 
     func testASupersetGoesInTurnsAndRestsAfterTheRound() {
@@ -122,7 +122,7 @@ final class SetTypesTests: XCTestCase {
         s = SessionCore.tick(s, entry: 1, set: 1, w: 20, r: 12, at: 4, id: "4").0
         n = SessionCore.next(after: s, entry: 1, set: 1)
         XCTAssertEqual(n.entry, 2, "the superset done: the next exercise")
-        XCTAssertFalse(n.rest, "MyGym: no rest after the superset's last round")
+        XCTAssertFalse(n.rest, "No rest after the superset's last round")
         s = SessionCore.tick(s, entry: 2, set: 0, w: 8, r: 15, at: 5, id: "5").0
         XCTAssertEqual(SessionCore.next(after: s, entry: 2, set: 0).entry, 3, "all done: the Finish page")
     }
@@ -229,12 +229,19 @@ final class SettingsAndWeighInTests: XCTestCase {
     }
 }
 
-/// Workouts deleted in openGym: the watch takes its own copies out of Apple Health, once.
+/// Workouts deleted on the phone: the watch takes its own copies out of Apple Health, once.
 final class HealthDeleteTests: XCTestCase {
     func testOnlyWorkoutIdsNotDoneYetOnceEach() {
         let todo = SessionCore.healthToDelete(gone: ["opengym-w-a", "opengym-bw-2026-10-01", "opengym-w-b", "opengym-w-a"], done: ["opengym-w-b"])
         XCTAssertEqual(todo, ["opengym-w-a"])
         XCTAssertEqual(SessionCore.healthToDelete(gone: nil, done: []), [])
+    }
+
+    func testBothTheCurrentAndTheEarlierPrefixAreAccepted() {
+        let todo = SessionCore.healthToDelete(gone: ["hexplate-w-a", "opengym-w-b", "other-w-c", "hexplate-w-a"], done: ["opengym-w-b"])
+        XCTAssertEqual(todo, ["hexplate-w-a"])
+        XCTAssertEqual(SessionCore.healthSyncIds(workoutId: "x"), ["hexplate-w-x", "opengym-w-x"])
+        XCTAssertTrue(SessionCore.healthSyncPrefix.hasPrefix("hexplate"))
     }
 
     func testDoneIsKeptBoundedAndANewRoundIsANoOp() {

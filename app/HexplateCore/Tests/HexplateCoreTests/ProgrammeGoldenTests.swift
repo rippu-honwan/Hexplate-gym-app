@@ -1,8 +1,8 @@
 import XCTest
 @testable import HexplateCore
 
-/// Holds Programmes to the original JavaScript (programmes.js, session-start.js programmePlan).
-/// Cases: app/scripts/programme-cases.py; golden: golden.sh.
+/// Holds Programmes to the original JavaScript.
+/// Verified against its frozen canonical regression fixture.
 final class ProgrammeGoldenTests: XCTestCase {
     struct Golden: Decodable { let name: String; let result: JSONValue }
 

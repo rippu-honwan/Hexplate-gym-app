@@ -1,8 +1,8 @@
 import XCTest
 @testable import HexplateCore
 
-/// Holds WorkoutEdit to the original JavaScript (session-edit.js). Cases:
-/// app/scripts/workout-edit-cases.py; golden: golden.sh.
+/// Holds WorkoutEdit to the original JavaScript. Cases:
+/// the frozen canonical regression fixture.
 final class WorkoutEditGoldenTests: XCTestCase {
     struct Golden: Decodable { let name: String; let result: JSONValue }
 

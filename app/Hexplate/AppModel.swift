@@ -50,7 +50,7 @@ final class AppModel {
     var gymResetToken = 0
     /// Presents the Body weight entry sheet on the Profile tab.
     var presentWeightSheet = false
-    /// Set when hexplate://weigh-in (or legacy opengym://weigh-in) arrived while a RootView fullScreenCover was open; promoted in cover onDismiss.
+    /// Set when hexplate://weigh-in arrived while a RootView fullScreenCover was open; promoted in cover onDismiss.
     var pendingCoverWeighIn = false
     /// Consumed by ProfileView once no modal sheet is open (dismissing Settings/Import/LogPast first if needed).
     var weighInRequested = false
@@ -74,7 +74,7 @@ final class AppModel {
     var aiUndoStatus: AIUndo.Status? {
         lastAIUndoRecord.map { AIUndo.status(of: $0, in: root, today: today) }
     }
-    /// MyGym: Start set pressed on the phone, and the set the watch says it records.
+    /// Start set pressed on the phone, and the set the watch says it records.
     var watchStart: WatchSet?
     var watchDone: WatchSet?
     var watchRecording: WatchSet?
@@ -135,14 +135,14 @@ final class AppModel {
     // MARK: Writing
 
     /// A profile that has nothing in it yet.
-    // ponytail: only the keys Hexplate reads; the Capacitor app's freshState() has every default.
+    // ponytail: only the keys Hexplate reads; an absent key means its default.
     private static let empty = try! StateDocument(data: Data(
         #"{"unit":"kg","workouts":[],"routines":[],"week":{},"dayPlan":{},"bodyweight":[],"measurements":[],"customEx":[]}"#.utf8))
 
     /// Every change to the profile goes through here: stamped for sync, saved, then shown.
     // ponytail: rebuilds the whole history after each change; narrow it when a profile is large
     // enough for an edit to feel slow.
-    /// Removes a saved workout from the history for good (sheets.jsx deleteWorkout).
+    /// Removes a saved workout from the history for good.
     func deleteWorkout(id: String) {
         change { s in s["workouts"] = .array((s["workouts"]?.arrayValue ?? []).filter { $0.object?["id"]?.stringValue != id }) }
     }
@@ -185,6 +185,7 @@ final class AppModel {
         name: String,
         nameEn: String? = nil,
         nameZh: String? = nil,
+        nameJa: String? = nil,
         dose: Double? = nil,
         unit: Supplements.Unit? = nil,
         kind: Supplements.Kind,
@@ -206,6 +207,7 @@ final class AppModel {
                     name: name,
                     nameEn: nameEn,
                     nameZh: nameZh,
+                    nameJa: nameJa,
                     dose: dose,
                     unit: unit,
                     kind: kind,
@@ -277,7 +279,7 @@ final class AppModel {
             try store.save(doc)
             load(doc)
         } catch {
-            errorMessage = "The change could not be saved. \(error.localizedDescription)"
+            errorMessage = String(localized: "The change could not be saved. \(error.localizedDescription)")
         }
     }
 
@@ -439,9 +441,6 @@ final class AppModel {
 
     func workout(id: String) -> Workout? { history?.workouts.first { $0.id == id } }
 
-    /// The Capacitor app's state file is still in this app's Documents folder.
-    var hasLegacyData: Bool { LegacyState.load(documents: .documentsDirectory) != nil }
-
     func importFile(_ url: URL) {
         // A file picked outside the app's own folders needs this access window to be readable.
         let scoped = url.startAccessingSecurityScopedResource()
@@ -451,19 +450,11 @@ final class AppModel {
         } catch let error as StateDocument.ReadError {
             errorMessage = switch error {
             case .notJSON: "This file is not valid JSON. Pick the file from \"Export backup (JSON)\"."
-            case .notAnObject, .missingWorkouts: "This JSON file is not a Hexplate or openGym backup."
+            case .notAnObject, .missingWorkouts: "This JSON file is not a Hexplate backup."
             }
         } catch {
-            errorMessage = "The file could not be read. \(error.localizedDescription)"
+            errorMessage = String(localized: "The file could not be read. \(error.localizedDescription)")
         }
-    }
-
-    func importLegacy() {
-        guard let legacy = LegacyState.load(documents: .documentsDirectory) else {
-            errorMessage = "No data from the previous app was found."
-            return
-        }
-        adopt(legacy)
     }
 
     /// The server's copy taken as this device's own, stamps and all (not a change made here), with
@@ -476,7 +467,7 @@ final class AppModel {
             try store.save(doc)
             load(doc)
         } catch {
-            errorMessage = "The server's copy could not be saved. Nothing was changed. \(error.localizedDescription)"
+            errorMessage = String(localized: "The server's copy could not be saved. Nothing was changed. \(error.localizedDescription)")
         }
     }
 
@@ -484,7 +475,7 @@ final class AppModel {
     /// Gyms-derived inventory deltas when a remote device switched `activeEquipId`), keeping the
     /// running local workout (`active`).
     ///
-    /// Deliberate departure from openGym's post-merge full restamping: preserves entry-level `_ts`,
+    /// Deliberately no post-merge full restamping: preserves entry-level `_ts`,
     /// `edited`, and `deleted` stamps untouched so cross-device HealthKit sync versions and meal
     /// LWW stamps never inflate on merge, and never enqueues local HealthKit write-outbox items.
     func takeMergedCopy(_ merged: [String: JSONValue]) throws {
@@ -498,7 +489,7 @@ final class AppModel {
             try store.save(doc)
             load(doc)
         } catch {
-            errorMessage = "The merged copy could not be saved. Nothing was changed. \(error.localizedDescription)"
+            errorMessage = String(localized: "The merged copy could not be saved. Nothing was changed. \(error.localizedDescription)")
             throw error
         }
     }
@@ -508,7 +499,7 @@ final class AppModel {
             try store.replace(with: new)
             load(new)
         } catch {
-            errorMessage = "The data could not be saved. Nothing was changed. \(error.localizedDescription)"
+            errorMessage = String(localized: "The data could not be saved. Nothing was changed. \(error.localizedDescription)")
         }
     }
 }

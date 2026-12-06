@@ -1,7 +1,7 @@
 import Foundation
 
 /// What is planned for a day, and the rotation ("the loop"). Ported from
-/// frontend/src/lib/queue.js, rotation.js, week-left.js and history.js effectiveRoutineIds;
+/// Schedule rules for fixed weeks, rotation queues, remaining week days, and effective routine IDs;
 /// ScheduleGoldenTests holds it to their output. Works on the document itself, like the JavaScript.
 ///
 /// Two ways to schedule: a fixed week (`week`: weekday → routine ids, with `dayPlan` overrides per
@@ -51,7 +51,7 @@ public enum Schedule {
         return ids.filter { seen.insert($0).inserted }
     }
 
-    // MARK: The queue (queue.js)
+    // MARK: The queue
 
     /// The pass being worked through: its routines that still exist, in order.
     public struct Queue: Equatable, Sendable {
@@ -159,7 +159,7 @@ public enum Schedule {
         return QueueView(label: q.label, items: items, remaining: remaining, complete: remaining.isEmpty, startsOn: q.startsOn, waiting: today < q.startsOn)
     }
 
-    // MARK: Weeks (format.js, queue.js weekTally, week-left.js)
+    // MARK: Weeks
 
     /// 0 for a Sunday start, else Monday.
     static func weekStart(_ s: Object) -> Int { s["weekStart"] == .number(0) ? 0 : 1 }
@@ -220,7 +220,7 @@ public enum Schedule {
         return Left(left: max(0, tally.planned - tally.done), of: tally.planned, done: tally.done)
     }
 
-    // MARK: What a day holds (history.js)
+    // MARK: What a day holds
 
     /// The routines planned for `iso`: the day's override, else the queue's session in front of
     /// the weekday's own routines.
@@ -256,7 +256,7 @@ public enum Schedule {
         return nil
     }
 
-    // MARK: The rotation (rotation.js)
+    // MARK: The rotation
 
     /// "rotation" or "week".
     public static func scheduleMode(_ s: Object) -> String {

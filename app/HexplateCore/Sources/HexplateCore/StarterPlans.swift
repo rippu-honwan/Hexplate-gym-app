@@ -1,6 +1,6 @@
 import Foundation
 
-/// Ready-made plans for a new profile (starter.js): routines plus the weekdays they go on.
+/// Ready-made plans for a new profile: routines plus the weekdays they go on.
 // ponytail: plans are loaded as written; fitting them to an equipment profile is not ported.
 public enum StarterPlans {
     public typealias Object = [String: JSONValue]
@@ -46,21 +46,23 @@ public enum StarterPlans {
     }
 
     /// Adds the plan's routines (reusing one with the same name and lifts) and puts them on their
-    /// weekdays (sheets.jsx loadStarterPlan).
-    public static func load(_ s: inout Object, _ plan: Plan, newId: () -> String) {
+    /// weekdays.
+    /// `name` puts each routine's name in the app's language (it becomes the user's own routine).
+    public static func load(_ s: inout Object, _ plan: Plan, name: (String) -> String = { $0 }, newId: () -> String) {
         var routines = s["routines"]?.arrayValue ?? []
         var week = s["week"]?.object ?? [:]
         var idOf: [String: String] = [:]
         for r in plan.routines {
+            let routineName = name(r.name)
             let ex: [JSONValue] = r.ex.map { .object(["id": .string($0.0), "sets": .number(Double($0.1)), "reps": .number(Double($0.2)), "weight": .number(0)]) }
             let ids = r.ex.map(\.0)
             if let have = routines.compactMap(\.object).first(where: { o in
-                o["name"]?.stringValue == r.name && (o["ex"]?.arrayValue ?? []).compactMap { $0.object?["id"]?.stringValue } == ids
+                o["name"]?.stringValue == routineName && (o["ex"]?.arrayValue ?? []).compactMap { $0.object?["id"]?.stringValue } == ids
             }), let id = have["id"]?.stringValue {
                 idOf[r.key] = id
             } else {
                 let id = newId()
-                routines.append(.object(["id": .string(id), "name": .string(r.name), "emoji": .string(r.glyph), "ex": .array(ex)]))
+                routines.append(.object(["id": .string(id), "name": .string(routineName), "emoji": .string(r.glyph), "ex": .array(ex)]))
                 idOf[r.key] = id
             }
         }

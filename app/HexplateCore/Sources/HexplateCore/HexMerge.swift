@@ -1,18 +1,17 @@
 import Foundation
 
-/// Hexplate's state-document merge wrapper around the golden-tested openGym `SyncMerge`.
+/// Hexplate's state-document merge wrapper around `HexSyncEngine`.
 ///
-/// Strips Hexplate-only CRDT maps (`meals`) before calling bundled `sync.js`, merges them in Swift
+/// Strips Hexplate-only CRDT maps (`meals`) before calling `HexSyncEngine`, merges them in Swift
 /// with per-entry LWW + inline deletion tombstones, reattaches them, and bumps top-level `_ts`
 /// without inflating entry-level stamps.
 ///
-/// Compatibility note: legacy openGym web/Capacitor clients do not understand Hexplate keys
-/// (`meals`, `nutritionGoals`, `aiClone` metadata) and must not sync against a document carrying
-/// them.
+/// Compatibility note: only Hexplate clients understand `meals`, `nutritionGoals` and `aiClone`
+/// metadata; no other client may sync against a document carrying them.
 public enum HexMerge {
     public typealias Object = [String: JSONValue]
 
-    /// Top-level keys stripped before calling `SyncMerge` and merged directly in Swift.
+    /// Top-level keys stripped before calling `HexSyncEngine` and merged directly in Swift.
     public static let isolatedKeys: Set<String> = ["meals"]
 
     /// Tombstones older than 90 days are pruned on merge.
@@ -20,7 +19,7 @@ public enum HexMerge {
     /// deleted while it was away.
     public static let mealTombstoneTTLMs: Double = 90 * 86_400_000
 
-    /// Merges `local` and `server` while preserving openGym merge semantics for shared keys and
+    /// Merges `local` and `server` using `HexSyncEngine` for shared keys and
     /// applying Swift per-entry LWW for `meals`.
     public static func merge(
         _ local: Object,
@@ -36,7 +35,7 @@ public enum HexMerge {
 
         let strippedLocal = stripIsolated(local)
         let strippedServer = stripIsolated(server)
-        var merged = try SyncMerge.merge(strippedLocal, strippedServer)
+        var merged = HexSyncEngine.merge(strippedLocal, strippedServer)
 
         if localMeals != nil || serverMeals != nil {
             let mergedMeals = mergeMeals(
@@ -56,10 +55,10 @@ public enum HexMerge {
         return merged
     }
 
-    /// Counts changes between `since` and `s`, combining openGym's `SyncMerge.changes` with
+    /// Counts changes between `since` and `s`, combining `HexSyncEngine.changes` with
     /// per-entry `meals` diffs.
     public static func changes(_ s: Object, since: Object) throws -> Int {
-        let base = try SyncMerge.changes(stripIsolated(s), since: stripIsolated(since))
+        let base = HexSyncEngine.changes(stripIsolated(s), since: stripIsolated(since))
         let curMeals = s["meals"]?.object ?? [:]
         let oldMeals = since["meals"]?.object ?? [:]
         let mealDiffs = Set(curMeals.keys).union(oldMeals.keys).filter { curMeals[$0] != oldMeals[$0] }.count
@@ -69,10 +68,10 @@ public enum HexMerge {
     /// Sets top-level `_ts` strictly above every stamp in the merged copy without modifying any
     /// entry-level `_ts`, `edited`, or `deleted` stamp.
     ///
-    /// The `+ 1` is load-bearing: `sync.js` sets `_ts = max(local._ts, server._ts)`, which on a
-    /// non-descending merge with no local edits can equal `base.ts`. If the immediate `PUT` then
-    /// fails, the next sync would see `!moved && !changed`, classify as `.upToDate`, and drop the
-    /// merged entries.
+    /// The `+ 1` is load-bearing: `HexSyncEngine` sets `_ts = max(local._ts, server._ts)`, which
+    /// on a non-descending merge with no local edits can equal `base.ts`. If the immediate `PUT`
+    /// then fails, the next sync would see `!moved && !changed`, classify as `.upToDate`, and drop
+    /// the merged entries.
     public static func finalize(_ merged: inout Object, floor: Double = 0) {
         let highest = max(floor, SyncStamps.highestStamp(merged), HexStamps.highestMealTs(merged))
         merged["_ts"] = .number(highest + 1)
@@ -80,7 +79,7 @@ public enum HexMerge {
 
     // MARK: Internals
 
-    private static func stripIsolated(_ s: Object) -> Object {
+    static func stripIsolated(_ s: Object) -> Object {
         var copy = s
         for k in isolatedKeys { copy[k] = nil }
         return copy
@@ -97,7 +96,7 @@ public enum HexMerge {
     ) -> Object {
         var a = local
         var b = server
-        // Mirror both branches of sync.js `kn(e, t, resetIds)`:
+        // Mirror both reset branches in `HexSyncEngine.sinceReset`:
         // - When the winning side carries a `resetIds` object, drop only the listed meal IDs
         //   (no time filter) so a selective reset never wipes unrelated meals.
         // - Only when `resetIds` is absent does the reset fall back to `_ts <= resetAt`.

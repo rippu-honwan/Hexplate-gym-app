@@ -37,7 +37,7 @@ struct RepCounter {
     /// speed summary and the fatigue alert (SetSpeed).
     private(set) var repSizes: [Double] = [], repTimes: [Double] = []
     /// When each counted rep began: the swing before it ended there (the first: the movement's
-    /// first turn). With repTimes, each rep's start and end (MyGym raw data).
+    /// first turn). With repTimes, each rep's start and end.
     private(set) var repStarts: [Double] = []
     /// When the movement first turned, for the first rep's start.
     private var firstTurn: Double?

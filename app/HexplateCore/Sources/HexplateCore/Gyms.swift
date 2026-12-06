@@ -1,6 +1,6 @@
 import Foundation
 
-/// Equipment per gym (openGym lib/gym-inventory.js, #808). Each equipment profile in
+/// Equipment per gym. Each equipment profile in
 /// `equipProfiles` is a gym with its own `plates`, `dumbbells`, `barDefaults` and `stackWeights`.
 /// The top-level fields of the same names hold the ACTIVE gym's inventory, a working copy every
 /// reader already uses (Equipment, Session, the plate calculator), mirrored both ways:
@@ -15,7 +15,7 @@ public enum Gyms {
     static let keys = ["plates", "dumbbells", "barDefaults", "stackWeights"]
     /// The fields whose entries carry their own `_ts` (per unit, per exercise).
     static let stamped: Set<String> = ["plates", "dumbbells", "stackWeights"]
-    /// openGym's ACC_V: a profile saved with the accessories checklist.
+    /// The accessories version: a profile saved with the accessories checklist.
     static let accessoriesVersion = 2.0
 
     public static func all(_ s: Object) -> [Object] {

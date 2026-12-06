@@ -1,6 +1,5 @@
 """What is planned for a day, how many workouts the week asks for and the week streak, by the
-app's rules (HexplateCore Schedule.swift and WidgetData.streak, themselves openGym's queue.js,
-week-left.js, history.js and streak.js). test_schedule.py holds this to the same golden files.
+app's rules (HexplateCore Schedule.swift and WidgetData.streak). test_schedule.py holds this to the same golden files.
 Works on the document as the phone sent it.
 """
 import datetime as dt
@@ -91,7 +90,7 @@ def week_key(iso, ws):
     return None if wd is None else adding(-((wd - ws) % 7), iso)
 
 
-# MARK: the queue (queue.js)
+# MARK: the queue
 
 def queue(s):
     q = s.get("queue")
@@ -175,7 +174,7 @@ def schedule_mode(s):
     return "rotation" if queue(s) or s.get("scheduleMode") == "rotation" else "week"
 
 
-# MARK: what a day holds (history.js effectiveRoutineIds)
+# MARK: what a day holds
 
 def routine_ids(s, iso, today):
     """The routines planned for `iso`: the day's override, else the queue's session in front of
@@ -197,7 +196,7 @@ def routine_ids(s, iso, today):
     return [q] + own if q is not None else own
 
 
-# MARK: the week (queue.js weekTally, week-left.js)
+# MARK: the week
 
 def week_tally(s, today):
     ws = week_start(s)
@@ -237,7 +236,7 @@ def workouts_left(s, today):
     return {"left": max(0, t["planned"] - t["done"]), "of": t["planned"], "done": t["done"]}
 
 
-# MARK: streak (streak.js streakInfo)
+# MARK: streak
 
 def streak(s, today):
     """Weeks in a row with a workout; every fourth week earns a freeze (at most two) that covers a missed one."""

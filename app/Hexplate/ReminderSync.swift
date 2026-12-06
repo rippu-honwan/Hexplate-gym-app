@@ -4,7 +4,7 @@ import UserNotifications
 
 /// The workout-day reminder and the missed-workout nudge (HexplateCore Reminders) as local
 /// notifications. The whole window is replaced whenever the profile or the day changes, so a
-/// workout logged, a day noted or a plan edited takes its notification away (openGym syncReminder).
+/// workout logged, a day noted or a plan edited takes its notification away.
 @MainActor
 enum ReminderSync {
     private static var last: [Reminders.Note]?

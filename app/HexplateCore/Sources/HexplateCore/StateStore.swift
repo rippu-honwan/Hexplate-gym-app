@@ -2,8 +2,7 @@ import Foundation
 
 /// Hexplate's own copy of the state document, in a folder it owns.
 ///
-/// Same scheme as the Capacitor app (frontend/src/lib/mobile.js nativeSave / nativeLoad): the
-/// document is written whole to a second file and then moved over the first, so a write cut short
+/// The document is written whole to a second file and then moved over the first, so a write cut short
 /// never leaves half a file where the last good copy was.
 public struct StateStore: Sendable {
     public let directory: URL
@@ -53,16 +52,5 @@ public struct StateStore: Sendable {
         let mainDoc = read(main)
         if let nextDoc = read(next), mainDoc == nil || nextDoc.timestamp > mainDoc!.timestamp { return nextDoc }
         return mainDoc
-    }
-}
-
-/// The state file the Capacitor app left in the app's Documents folder. Read only: there is no
-/// code path here that writes, moves or deletes it.
-public enum LegacyState {
-    public static func load(documents: URL) -> StateDocument? {
-        StateStore.read(
-            main: documents.appending(path: "opengym-state.json"),
-            next: documents.appending(path: "opengym-state.next.json")
-        )
     }
 }

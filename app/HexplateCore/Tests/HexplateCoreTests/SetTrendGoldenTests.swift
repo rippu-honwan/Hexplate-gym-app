@@ -1,7 +1,7 @@
 import XCTest
 @testable import HexplateCore
 
-/// Holds SetTrend to openGym's lib/set-trend.js setTrendsFor. Golden file from app/scripts/golden.sh.
+/// Holds SetTrend to its golden file. Verified against its frozen canonical regression fixture.
 final class SetTrendGoldenTests: XCTestCase {
     struct Case: Decodable { let name: String; let entry: JSONValue; let last: JSONValue?; let formula: String }
 

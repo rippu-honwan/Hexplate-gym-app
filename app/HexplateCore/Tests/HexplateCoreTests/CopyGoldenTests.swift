@@ -1,8 +1,8 @@
 import XCTest
 @testable import HexplateCore
 
-/// Holds SessionCopy to the original JavaScript (session-routines.js, session-repeat.js).
-/// Cases: app/scripts/copy-cases.py; golden: golden.sh.
+/// Holds SessionCopy to the original JavaScript.
+/// Verified against its frozen canonical regression fixture.
 final class CopyGoldenTests: XCTestCase {
     struct Golden: Decodable { let name: String; let result: JSONValue }
 

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Editing a saved workout (lib/session-edit.js): a copy becomes the live session, Save puts it
+/// Editing a saved workout: a copy becomes the live session, Save puts it
 /// back over the record and recomputes PR flags and remembered best weights.
 public enum WorkoutEdit {
     public typealias Object = [String: JSONValue]

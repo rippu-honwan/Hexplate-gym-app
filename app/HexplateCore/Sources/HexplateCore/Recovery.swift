@@ -1,7 +1,7 @@
 import Foundation
 
-/// How tired each muscle still is (lib/recovery.js fatigueOf) and the Home hint built on it
-/// (lib/recovery-hint.js). Each session's effective sets per muscle, weighted by effort, decay
+/// How tired each muscle still is and the Home hint built on it.
+/// Each session's effective sets per muscle, weighted by effort, decay
 /// with the muscle's half-life; the gain on a session grows when the week is heavier than the
 /// month. Fatigue is 0...1, above 0.5 counts as still recovering.
 public enum Recovery {
@@ -483,7 +483,7 @@ public enum Recovery {
         return neglected.first.map { Hint(kind: "neglect", group: $0.group, days: $0.days) }
     }
 
-    /// The Home card's hint, fatigue worked out from the profile (RecoveryHint.jsx).
+    /// The Home card's hint, fatigue worked out from the profile.
     public static func hint(_ s: Object, now: Double, today: String, catalog c: ExerciseCatalog) -> Hint? {
         if s["recoveryHint"] == .bool(false) || s["recoveryHintDay"] == .string(today) { return nil }
         let ws = (s["workouts"]?.arrayValue ?? []).compactMap(\.object)
@@ -491,16 +491,15 @@ public enum Recovery {
         return hint(s, now: now, today: today, fatigue: f, catalog: c)
     }
 
-    /// The hint's words: the main line and the follow-up (hintText).
-    public static func text(_ h: Hint, today: String) -> (String, String) {
-        let day = dayWord(h.day, today)
-        let regionLine = h.region == "legs" ? "Your legs are still recovering from \(day)." : "Your upper body is still recovering from \(day)."
-        let n = h.days ?? 0
+    /// The hint's words as "{0}" templates (the app translates them): {0} is the day count when the
+    /// hint is about a muscle group left alone, else the day the region was trained (`dayWord`).
+    public static func templates(_ h: Hint) -> (String, String) {
+        let regionLine = h.region == "legs" ? "Your legs are still recovering from {0}." : "Your upper body is still recovering from {0}."
         let groupLine = switch h.group ?? "" {
-        case "legs": "Your legs haven’t had any work in \(n) days."
-        case "back": "Your back hasn’t had any work in \(n) days."
-        case "chest": "Your chest hasn’t had any work in \(n) days."
-        default: "Your shoulders haven’t had any work in \(n) days."
+        case "legs": "Your legs haven’t had any work in {0} days."
+        case "back": "Your back hasn’t had any work in {0} days."
+        case "chest": "Your chest hasn’t had any work in {0} days."
+        default: "Your shoulders haven’t had any work in {0} days."
         }
         return switch h.kind {
         case "rest": ("Rest day, good timing.", regionLine)
@@ -511,14 +510,24 @@ public enum Recovery {
         }
     }
 
+    /// The hint's words in English: the main line and the follow-up (hintText).
+    public static func text(_ h: Hint, today: String) -> (String, String) {
+        let arg = h.group != nil ? String(h.days ?? 0) : dayWord(h.day, today)
+        let (a, b) = templates(h)
+        return (a.replacingOccurrences(of: "{0}", with: arg), b.replacingOccurrences(of: "{0}", with: arg))
+    }
+
     static let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
-    /// "yesterday", a weekday within the week, else a short date.
-    static func dayWord(_ d: String?, _ today: String) -> String {
+    /// "yesterday", a weekday within the week, else a short date. With a `locale` the weekday and
+    /// date are in its language and `yesterday` is the caller's word for it.
+    public static func dayWord(_ d: String?, _ today: String, locale: Locale? = nil, yesterday: String = "yesterday") -> String {
         guard let d, !d.isEmpty, let date = Day.date(d) else { return "" }
         let n = daysBetween(d, today)
-        if n == 1 { return "yesterday" }
-        if n > 1 && n < 7, let w = Day.weekday(d) { return weekdays[w] }
-        return date.formatted(.dateTime.day().month(.abbreviated))
+        if n == 1 { return yesterday }
+        if n > 1 && n < 7, let w = Day.weekday(d) {
+            return locale.map { date.formatted(Date.FormatStyle(locale: $0).weekday(.wide)) } ?? weekdays[w]
+        }
+        return date.formatted(Date.FormatStyle(locale: locale ?? .current).day().month(.abbreviated))
     }
 }

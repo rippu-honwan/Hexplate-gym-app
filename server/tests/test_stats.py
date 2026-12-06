@@ -11,8 +11,8 @@ CASES = [(c, g) for c, g in zip(json.loads((FIX / "stats-cases.json").read_text(
 
 
 @pytest.mark.parametrize("case,golden", CASES, ids=[c["name"] for c, _ in CASES])
-def test_weekly_muscle_sets_match_opengym(case, golden):
-    """Same as openGym's lib/muscle-targets.js weeklyMuscleSets (stats-golden.json, app/scripts/golden.sh)."""
+def test_weekly_muscle_sets_match_golden(case, golden):
+    """Same weekly sets per muscle as HexplateCore (stats-golden.json)."""
     got = [{k: m[k] for k in ("slug", "sets", "lo", "hi", "status")} for m in weekly_muscle_sets(case["state"], case["today"])]
     assert got == golden["result"]["muscles"]
 

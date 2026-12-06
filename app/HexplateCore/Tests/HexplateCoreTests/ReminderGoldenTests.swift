@@ -1,8 +1,8 @@
 import XCTest
 @testable import HexplateCore
 
-/// Holds Reminders to what openGym schedules for the same profiles (lib/mobile.js
-/// buildReminderNotifications / buildNudgeNotifications). Golden file from app/scripts/golden.sh.
+/// Holds Reminders to the golden schedule for the same profiles (lib/mobile.js
+/// buildReminderNotifications / buildNudgeNotifications). Verified against its frozen canonical regression fixture.
 final class ReminderGoldenTests: XCTestCase {
     struct Case: Decodable { let name: String; let now: String; let state: JSONValue }
     struct Golden: Decodable {

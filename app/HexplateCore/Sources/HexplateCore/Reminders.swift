@@ -1,9 +1,8 @@
 import Foundation
 
 /// The workout-day reminder and the missed-workout nudge, as local notifications: which days get
-/// one, at what time, saying what (openGym lib/mobile.js buildReminderNotifications /
-/// buildNudgeNotifications, lib/nudge.js, lib/day-notes.js excusedOn). Settings live in the synced
-/// profile as openGym keeps them: `reminder = {on, time "HH:MM", nudge, tone}`.
+/// one, at what time, saying what. Settings live in the synced
+/// profile as `reminder = {on, time "HH:MM", nudge, tone}`.
 /// Texts are English source strings with `{0}` for the routine; the app translates them.
 public enum Reminders {
     public typealias Object = [String: JSONValue]
@@ -34,7 +33,7 @@ public enum Reminders {
         ]),
     ]
 
-    /// One notification: `id` 1000+ for the reminder, 2000+ for the nudge (openGym's ids).
+    /// One notification: `id` 1000+ for the reminder, 2000+ for the nudge.
     public struct Note: Equatable, Sendable {
         public let id: Int
         public let day: String
@@ -45,14 +44,14 @@ public enum Reminders {
         public let names: [String]
         public let count: Int
 
-        /// The body in English, as openGym writes it.
+        /// The body in English (the localization key).
         public var english: String {
             body.replacingOccurrences(of: "{0}", with: names.isEmpty ? "\(count) routine\(count == 1 ? "" : "s")" : names.joined(separator: " + "))
         }
     }
 
     static func reminder(_ s: Object) -> Object? { s["reminder"]?.object }
-    /// JavaScript's truthiness, as openGym reads the switches.
+    /// JavaScript's truthiness, as the switches were always read.
     public static func truthy(_ v: JSONValue?) -> Bool {
         switch v {
         case .bool(let b)?: return b

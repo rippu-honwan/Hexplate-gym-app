@@ -141,7 +141,7 @@ extension ActiveEdit {
         a["customName"] = .bool(true)
     }
 
-    /// "Push + Pull", or "A + B + 2 more" past three (session-merge.js deriveSessionName).
+    /// "Push + Pull", or "A + B + 2 more" past three.
     public static func sessionName(_ names: [String]) -> String? {
         if names.isEmpty { return nil }
         return names.count <= 3 ? names.joined(separator: " + ") : "\(names[0]) + \(names[1]) + \(names.count - 2) more"
@@ -200,7 +200,7 @@ extension ActiveEdit {
     }
 }
 
-/// One set's own menu in a live session (Workout.jsx openSetMenu): failure, copy, phase, its own
+/// One set's own menu in a live session: failure, copy, phase, its own
 /// rest, a note, remove. Rows as stored on the entry; each returns the new rows.
 public enum SetEdit {
     public typealias Object = [String: JSONValue]

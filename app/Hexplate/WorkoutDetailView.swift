@@ -2,7 +2,7 @@ import HexplateCore
 import SwiftUI
 
 /// One logged workout: its totals, then every exercise with the sets that were done. Edit opens
-/// it in the workout screen (session-edit.js); delete removes it.
+/// it in the workout screen; delete removes it.
 struct WorkoutDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -125,7 +125,7 @@ extension WorkoutDetailView {
     }
 }
 
-/// Another day and start for a saved workout; it keeps its length (sheets.jsx workoutDateSheet).
+/// Another day and start for a saved workout; it keeps its length.
 private struct WorkoutDateSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State var start: Date
@@ -156,7 +156,7 @@ private struct WorkoutDateSheet: View {
     }
 }
 
-/// How long a saved workout really took (sheets.jsx workoutDurationSheet).
+/// How long a saved workout really took.
 private struct WorkoutDurationSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State var minutes: Int

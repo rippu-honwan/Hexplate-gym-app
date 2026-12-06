@@ -1,6 +1,6 @@
 import Foundation
 
-/// The gear a profile owns, as openGym stores it (lib/plates.js, lib/dumbbells.js, lib/bar.js).
+/// The gear a profile owns, as the state document stores it.
 /// Plates and dumbbells are kept per unit and stamped (`_ts`), so the last change wins a sync;
 /// bar weights are a plain per-unit map of the bars that differ from the built-in ones.
 public enum Equipment {

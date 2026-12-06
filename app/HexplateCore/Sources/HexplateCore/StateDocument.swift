@@ -1,7 +1,7 @@
 import Foundation
 
-/// One profile: the openGym state document (the same JSON as `state-<uid>.json` on a server and
-/// as "Export backup (JSON)" in the Capacitor app). The document itself is what gets stored; the
+/// One profile: the state document (the same JSON as the server stores and as
+/// "Export backup (JSON)" writes). The document itself is what gets stored; the
 /// typed models are views onto the parts Hexplate reads.
 public struct StateDocument: Equatable, Sendable {
     public private(set) var root: [String: JSONValue]
@@ -33,8 +33,8 @@ public struct StateDocument: Equatable, Sendable {
         return try encoder.encode(JSONValue.object(root))
     }
 
-    /// Makes a change to the document and stamps it for sync, the way the Capacitor app's store
-    /// does on every update (SyncStamps) plus Hexplate-only map stamps (HexStamps). A change that
+    /// Makes a change to the document and stamps it for sync on every update
+    /// (SyncStamps) plus Hexplate-only map stamps (HexStamps). A change that
     /// changes nothing leaves the document as it was.
     public mutating func change(at wall: Double = (Date().timeIntervalSince1970 * 1000).rounded(), _ mutate: (inout [String: JSONValue]) -> Void) {
         let prev = root

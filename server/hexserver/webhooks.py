@@ -1,9 +1,8 @@
 """Webhooks: a signed JSON POST to a URL of your choosing when a workout is finished, sets
 records, or you weigh in, so Home Assistant, n8n, Node-RED or ntfy can act on it.
 
-A port of openGym's api/integrations (events.js, providers/webhook.js, crypto.js signature): the
-events come from comparing the document before and after the phone's PUT /api/data, the only
-moment the server sees a workout finish. Payloads are openGym's (docs/INTEGRATIONS.md there).
+The events come from comparing the document before and after the phone's PUT /api/data, the only
+moment the server sees a workout finish. Payload: `{version, id, type, createdAt, data}`.
 
 Signature: `X-Hexplate-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, keyed
 with the webhook's secret. Check it, and that t is recent, before trusting a message.
@@ -44,7 +43,7 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS webhooks (
     paused INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, last_at REAL, last_ok INTEGER, last_msg TEXT);"""
 
 
-# MARK: what happened (events.js)
+# MARK: what happened
 
 def _list(v):
     return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []

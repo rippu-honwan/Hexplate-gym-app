@@ -1,6 +1,6 @@
 import Foundation
 
-/// Monthly challenges (openGym lib/challenges.js, lib/challenge-copy.js): three small goals each
+/// Monthly challenges: three small goals each
 /// calendar month, one per kind where it can (a habit, an effort, something new), sized a bit above
 /// the three months before. The picks are stored once made (`challenges[month] = {picked, done, at}`,
 /// merged by the sync code); the progress is always read back from the workouts.
@@ -322,7 +322,7 @@ public enum Challenges {
         return Current(key: key, picked: pick(Reader(s, history: history), key), done: m?.done ?? [], stored: false)
     }
 
-    /// Into `s` (openGym markDone): the month's picks if none are stored yet, and `ids` marked
+    /// Into `s`: the month's picks if none are stored yet, and `ids` marked
     /// done; the stored value is cleaned on the way. True when the done list grew.
     @discardableResult
     public static func save(_ s: inout Object, key: String, picked: [Pick], done ids: [String] = [], now: Double) -> Bool {
@@ -383,7 +383,7 @@ public enum Challenges {
         s["monthlyChallenges"] != .bool(false) && s["modules"]?.object?["motivation"] != .bool(false)
     }
 
-    // MARK: Words (challenge-copy.js), in English with the app translating the templates
+    // MARK: Words, in English with the app translating the templates
 
     static func volText(_ n: Double, _ from: String?, _ unit: String, _ num: (Double) -> String) -> String {
         let v = (from ?? "kg") == unit ? n : unit == "lb" ? n / lbKg : n * lbKg
@@ -410,7 +410,7 @@ public enum Challenges {
         }
     }
 
-    /// The goal in English, as openGym writes it.
+    /// The goal in English (the localization key).
     public static func englishTitle(_ p: Pick, unit: String, num: (Double) -> String) -> String {
         let t = title(p, unit: unit, num: num)
         return t.key.replacingOccurrences(of: "{0}", with: t.arg ?? t.count.map(num) ?? "")
@@ -429,7 +429,7 @@ public enum Challenges {
         return "\(num(Swift.min(p.have.rounded(.down), 99999))) / \(num(p.n))"
     }
 
-    /// openGym fmtNum: one decimal at most, grouped, in `locale`.
+    /// A number: one decimal at most, grouped, in `locale`.
     public static func number(_ locale: Locale) -> (Double) -> String {
         let f = NumberFormatter()
         f.locale = locale

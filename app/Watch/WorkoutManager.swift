@@ -139,11 +139,11 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
         var share: Set<HKSampleType> = [HKObjectType.workoutType()]
         var read: Set<HKObjectType> = [HKObjectType.workoutType()]
         if let hr = HKObjectType.quantityType(forIdentifier: .heartRate) { read.insert(hr) }
-        // MyGym: resting heart rate and HRV, for today's readiness in the workout report.
+        // Resting heart rate and HRV, for today's readiness in the workout report.
         for id in [HKQuantityTypeIdentifier.restingHeartRate, .heartRateVariabilitySDNN] {
             if let t = HKObjectType.quantityType(forIdentifier: id) { read.insert(t) }
         }
-        // MyGym: last night's sleep, for the long-term model.
+        // Last night's sleep, for the long-term model.
         if let sleep = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) { read.insert(sleep) }
         // The calories the workout burned, for the summary at its end (and in Apple Health).
         if let kcal = HKObjectType.quantityType(forIdentifier: .activeEnergyBurned) { share.insert(kcal); read.insert(kcal) }
@@ -188,7 +188,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     private func tag() {
         guard let b = builder, let wid = workoutId, tagged != wid else { return }
         tagged = wid
-        b.addMetadata([HKMetadataKeySyncIdentifier: "opengym-w-\(wid)", HKMetadataKeySyncVersion: 1]) { _, _ in }
+        b.addMetadata([HKMetadataKeySyncIdentifier: "\(SessionCore.healthSyncPrefix)\(wid)", HKMetadataKeySyncVersion: 1]) { _, _ in }
     }
 
     /// The phone's names for a workout's type (lib/health-connect.js SESSION_TYPES, #799).
@@ -216,7 +216,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     /// running keeps its type.
     func start(workoutId wid: String? = nil, type: String? = nil, opened: HKWorkoutActivityType? = nil) {
         wanted = true
-        // MyGym: ask once for the two readiness types added after Apple Health was switched on.
+        // Ask once for the two readiness types added after Apple Health was switched on.
         if enabled && !UserDefaults.standard.bool(forKey: "askedSleep") {
             UserDefaults.standard.set(true, forKey: "askedSleep")
             requestAuthorization { _ in }
@@ -324,7 +324,7 @@ final class WorkoutManager: NSObject, ObservableObject, HKWorkoutSessionDelegate
     }
 
     /// Takes out of Apple Health the workouts this app saved under these sync ids (workouts deleted
-    /// in openGym), with the calories saved along with them. Heart-rate readings are the watch's
+    /// on the phone), with the calories saved along with them. Heart-rate readings are the watch's
     /// sensors' own and stay, as with Apple's Workout app. `done` gets the ids that are settled:
     /// removed, or with no copy of this app's to remove. Nothing settled when Health could not be
     /// read or the delete was refused: the next snapshot tries again.

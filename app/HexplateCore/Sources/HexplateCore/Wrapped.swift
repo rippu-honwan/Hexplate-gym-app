@@ -1,6 +1,6 @@
 import Foundation
 
-/// "Your year": one calendar year looked back on, card by card (openGym lib/wrapped.js). This is
+/// "Your year": one calendar year looked back on, card by card. This is
 /// the engine: what the year holds, which years there are, when the season is on (Dec 1 to Jan 31)
 /// and whether Home shows its card. It stores nothing but `wrapped = {opened, dismissed, phone}`.
 public enum Wrapped {
@@ -297,7 +297,7 @@ public enum Wrapped {
             first: day(ws[0])!)
     }
 
-    /// The cards the year makes, in order (wrapped-cards.js wrappedCards): one with nothing to say is left out.
+    /// The cards the year makes, in order: one with nothing to say is left out.
     public static func cards(_ st: Stats?) -> [String] {
         guard let st else { return [] }
         var out = ["intro", "workouts"]

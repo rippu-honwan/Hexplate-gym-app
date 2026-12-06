@@ -1,6 +1,6 @@
 import Foundation
 
-/// Logging a workout after the fact (backfill.js): the ordinary live session with a `backfill`
+/// Logging a workout after the fact: the ordinary live session with a `backfill`
 /// field, built from the history before its day and filed where its date belongs.
 public enum Backfill {
     public typealias Object = [String: JSONValue]
@@ -67,7 +67,7 @@ public enum Backfill {
         return list
     }
 
-    /// A new session logged into the past, from the history before it (sheets.jsx beginBackfill).
+    /// A new session logged into the past, from the history before it.
     public static func begin(_ s: Object, iso: String, start: Double, durationMin: Int, routineIds: [String],
                              replaceId: String?, id: String, catalog c: ExerciseCatalog) -> Object {
         let past = historyAsOf(s, d: iso, start: start, replaceId: replaceId.map(JSONValue.string))

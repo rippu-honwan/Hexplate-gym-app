@@ -2,14 +2,13 @@ import HexplateCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Shows what is stored and imports an openGym backup. A sheet from History's menu for now;
+/// Shows what is stored and imports a Hexplate JSON backup. A sheet from History's menu for now;
 /// it moves into Settings when that exists.
 struct ImportView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
-    private enum Source { case file, legacy }
-    @State private var pending: Source?
+    @State private var pending = false
     @State private var pickingFile = false
 
     var body: some View {
@@ -34,12 +33,9 @@ struct ImportView: View {
                 }
 
                 Section {
-                    Button("Import backup file", systemImage: "square.and.arrow.down") { start(.file) }
-                    if model.hasLegacyData {
-                        Button("Import from previous app", systemImage: "arrow.triangle.2.circlepath") { start(.legacy) }
-                    }
+                    Button("Import backup file", systemImage: "square.and.arrow.down") { start() }
                 } footer: {
-                    Text("Importing replaces everything in Hexplate. A copy of the current data is kept first. The previous app's data is only read, never changed.")
+                    Text("Importing replaces everything in Hexplate. A copy of the current data is kept first.")
                 }
             }
             .navigationTitle("Import")
@@ -48,8 +44,8 @@ struct ImportView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
-        .confirmationDialog("Replace the data in Hexplate?", isPresented: .init(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
-            Button("Replace", role: .destructive) { if let pending { run(pending) } }
+        .confirmationDialog("Replace the data in Hexplate?", isPresented: $pending, titleVisibility: .visible) {
+            Button("Replace", role: .destructive) { pending = false; pickingFile = true }
         } message: {
             Text("A copy of the current data is kept in the app's backups folder.")
         }
@@ -62,15 +58,7 @@ struct ImportView: View {
     }
 
     /// Asks first only when there is something to replace.
-    private func start(_ source: Source) {
-        if model.document == nil { run(source) } else { pending = source }
-    }
-
-    private func run(_ source: Source) {
-        pending = nil
-        switch source {
-        case .file: pickingFile = true
-        case .legacy: model.importLegacy()
-        }
+    private func start() {
+        if model.document == nil { pickingFile = true } else { pending = true }
     }
 }

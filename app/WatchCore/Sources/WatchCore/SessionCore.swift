@@ -5,7 +5,7 @@ import Foundation
  * SessionStore only calls these, saves the state after each, and sends the events they return.
  * Tested with `swift test` (Tests/WatchCoreTests), no watch needed.
  *
- * The sync, case by case (the phone's side: frontend lib/watch-sync.js):
+ * The sync, case by case (matching the phone's `WatchLink`):
  *
  *   watch app never opened before the workout started on the phone
  *       the phone keeps its snapshot as the application context, which the watch reads when it
@@ -181,7 +181,7 @@ enum SessionCore {
         if let sec = sec { event["sec"] = sec }
         if let side = oneSide { event["side"] = side }
         if let hr = hr { event["hr"] = hr }
-        // "rpe": 8.5 or "rir": 2, never both; the phone puts it on the set (watch-sync.js effortFrom)
+        // "rpe": 8.5 or "rir": 2, never both; the phone puts it on the set
         if let e = effort, Effort.notches(e.kind) != nil { event[e.kind] = e.value }
         return (s, event)
     }
@@ -205,7 +205,7 @@ enum SessionCore {
     ///                                     after the last one of a round
     ///   otherwise                         this exercise while it has sets to do, then the next one
     ///                                     that has; after the last, the Finish page (index = count)
-    /// MyGym: a rest only while this exercise (or superset) has sets to do; its last set goes
+    /// A rest only while this exercise (or superset) has sets to do; its last set goes
     /// straight on to the next exercise (upstream rests there too).
     static func next(after s: SessionState, entry ei: Int, set si: Int) -> (entry: Int, rest: Bool) {
         guard let w = s.workout, w.entries.indices.contains(ei) else { return (s.entryIndex, false) }
@@ -266,12 +266,24 @@ enum SessionCore {
         return out.sorted { $0.at < $1.at }
     }
 
+    /// The Apple Health sync id prefix for workouts saved now.
+    static let healthSyncPrefix = "hexplate-w-"
+    /// Frozen compatibility literal: workouts saved by earlier builds carry this prefix in Apple Health,
+    /// and must stay deletable for good (never remove this).
+    static let legacyHealthSyncPrefix = "opengym-w-"
+
+    /// Every sync id a workout may carry in Apple Health: the current one, and the earlier build's.
+    static func healthSyncIds(workoutId: String) -> [String] {
+        [healthSyncPrefix + workoutId, legacyHealthSyncPrefix + workoutId]
+    }
+
     /// Of the deleted workouts the phone names, the ones this watch has not taken out of Apple Health
-    /// yet (`done`: already removed, or found to have no copy of the watch's). Only workout ids.
+    /// yet (`done`: already removed, or found to have no copy of the watch's). Only workout ids, with
+    /// either prefix.
     static func healthToDelete(gone: [String]?, done: [String]) -> [String] {
         let seen = Set(done)
         var out: [String] = []
-        for id in gone ?? [] where id.hasPrefix("opengym-w-") && !seen.contains(id) && !out.contains(id) { out.append(id) }
+        for id in gone ?? [] where (id.hasPrefix(healthSyncPrefix) || id.hasPrefix(legacyHealthSyncPrefix)) && !seen.contains(id) && !out.contains(id) { out.append(id) }
         return out
     }
 
@@ -309,7 +321,7 @@ enum SessionCore {
 
     /// The session finished here, or discarded here (the phone drops it unsaved).
     /// `idle`: ended as forgotten (Idle), not by a tap: the phone checks it against its own log
-    /// before it saves anything (frontend lib/watch-sync.js staleWatchFinish, #904).
+    /// before it saves anything (guarding against stale finish events).
     static func finish(_ s0: SessionState, at: Double, id: String, discard: Bool = false, idle: Bool = false) -> (SessionState, Event?) {
         guard let w = s0.workout else { return (s0, nil) }
         var s = s0
@@ -477,7 +489,7 @@ enum Idle: Equatable {
 }
 
 /*
- * RPE or RIR on a set, in the scale the phone's profile logs (lib/history.js EFFORT). Empty by
+ * RPE or RIR on a set, in the scale the phone's profile logs. Empty by
  * default: a set nobody rated sends no effort. The crown walks notches from "not rated" through
  * the scale from easy to hard, so turning up always means harder, whichever the scale:
  *   RPE   –, 6, 6.5, … 10      (half points, as on the phone)
@@ -518,7 +530,7 @@ enum Effort {
     /// Where the editor opens on a set not rated yet: a hard working set, RPE 8 / RIR 2.
     static func start(_ kind: String) -> Double { kind == "rpe" ? 8 : 2 }
 
-    /// The phone's colour band (lib/effort.js EFFORT_BANDS), by RIR: 0 nothing left … 5 easy.
+    /// The phone's colour band, by RIR: 0 nothing left … 5 easy.
     static func band(_ kind: String, _ value: Double) -> Int {
         let rir = kind == "rpe" ? 10 - value : value
         let tops: [Double] = [0.25, 0.75, 1.5, 2.5, 3.5]

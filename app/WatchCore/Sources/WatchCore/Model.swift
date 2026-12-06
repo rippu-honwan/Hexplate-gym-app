@@ -1,7 +1,7 @@
 import Foundation
 
 /*
- * What the phone sends the watch (frontend lib/watch-sync.js buildSnapshot), as the watch reads
+ * What the phone sends the watch (`WatchLink.snapshot`), as the watch reads
  * it. Plain data, no media. Every field the phone may leave out is optional, so an older or a
  * newer phone never makes the watch fail to read a snapshot.
  */
@@ -13,7 +13,7 @@ struct Snapshot: Codable, Equatable {
     var active: ActiveWorkout?
     var ready: Ready?
     var settings: WatchSettings?
-    /// Apple Health sync ids of workouts deleted in openGym ("opengym-w-<id>", newest first): the
+    /// Apple Health sync ids of workouts deleted on the phone (newest first): the
     /// watch takes out the copies it saved itself, which the phone may not delete.
     var healthGone: [String]?
     /// Workouts discarded on the phone lately (their ids): one of these that leaves the snapshot
@@ -42,9 +42,9 @@ struct ActiveWorkout: Codable, Equatable {
     var cur: Int
     var restSec: Double
     var rest: RestInfo?
-    /// MyGym: the phone's Start set, while fresh.
+    /// The phone's Start set, while fresh.
     var startSet: StartSetInfo?
-    /// MyGym: the phone's Done for the set this watch records, while fresh.
+    /// The phone's Done for the set this watch records, while fresh.
     var doneSet: StartSetInfo?
     var entries: [Entry]
     /// When it started (ms since 1970), for the summary's duration.
@@ -60,7 +60,7 @@ struct RestInfo: Codable, Equatable {
     var endsAt: Double
 }
 
-/// MyGym: Start set pressed on the phone (ms since 1970): the watch starts recording that set.
+/// Start set pressed on the phone (ms since 1970): the watch starts recording that set.
 struct StartSetInfo: Codable, Equatable {
     var entryIdx: Int
     var setIdx: Int
@@ -170,11 +170,11 @@ struct WatchSettings: Codable, Equatable {
     var effort: String?
     /// Timed holds start by themselves (the phone's Settings → Workout): rest over, 3-2-1, hold.
     var autoHolds: Bool?
-    /// MyGym: a tap when a set's reps slow down this much (0.3: 30 %); nil or 0: off.
+    /// A tap when a set's reps slow down this much (0.3: 30 %); nil or 0: off.
     var fatigue: Double?
-    /// MyGym: a set ends by itself when the wrist is still for a few seconds after a rep.
+    /// A set ends by itself when the wrist is still for a few seconds after a rep.
     var autoEnd: Bool?
-    /// MyGym: the rest says ready once the heart rate fell this many bpm and levelled (0/nil: off).
+    /// The rest says ready once the heart rate fell this many bpm and levelled (0/nil: off).
     var hrRest: Double?
 }
 

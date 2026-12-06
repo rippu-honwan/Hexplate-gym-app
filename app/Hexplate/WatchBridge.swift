@@ -24,7 +24,7 @@ final class WatchLinkStatus {
     var logLineCount = 0
 }
 
-/// The phone's end of the Apple Watch link (was frontend/ios/App/App/WatchBridgePlugin.swift).
+/// The phone's end of the Apple Watch link.
 ///
 /// Phone → watch: the snapshot (HexplateCore WatchLink.snapshot) as the application context, and as
 /// a message too when the watch is reachable. Watch → phone: events sent with transferUserInfo.
@@ -135,8 +135,9 @@ final class WatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
             x.flatMap { model.now - $0.at < 60_000 ? $0 : nil }
                 .map { ["entryIdx": .number(Double($0.entryIdx)), "setIdx": .number(Double($0.setIdx)), "at": .number($0.at)] }
         }
+        // The watch takes the name packs' codes ("zh-TW", "ja"); English stays "en".
         var snap = WatchLink.snapshot(model.root, today: model.today, restEndsAt: ends, health: UserDefaults.standard.bool(forKey: "health"),
-                                      lang: "zh-TW", startSet: fresh(model.watchStart), doneSet: fresh(model.watchDone), catalog: model.catalog)
+                                      lang: ExerciseNames.packKey[Theme.language] ?? Theme.language, startSet: fresh(model.watchStart), doneSet: fresh(model.watchDone), catalog: model.catalog)
         if let gone = UserDefaults.standard.stringArray(forKey: "watchDiscarded") { snap["discarded"] = .array(gone.map { .string($0) }) }
         guard let data = try? JSONEncoder().encode(JSONValue.object(snap)), let json = String(data: data, encoding: .utf8), json != lastSent else { return }
         let a = snap["active"]?.object
@@ -379,7 +380,7 @@ final class WatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
 extension AppModel {
     /// One event from the watch: into the document, then what the phone must still do.
     func applyWatch(_ ev: [String: JSONValue], timer: RestTimer?) {
-        // MyGym: the watch started (on) or stopped recording a set: the Start set bar shows it.
+        // The watch started (on) or stopped recording a set: the Start set bar shows it.
         if ev["type"] == .string("recording") {
             let e = ev["entryIdx"]?.numberValue, i = ev["setIdx"]?.numberValue
             watchRecording = ev["on"] == .bool(true) && e != nil && i != nil ? WatchSet(entryIdx: Int(e!), setIdx: Int(i!), at: ev["at"]?.numberValue ?? now) : nil

@@ -14,7 +14,7 @@ enum SetSpeed {
         return ["best": r(best), "last": r(last), "loss": r(max(0, 1 - last / best))]
     }
 
-    /// The set is near failure (MyGym, calmer since 2026-11-14): the last TWO reps each `limit`
+    /// The set is near failure: the last TWO reps each `limit`
     /// (0.3: 30 %) slower than the best of the first three, and no sooner than 60 % of the goal (at
     /// least rep 4). The old rule (one slow rep, or one long gap) fired in 12 of 17 sets, often
     /// mid-set; this one fired in 5 of 16, 0-2 reps before the end in most.
@@ -49,7 +49,7 @@ struct Stillness {
     func stillFor(at t: Double) -> Double { stillSince.map { t - $0 } ?? 0 }
 }
 
-/// MyGym: the rest is long enough by heart rate. From the readings since the rest began
+/// The rest is long enough by heart rate. From the readings since the rest began
 /// ([seconds since then, bpm]): at least `minRest` s in, the heart rate `drop` bpm or more under
 /// its high of the first 40 s, and levelled off (it moved no more than 3 bpm over the last 20 s:
 /// the quick part of the recovery is over). Replayed on 36 rests of 13-14 Nov (peaks 102-155 bpm):

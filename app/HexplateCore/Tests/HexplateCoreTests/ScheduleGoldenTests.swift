@@ -1,9 +1,9 @@
 import XCTest
 @testable import HexplateCore
 
-/// Holds Schedule to what the original JavaScript reads and does for the same plans
-/// (queue.js, rotation.js, week-left.js, history.js). The golden file is written by
-/// app/scripts/golden.sh; never edit it by hand.
+/// Holds Schedule to what the original JavaScript reads and does for the same plans.
+/// The golden file is written by
+/// the frozen canonical regression fixture (review any intentional diff).
 final class ScheduleGoldenTests: XCTestCase {
     typealias Object = [String: JSONValue]
     struct Case: Decodable { let name: String; let state: JSONValue; let today: String; let now: Double; let ops: [[JSONValue]] }

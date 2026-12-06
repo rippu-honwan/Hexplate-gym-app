@@ -1,6 +1,6 @@
 import Foundation
 
-/// Any JSON value. The openGym state document is kept in this form so keys Hexplate does not
+/// Any JSON value. The state document is kept in this form so keys Hexplate does not
 /// understand (sync stamps, settings of features it lacks) survive a load and save untouched.
 /// Numbers are `Double`, exactly as in JavaScript, where the document comes from.
 public enum JSONValue: Equatable, Sendable, Codable {

@@ -1,8 +1,8 @@
 import Foundation
 
 /// Structural balance: how each lift compares with an anchor lift or with body weight, against a
-/// strength standard (lib/structuralBalance.js). The standards are bundled as
-/// balance-templates.json, written from lib/structuralBalanceTemplates.js by golden.sh.
+/// strength standard. The standards are bundled as
+/// Uses bundled `balance-templates.json`.
 public enum Balance {
     public typealias Object = [String: JSONValue]
 

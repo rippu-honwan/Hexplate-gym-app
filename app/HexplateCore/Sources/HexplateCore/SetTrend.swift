@@ -1,6 +1,6 @@
 import Foundation
 
-/// Each finished set against the same set last time (openGym lib/set-trend.js): ↑, = or ↓.
+/// Each finished set against the same set last time: ↑, = or ↓.
 /// Work set N today against work set N last time; warm-ups and sets not done say nothing.
 /// Weight first, then reps; when they pull apart the estimated 1RM decides. On an assisted
 /// machine less help is better. Holds go by seconds, cardio by minutes then speed.
@@ -52,25 +52,38 @@ public enum SetTrend {
         return Trend(dir: abs(de) < 0.05 ? 0 : (de > 0 ? 1 : -1), by: "e1rm", delta: de)
     }
 
-    /// Every row of `entry` against `last` (Session.lastEntry), aligned with `entry.sets`.
-    public static func trends(_ entry: Object, last: Object?, catalog: ExerciseCatalog, formula: String) -> [Trend?] {
+    /// Last time's row beside each row of `entry` (Session.lastEntry), aligned with `entry.sets`:
+    /// work sets match by position, warm-ups have none, and a change of mode matches nothing.
+    public static func previous(_ entry: Object, last: Object?, catalog: ExerciseCatalog) -> [JSONValue?] {
         let rows = entry["sets"]?.arrayValue ?? []
+        let none = [JSONValue?](repeating: nil, count: rows.count)
         let prev = (last?["sets"]?.arrayValue ?? []).filter { $0.object != nil && !Session.isWarmup($0) }
-        guard !prev.isEmpty else { return rows.map { _ in nil } }
-        var cfg = entry["target"]?.object ?? [:]
-        cfg["id"] = entry["id"]
-        let m = Session.mode(cfg, catalog)
+        guard !prev.isEmpty else { return none }
         if let lt = last?["target"]?.object {
             var lc = lt; lc["id"] = entry["id"]
-            if Session.mode(lc, catalog) != m { return rows.map { _ in nil } }
+            if Session.mode(lc, catalog) != mode(of: entry, catalog) { return none }
         }
-        let helped = Session.isAssisted(entry, catalog)
         var n = -1
         return rows.map { s in
             if s.object == nil || Session.isWarmup(s) { return nil }
             n += 1
-            guard isDone(s), Session.hasCompletedWork(s), prev.indices.contains(n) else { return nil }
-            return trend(s, prev[n], mode: m, assisted: helped, formula: formula)
+            return prev.indices.contains(n) ? prev[n] : nil
+        }
+    }
+
+    static func mode(of entry: Object, _ catalog: ExerciseCatalog) -> String {
+        var cfg = entry["target"]?.object ?? [:]
+        cfg["id"] = entry["id"]
+        return Session.mode(cfg, catalog)
+    }
+
+    /// Every row of `entry` against `last`, aligned with `entry.sets`.
+    public static func trends(_ entry: Object, last: Object?, catalog: ExerciseCatalog, formula: String) -> [Trend?] {
+        let m = mode(of: entry, catalog)
+        let helped = Session.isAssisted(entry, catalog)
+        return zip(entry["sets"]?.arrayValue ?? [], previous(entry, last: last, catalog: catalog)).map { s, p in
+            guard let p, isDone(s), Session.hasCompletedWork(s) else { return nil }
+            return trend(s, p, mode: m, assisted: helped, formula: formula)
         }
     }
 

@@ -1,13 +1,13 @@
 import Foundation
 
-/// What the Home Screen and Lock Screen widgets show (widgets.js buildWidgetSnapshot): a small
+/// What the Home Screen and Lock Screen widgets show: a small
 /// JSON the app writes to the App Group and the widget extension reads.
 // ponytail: no monthly challenges (the native app has none yet); the widget skips a null block.
 public enum WidgetData {
     public typealias Object = [String: JSONValue]
     public static let version = 2, days = 8, exercisesMax = 8, trendPoints = 7
 
-    // MARK: Streak (streak.js streakInfo)
+    // MARK: Streak
 
     public static let freezeEvery = 4, freezeMax = 2
     public static let badges = [4, 12, 26, 52, 104]
@@ -62,7 +62,7 @@ public enum WidgetData {
     }
 
     /// What Home celebrates now, once: a milestone reached since the last one shown, or this week
-    /// done (its plan all trained, or without a plan its first workout) (streak.js streakCelebration).
+    /// done (its plan all trained, or without a plan its first workout).
     public static func celebration(_ s: Object, _ info: Streak, done: Int, planned: Int) -> Celebration? {
         let seen = s["streakSeen"]?.object ?? [:]
         let top = info.badges.last ?? 0
@@ -189,7 +189,7 @@ public enum WidgetData {
         return [
             "v": .number(Double(version)), "today": .string(today), "weekFrom": .string(weekFrom),
             "weekUntil": Day.adding(7, to: weekFrom).map(JSONValue.string) ?? .null, "unit": .string(unit),
-            "accent": .string("#40c8e0"), "ink": .string("#000000"),
+            "accent": .string("#F08C4B"), "ink": .string("#000000"),
             "days": .array(days.map(JSONValue.object)),
             "week": .object(["done": .number(Double(tally.done)), "planned": .number(Double(tally.planned))]),
             "weekLeft": left.map { .object(["left": .number(Double($0.left)), "of": .number(Double($0.of))]) } ?? .null,

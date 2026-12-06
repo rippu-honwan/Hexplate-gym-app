@@ -1,13 +1,13 @@
 import Foundation
 
 /// One-line text for a logged set: "60×8 (RIR 2)", "L 20×6 · R 17.5×6", "62.5×7 ↘ 50×5", "0:45".
-/// Ported from frontend/src/lib/history.js setLabel; HistoryGoldenTests holds it to that output.
+/// Formats a single logged set label; `HistoryGoldenTests` holds it to the frozen canonical fixture.
 public enum SetLabel {
     public static func text(exerciseId: String, set s: WorkoutSet, target: Target?, catalog: ExerciseCatalog, settings: ProfileSettings) -> String {
         let num = { (n: Double) in Format.number(n, decimals: settings.weightDecimals) }
         let exercise = catalog[target?.id ?? exerciseId]
 
-        // How the exercise is logged (history.js modeOf), then what the set's own fields say.
+        // How the exercise is logged, then what the set's own fields say.
         var mode: String
         if let m = target?.mode, ["reps", "time", "cardio"].contains(m) { mode = m }
         else if target?.hasCardioFields == true { mode = "cardio" }
@@ -73,7 +73,7 @@ public enum SetLabel {
         return oneSide(s) + fail + effort(s)
     }
 
-    /// " ♥ 118/131" after a set's label, "" without a believable reading (heart-rate.js hrLabel).
+    /// " ♥ 118/131" after a set's label, "" without a believable reading.
     public static func heartRate(_ s: WorkoutSet) -> String {
         guard let avg = heartRateValues(s)?.avg, let max = heartRateValues(s)?.max else { return "" }
         return " ♥ \(avg)/\(max)"

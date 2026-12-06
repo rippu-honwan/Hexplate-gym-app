@@ -8,7 +8,7 @@ public enum BodyData {
 
     // MARK: Weigh-ins
 
-    /// Adds one reading to its day (weigh-ins.js addWeighIn). A reading at the same clock time on
+    /// Adds one reading to its day. A reading at the same clock time on
     /// that day replaces the earlier one. The day's weight follows `bwDaily`: first (default), last or avg.
     @discardableResult
     public static func addWeighIn(_ s: inout Object, day: String, time: String?, weight: Double, at t: Double, id: String) -> Bool {

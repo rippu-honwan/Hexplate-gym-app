@@ -1,11 +1,11 @@
 import Foundation
 
-/// Numbers read back from a logged workout. Ported from frontend/src/lib/history.js,
+/// Numbers read back from a logged workout.
 /// workout-model.js, dumbbells.js and bw-load.js; HistoryGoldenTests holds it to their output.
 public enum WorkoutMath {
     // MARK: Sets and time
 
-    /// Completed sets; a unilateral set counts once per side (history.js setsDone).
+    /// Completed sets; a unilateral set counts once per side.
     public static func setsDone(_ w: Workout) -> Int {
         w.entries.reduce(0) { n, e in
             n + e.sets.reduce(0) { m, s in
@@ -15,7 +15,7 @@ public enum WorkoutMath {
         }
     }
 
-    /// Milliseconds from start to end, 0 when either is missing (history.js workoutDuration).
+    /// Milliseconds from start to end, 0 when either is missing.
     public static func duration(_ w: Workout) -> Double {
         guard let start = w.start, let end = w.end else { return 0 }
         return max(0, end - start)
@@ -23,8 +23,8 @@ public enum WorkoutMath {
 
     // MARK: Volume
 
-    /// Weight × reps of what was completed, each side on its own, drops included
-    /// (workout-model.js completedVolumeOf). A rest-pause row's reps already hold its bursts.
+    /// Weight × reps of what was completed, each side on its own, drops included.
+    /// A rest-pause row's reps already hold its bursts.
     static func completedVolume(_ s: WorkoutSet, load: (Double) -> Double = { $0 }) -> Double {
         if let (l, r) = s.perSide { return completedVolume(l, load: load) + completedVolume(r, load: load) }
         guard s.done else { return 0 }
@@ -32,7 +32,7 @@ public enum WorkoutMath {
         return load(s.weight ?? 0) * (s.reps ?? 0) + drops
     }
 
-    /// The volume a screen shows for one session (history.js sessionVolume).
+    /// The volume a screen shows for one session.
     public static func volume(_ w: Workout, settings: ProfileSettings, catalog: ExerciseCatalog, weighIns: [WeighIn]) -> Double {
         guard w.hasEntries else { return max(0, w.savedVolume ?? 0) }
         let bodyweight = settings.countBodyweight ? self.bodyweight(for: w, weighIns: weighIns) : 0
@@ -54,7 +54,7 @@ public enum WorkoutMath {
         return max(0, v)
     }
 
-    /// What one logged kilo is worth: 2 for a weight entered per bell on two bells (dumbbells.js).
+    /// What one logged kilo is worth: 2 for a weight entered per bell on two bells.
     static func volumeFactor(_ e: WorkoutEntry, catalog: ExerciseCatalog) -> Double {
         e.target?.dbLoad == "each" ? Double(bells(target: e.target, exercise: catalog[e.exerciseId])) : 1
     }
@@ -84,7 +84,7 @@ public enum WorkoutMath {
         return cardio ? "cardio" : time ? "time" : reps ? "reps" : nil
     }
 
-    /// One row's mode: the row's own, the target's, then the row's fields (workout-model.js modeForSet).
+    /// One row's mode: the row's own, the target's, then the row's fields.
     static func mode(of s: WorkoutSet, target t: Target?) -> String {
         explicitMode(s.mode, unit: s.unit)
             ?? t.flatMap { inferredMode(mode: $0.mode, unit: $0.unit, cardio: $0.hasCardioFields, time: $0.hasTimeFields, reps: $0.hasRepFields) }
@@ -92,7 +92,7 @@ public enum WorkoutMath {
             ?? "reps"
     }
 
-    // MARK: Body weight in volume (bw-load.js)
+    // MARK: Body weight in volume
 
     private static let skip = #"stretch|form check|scapular|\bhold\b|\bassist(ed)?\b|\bbench\b|\bfloor\b|\bwall\b|reverse (push|dip)|handstand|\bpike\b"#
     private static let patterns: [(String, Double)] = [
@@ -120,7 +120,7 @@ public enum WorkoutMath {
 
     /// The body weight a session was done at: its own check-in, else the weigh-in nearest its start.
     // ponytail: a day with several timed weigh-ins (`ins`) sits at noon here, not at the time of
-    // the reading its value comes from (bodyweight.js weighInAt); port that with the Body screen.
+    // the reading its value comes from; port that with the Body screen.
     static func bodyweight(for w: Workout, weighIns: [WeighIn]) -> Double {
         if let own = w.bodyweight, own > 0 { return own }
         let pts = weighIns.filter { $0.weight > 0 }.map { (t: $0.time, w: $0.weight) }.sorted { $0.t < $1.t }

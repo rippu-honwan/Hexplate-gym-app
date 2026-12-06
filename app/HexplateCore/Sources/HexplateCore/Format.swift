@@ -1,6 +1,6 @@
 import Foundation
 
-/// Text for numbers, ported from frontend/src/lib/format.js so a logged set reads the same.
+/// Text formatting for numbers so logged sets read consistently.
 public enum Format {
     /// A weight or volume: `decimals` places at most (1 or 2), grouped ("6,186.8"). English only.
     public static func number(_ n: Double, decimals: Int = 1) -> String {

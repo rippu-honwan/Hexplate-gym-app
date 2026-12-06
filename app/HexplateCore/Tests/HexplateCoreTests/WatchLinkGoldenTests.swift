@@ -1,8 +1,8 @@
 import XCTest
 @testable import HexplateCore
 
-/// Holds WatchLink to lib/watch-sync.js (buildSnapshot, buildReady, patchSetIn).
-/// Cases: app/scripts/watch-cases.py; golden: golden.sh.
+/// Holds WatchLink (`snapshot`, `ready`, `patchSet`) to its frozen canonical fixture.
+/// Verified against its frozen canonical regression fixture.
 final class WatchLinkGoldenTests: XCTestCase {
     struct Golden: Decodable { let name: String; let result: JSONValue }
 

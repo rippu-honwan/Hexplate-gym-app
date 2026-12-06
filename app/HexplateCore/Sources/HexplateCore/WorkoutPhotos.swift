@@ -1,6 +1,6 @@
 import Foundation
 
-/// The photos and videos of a logged workout (workout-media.js, media-refs.js). The record holds
+/// The photos and videos of a logged workout. The record holds
 /// MediaRefs `{kind, hash, mime, size, width, height, at}`; the bytes live in a local store.
 /// Each change stamps the record, as any edit of a saved workout does.
 public enum WorkoutPhotos {
@@ -66,7 +66,7 @@ public enum WorkoutPhotos {
         return true
     }
 
-    /// The replaced workout's media after the new one's own (sync-merge.js mergeWorkoutMedia).
+    /// The replaced workout's media after the new one's own.
     static func merge(into w: inout Object, from old: Object) {
         let mine = w["media"]?.arrayValue ?? []
         var seen = Set(mine.compactMap { $0.object?["hash"]?.stringValue })

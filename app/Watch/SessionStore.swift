@@ -92,10 +92,10 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     }
     /// The counter is changing `reps` (not the lifter).
     private var counting = false
-    /// MyGym: the lifter looked at this set's count: changed the reps or rated the set.
+    /// The lifter looked at this set's count: changed the reps or rated the set.
     private var repsChecked = false
 
-    /// MyGym raw data for the set file: every rep [start, end, speed or null, source] in seconds
+    /// Raw data for the set file: every rep [start, end, speed or null, source] in seconds
     /// from Start set, whether the reps were checked, and when the set began (ms since 1970).
     private func rawMeta(since: Date) -> [String: Any] {
         let s = since.timeIntervalSince1970
@@ -111,9 +111,9 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     @Published private(set) var effort: Double?
     private var effortFor: String?
     /// The scale the phone's profile logs, when it logs one ("rpe" / "rir"): the set page offers it.
-    // MyGym: RIR on every set unless the profile picked RPE (the rep counter's fatigue model needs
+    // RIR on every set unless the profile picked RPE (the rep counter's fatigue model needs
     // "how many were left" as its label, docs/dev/rep-counter.md).
-    // MyGym: asked after Done on every work set (RirView), RIR unless the profile picked RPE.
+    // Asked after Done on every work set (RirView), RIR unless the profile picked RPE.
     var effortKind: String? { Effort.notches(state.settings.effort) != nil ? state.settings.effort : "rir" }
     /// A hold running: when it ends, and when it started.
     @Published private(set) var holdEndsAt: Date?
@@ -124,7 +124,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     @Published private(set) var reachable = true
     @Published private(set) var queued = 0
     /// Whether a snapshot from the phone ever arrived on this watch. The phone sends only while
-    /// openGym runs there, so until then the start screen says to open it once.
+    /// Hexplate runs there, so until then the start screen says to open it once.
     @Published private(set) var heardFromPhone = UserDefaults.standard.bool(forKey: SessionStore.heardKey)
     private static let heardKey = "heardFromPhone"
     @Published private(set) var restEndsAt: Date?
@@ -152,16 +152,19 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     /// The rest-over taps again once if nobody reacts to the first ones within a few seconds.
     private var restOverRepeat: DispatchWorkItem?
     private static let stateKey = "sessionState"
-    private static let restNotificationId = "opengym.rest"
+    private static let restNotificationId = "hexplate.rest"
+    /// Frozen compatibility literal: a rest notification an earlier build scheduled must still be cancelled.
+    private static let legacyRestNotificationId = "opengym.rest"
+    private static let restNotificationIds = [restNotificationId, legacyRestNotificationId]
     private static var clipDir: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("clips")
     }
 
-    static let demoArgument = "-OpenGymWatchDemo"
-    /// CI screenshots: "-OpenGymWatchScreen rest" opens the demo on that screen.
-    static var demoScreen: String? { argument("-OpenGymWatchScreen") }
+    static let demoArgument = "-HexplateWatchDemo"
+    /// CI screenshots: "-HexplateWatchScreen rest" opens the demo on that screen.
+    static var demoScreen: String? { argument("-HexplateWatchScreen") }
     /// CI: a synthetic clip (not exercise media) shown on the demo's first exercise.
-    static var demoClip: String? { argument("-OpenGymWatchDemoClip") }
+    static var demoClip: String? { argument("-HexplateWatchDemoClip") }
     static func argument(_ name: String) -> String? {
         let a = ProcessInfo.processInfo.arguments
         guard let i = a.firstIndex(of: name), i + 1 < a.count else { return nil }
@@ -296,7 +299,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     }
 
     /// Start set: the rest (if any) ends here and the sensor records until Done.
-    /// MyGym: which arm the watch is on. A per-side set of the other arm is not counted (the
+    /// Which arm the watch is on. A per-side set of the other arm is not counted (the
     /// watch does not move): Done right away, the reps by hand.
     static var wristSide: String { WKInterfaceDevice.current().wristLocation == .left ? "L" : "R" }
     func countsSet(_ e: Entry, _ si: Int?) -> Bool {
@@ -310,7 +313,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     private var lastPhoneStart = 0.0
     private var lastPhoneDone = 0.0
 
-    /// MyGym: Done was pressed (here or on the phone) at this time; the set is logged once its RIR
+    /// Done was pressed (here or on the phone) at this time; the set is logged once its RIR
     /// is answered (RirView), and the rest starts then. The numbers are held as they were at Done.
     @Published private(set) var askRir: Date?
     /// The numbers a set is logged with while its RIR is asked (RirView shows the reps, - and + change them).
@@ -410,7 +413,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         note("autoEndTap")
     }
 
-    /// MyGym: when a still wrist ends the set by itself (a countdown on Done); nil: not counting down.
+    /// When a still wrist ends the set by itself (a countdown on Done); nil: not counting down.
     @Published private(set) var autoEndAt: Date?
     /// The lifter cancelled the countdown: no new one until the wrist moves again.
     private var autoEndHeld = false
@@ -461,7 +464,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         }
     }
 
-    /// MyGym v3 took reps back (a first move that was setup, or the switch to the tilt counter):
+    /// The v3 counter took reps back (a first move that was setup, or the switch to the tilt counter):
     /// the count goes down without a tap; a count edited by hand meanwhile is the lifter's.
     private func uncount(_ n: Int, at t: Double) {
         guard let since = recordingSince, n > 0 else { return }
@@ -499,7 +502,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         if ei == entryIndex { loadTargets() }
     }
 
-    /// MyGym: the list of exercises is up, not one exercise's page (ExercisePager). The demo
+    /// The list of exercises is up, not one exercise's page (ExercisePager). The demo
     /// screens CI photographs are single pages, except "list".
     @Published var browsing = SessionStore.demoScreen == "list"
         || !ProcessInfo.processInfo.arguments.contains(SessionStore.demoArgument)
@@ -648,7 +651,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         for tick in ticks {
             self.phoneTicked(tick, wid: next.workout?.id ?? "", resting: snap.active?.rest != nil)
         }
-        // MyGym: the set being recorded was ticked on the phone: its file, with the phone's reps.
+        // The set being recorded was ticked on the phone: its file, with the phone's reps.
         if let rs = self.recordingSet, let since = self.recordingSince, let w = next.workout,
            let tick = ticks.first(where: { $0.entryIdx == rs.0 && $0.setIdx == rs.1 }),
            w.entries.indices.contains(rs.0), w.entries[rs.0].sets.indices.contains(rs.1) {
@@ -667,7 +670,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         }
         // A recording whose set was ticked on the phone, or whose workout ended or changed there.
         if !ticks.isEmpty || next.workout?.id != before.workout?.id { self.stopRecording() }
-        // MyGym: Start set pressed on the phone (once, while fresh): the same as here.
+        // Start set pressed on the phone (once, while fresh): the same as here.
         if let req = snap.active?.startSet, next.workout?.id == snap.active?.id, req.at > self.lastPhoneStart {
             self.lastPhoneStart = req.at
             if Date().timeIntervalSince1970 * 1000 - req.at < 60_000, self.recordingSince == nil,
@@ -679,7 +682,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
                 self.startSet()
             }
         }
-        // MyGym: Done pressed on the phone: Done here on that exercise's set, so the reps this
+        // Done pressed on the phone: Done here on that exercise's set, so the reps this
         // watch counted (and the RIR asked next) are what the phone logs. The exercise only:
         // when the two disagree on the set number, the watch's set (in its event) wins.
         if let req = snap.active?.doneSet, next.workout?.id == snap.active?.id, req.at > self.lastPhoneDone {
@@ -694,7 +697,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             let end = Date(timeIntervalSince1970: rest.endsAt / 1000)
             if end != self.restEndsAt { self.restAfterTick = nil; self.startRest(until: end, notify: true) }
         } else if let a = snap.active, next.workout?.id == a.id, self.restEndsAt != nil {
-            // MyGym: the phone's rest is gone (skipped there): the watch's ends too. Not a rest
+            // The phone's rest is gone (skipped there): the watch's ends too. Not a rest
             // after a set this watch ticked that the phone has not taken in yet (its snapshot
             // shows that set not done): then the phone simply has not started its rest.
             let heard = self.restAfterTick.map { t in
@@ -766,7 +769,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
                 counting = false
             }
         }
-        // MyGym: RIR first; the numbers stay as they are now.
+        // RIR first; the numbers stay as they are now.
         if !rated, heldFor == nil, asksRir(e, si) {
             lastTick = Date()
             heldNumbers = (weight, recordingSince != nil && reps == 0 ? (repGoal ?? reps) : reps)
@@ -797,14 +800,14 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             tr = recordingSince != nil && reps == 0 ? (repGoal ?? reps) : reps
         }
         let rated = effortKind.flatMap { k in effort.map { Effort.Rating(kind: k, value: $0) } }
-        // The set's speed (MyGym): best, last and loss, for the phone's set and the motion file.
+        // The set's speed: best, last and loss, for the phone's set and the motion file.
         let vel = recordingSince != nil ? SetSpeed.summary(health.motion.status().sizes) : nil
         var (next, event) = SessionCore.tick(state, entry: ei, set: si, side: side, w: tw, r: tr, sec: tsec,
                                              at: now.timeIntervalSince1970 * 1000, id: UUID().uuidString, hr: hr, effort: rated)
         // Sent first, saved second: killed in between, the phone still has the tick (and the next
         // snapshot brings it back here); the other way round the tick would be lost on the phone.
         if let v = vel { event?["vel"] = v }
-        // MyGym: when the set began (Start set, else the end of the rest before it), and whether
+        // When the set began (Start set, else the end of the rest before it), and whether
         // the counted reps were checked, for the real rest and for which counts to trust.
         event?["startedAt"] = ((recordingSince ?? setFrom).timeIntervalSince1970 * 1000).rounded()
         if recordingSince != nil { event?["checked"] = repsChecked }
@@ -820,7 +823,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             meta["auto"] = autoReps
             if let n = setCount { meta["setCount"] = n }
             if let v = vel { meta["vel"] = v }
-            // what the helpers did, and with which settings (MyGym)
+            // what the helpers did, and with which settings
             meta["helpers"] = ["fatigue": state.settings.fatigue ?? 0, "autoEnd": state.settings.autoEnd ?? false, "log": setLog]
             for (k, v) in rawMeta(since: since) { meta[k] = v }
             // The heart rate from the last Done (the rest before this set, at most 10 min) to this
@@ -988,7 +991,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         summary = nil
     }
 
-    /* ---------- workouts deleted in openGym, out of Apple Health ---------- */
+    /* ---------- workouts deleted on the phone, out of Apple Health ---------- */
 
     private static let healthDeletedKey = "healthDeleted"
     private var healthDeleting = false
@@ -999,7 +1002,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         recentWorkouts = Array((recentWorkouts.filter { $0 != wid } + [wid]).suffix(3))
     }
 
-    /// The copies this watch saved of workouts deleted in openGym: taken out once (the ids settled
+    /// The copies this watch saved of workouts deleted on the phone: taken out once (the ids settled
     /// are remembered), and the phone told, so it stops retrying what it could not delete itself.
     private func removeDeletedFromHealth(_ gone: [String]?) {
         guard !isDemo, !healthDeleting else { return }
@@ -1007,7 +1010,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         let todo = SessionCore.healthToDelete(gone: gone, done: done)
         guard !todo.isEmpty else { return }
         healthDeleting = true
-        let recent = Set(recentWorkouts.map { "opengym-w-\($0)" })
+        let recent = Set(recentWorkouts.flatMap { SessionCore.healthSyncIds(workoutId: $0) })
         health.deleteWorkouts(syncIds: todo, keepTrying: recent) { [weak self] settled in
             guard let self = self else { return }
             self.healthDeleting = false
@@ -1244,7 +1247,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         Haptics.discarded()
     }
 
-    /// MyGym: the workout that just ended (here or on the phone), waiting for how hard it was
+    /// The workout that just ended (here or on the phone), waiting for how hard it was
     /// (1-5). The page asking it cannot be skipped.
     @Published private(set) var rateWorkout: String?
 
@@ -1256,11 +1259,11 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         send(event: ["id": UUID().uuidString, "type": "effort", "wid": wid, "effort": level, "at": Date().timeIntervalSince1970 * 1000])
     }
 
-    /// MyGym: the set whose Done here started the running rest (entry, set); nil for a rest the
+    /// The set whose Done here started the running rest (entry, set); nil for a rest the
     /// phone started.
     private var restAfterTick: (Int, Int)?
 
-    /// `tell`: the phone's rest follows (MyGym); not when the phone is the one that ended it.
+    /// `tell`: the phone's rest follows; not when the phone is the one that ended it.
     func skipRest(tell: Bool = true) {
         restAfterTick = nil
         if tell, restEndsAt != nil { sendRest(endsAt: nil) }
@@ -1269,10 +1272,10 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         restTimer?.invalidate()
         restEndsAt = nil
         restStartedAt = nil
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [SessionStore.restNotificationId])
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: SessionStore.restNotificationIds)
     }
 
-    /// MyGym: the watch skipped its rest (nil) or moved its end: the phone's timer follows.
+    /// The watch skipped its rest (nil) or moved its end: the phone's timer follows.
     private func sendRest(endsAt: Date?) {
         guard !isDemo, let wid = workout?.id else { return }
         var ev: [String: Any] = ["id": UUID().uuidString, "type": "rest", "wid": wid, "at": Date().timeIntervalSince1970 * 1000]
@@ -1292,11 +1295,11 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     /// The rest as a timer here (with the app in front: the haptic pattern) and as a notification
     /// for its end (with the app not in front: banner and haptic from the system). A new rest or a
     /// skip takes the old one back.
-    /// MyGym: when the rest ran out by itself, until the next set starts (the page shows how long
+    /// When the rest ran out by itself, until the next set starts (the page shows how long
     /// ago in red). A skipped rest sets none.
     @Published private(set) var restOverSince: Date?
 
-    /// MyGym heart-rate rest (setting): when the rest's heart rate said ready, and its check.
+    /// Heart-rate rest (setting): when the rest's heart rate said ready, and its check.
     @Published private(set) var hrReadyAt: Date?
     private var hrRestTimer: Timer?
     private func watchHRRest() {
@@ -1323,7 +1326,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         restOverSince = nil
         restTimer?.invalidate()
         let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: [SessionStore.restNotificationId])
+        center.removePendingNotificationRequests(withIdentifiers: SessionStore.restNotificationIds)
         guard end > Date() else { restEndsAt = nil; restStartedAt = nil; return }
         restEndsAt = end
         restStartedAt = Date()
@@ -1387,7 +1390,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         completionHandler([.banner, .sound])
     }
 
-    /// MyGym debugging: what this watch heard from the phone and sent to it, sent to the Mac as one
+    /// What this watch heard from the phone and sent to it, sent to the Mac as one
     /// file per workout (`<start>_watchlog_s0.csv`) a few seconds after the last line.
     private var syncLines: [String] = []
     private var syncLogItem: DispatchWorkItem?
@@ -1557,9 +1560,9 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     /* ---------- the demo the CI screenshots show (text only; a synthetic clip at most) ---------- */
 
     /// CI: the screens at an accessibility text size (HexplateWatchApp reads it too).
-    static var demoAX: Bool { ProcessInfo.processInfo.arguments.contains("-OpenGymWatchAX") }
+    static var demoAX: Bool { ProcessInfo.processInfo.arguments.contains("-HexplateWatchAX") }
     /// CI: as in Always On (wrist down), for what it costs to keep the screen up to date.
-    static var demoAOD: Bool { ProcessInfo.processInfo.arguments.contains("-OpenGymWatchAOD") }
+    static var demoAOD: Bool { ProcessInfo.processInfo.arguments.contains("-HexplateWatchAOD") }
 
     /// One screen of the demo workout (demoJSON: every kind of set), as CI photographs it.
     private func startDemo() {
@@ -1581,8 +1584,8 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             default: break
             }
             // CI: the watch in another language than its own (the app's, as the phone sends it).
-            if let lang = SessionStore.argument("-OpenGymWatchLang") { self.state.settings.lang = lang }
-            if let show = SessionStore.argument("-OpenGymWatchShow") {
+            if let lang = SessionStore.argument("-HexplateWatchLang") { self.state.settings.lang = lang }
+            if let show = SessionStore.argument("-HexplateWatchShow") {
                 // "all": every optional thing on, for a look at the fullest screen.
                 if show == "all" { self.state.settings.show = WatchShow(clip: true, hr: true, last: true, elapsed: true, kcal: true, next: true, rest: "ring") }
                 if show == "plain" { self.state.settings.show = WatchShow(rest: "plain") }
@@ -1649,7 +1652,7 @@ enum Haptics {
     }
     static func done() { play([(0, .success)]) }
     static func side() { play([(0, .click)]) }
-    // MyGym: about 1.5 s of buzzing. The watch has no one long vibration for an app, only its
+    // About 1.5 s of buzzing. The watch has no one long vibration for an app, only its
     // fixed taps, so the strongest one is played in a row.
     static func restOver() { play([(0, .notification), (0.4, .notification), (0.8, .notification), (1.2, .notification)]) }
     static func start() { play([(0, .start)]) }

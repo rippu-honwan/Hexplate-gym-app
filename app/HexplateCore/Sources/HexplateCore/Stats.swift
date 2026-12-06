@@ -1,7 +1,7 @@
 import Foundation
 
-/// Training statistics read from the document: one-rep maxes (lib/onerm.js), strength levels
-/// (lib/strength-level.js) and weekly sets per muscle (lib/muscle-targets.js).
+/// Training statistics read from the document: one-rep maxes, strength levels
+/// and weekly sets per muscle.
 ///
 /// ponytail: structural balance (lib/structuralBalance*.js) is not ported yet.
 public enum Stats {
@@ -57,7 +57,7 @@ public enum Stats {
         return total / sum
     }
 
-    /// An estimated one-rep max, or nil past what the formula can tell (onerm.js estimate1RM).
+    /// An estimated one-rep max, or nil past what the formula can tell.
     public static func estimate1RM(_ w: Double, _ r: Double, formula: String = "epley", rir: Double? = nil) -> Double? {
         guard w.isFinite, r.isFinite, w > 0, r >= 1 else { return nil }
         let validRir = rir.map { $0 >= 0 } ?? false
@@ -97,7 +97,7 @@ public enum Stats {
         return o["sec"] == nil && o["min"] == nil
     }
 
-    /// The best estimate per workout, oldest first (onerm.js e1rmSeries).
+    /// The best estimate per workout, oldest first.
     public static func oneRepMaxSeries(_ s: Object, _ exId: String, catalog: ExerciseCatalog) -> [Point] {
         if catalog[exId]?.isAssisted == true { return [] }
         let f = formula(s)
@@ -161,7 +161,7 @@ public enum Stats {
         s["bodyweight"]?.arrayValue?.last?.object?["w"]?.num
     }
 
-    /// The lifts with a standard, best first (strength-level.js strengthLevels).
+    /// The lifts with a standard, best first.
     public static func strengthLevels(_ s: Object, catalog: ExerciseCatalog, year: Int = Calendar.current.component(.year, from: .now)) -> [Level] {
         guard let bw = lastBodyweight(s), bw > 0 else { return [] }
         let female = s["sex"] == .string("female")

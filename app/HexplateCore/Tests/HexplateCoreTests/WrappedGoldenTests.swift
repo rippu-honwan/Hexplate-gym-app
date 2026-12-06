@@ -1,8 +1,8 @@
 import XCTest
 @testable import HexplateCore
 
-/// Holds Wrapped to openGym's "Your year" (lib/wrapped.js, the card list of lib/wrapped-cards.js)
-/// for the same profiles. Golden file from app/scripts/golden.sh.
+/// Holds Wrapped ("Your year") to its golden file (lib/wrapped.js, the card list of lib/wrapped-cards.js)
+/// for the same profiles. Verified against its frozen canonical regression fixture.
 final class WrappedGoldenTests: XCTestCase {
     struct Case: Decodable { let name: String; let state: JSONValue; let year: Int; let now: String }
 
