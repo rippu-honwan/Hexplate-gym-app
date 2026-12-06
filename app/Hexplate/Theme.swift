@@ -1,57 +1,52 @@
 import SwiftUI
 import UIKit
 
-/// Hexplate's quiet-luxury color system: OLED-first Dark Mode, alabaster Light Mode,
-/// WCAG-verified neutral ink hierarchy, and curated desaturated accent swatches.
+/// Hexplate's "Precision Editorial" color system: warm stone paper in Light, matte carbon in Dark,
+/// flat panels framed by hairlines, one accent. `scripts/check_contrast.py` holds every pair to WCAG.
 /// Functional status colors keep one meaning each across iPhone and Apple Watch:
 ///   yellow   a warm-up set
 ///   purple   a personal record
 ///   magenta  a superset
 ///   red      heart rate
+/// `destructive` is not the accent: a control that deletes or discards also carries an icon and a label.
 enum Theme {
-    /// Quiet-luxury surface tokens: SnowUI alabaster in Light, OLED pure black + graphite in Dark.
+    /// Surface tokens: stone paper in Light, matte carbon and graphite in Dark.
     enum Surface {
-        /// Screen backdrop behind bento lists and scroll views (`#F5F5F6` / `#000000`).
-        static let canvas = Theme.adaptive(light: 0xF5F5F6, dark: 0x000000)
-        /// Primary content card / list row fill (`#FFFFFF` / `#161618`).
-        static let card = Theme.adaptive(light: 0xFFFFFF, dark: 0x161618)
-        /// Elevated nested surface (`#FFFFFF` / `#1C1C1E`).
-        static let elevated = Theme.adaptive(light: 0xFFFFFF, dark: 0x1C1C1E)
-        /// Inset row / empty heatmap cell fill (`#F0F1F3` / `#222226`).
-        static let inset = Theme.adaptive(light: 0xF0F1F3, dark: 0x222226)
-        /// Inactive chart bar fill, calibrated to pass WCAG 1.4.11 >= 3:1 against `card` (`#8A8C94` 3.35:1 / `#6C6E77` 3.56:1).
-        static let chartTrack = Theme.adaptive(light: 0x8A8C94, dark: 0x6C6E77)
+        /// Screen backdrop behind lists and scroll views (`#F7F5F0` / `#0A0A0C`).
+        static let canvas = Theme.adaptive(light: 0xF7F5F0, dark: 0x0A0A0C)
+        /// Panel / list row fill (`#FFFDF9` / `#141417`).
+        static let card = Theme.adaptive(light: 0xFFFDF9, dark: 0x141417)
+        /// Elevated nested surface (`#FFFDF9` / `#1C1C21`).
+        static let elevated = Theme.adaptive(light: 0xFFFDF9, dark: 0x1C1C21)
+        /// Inset row / empty heatmap cell fill (`#EFECE4` / `#1C1C21`).
+        static let inset = Theme.adaptive(light: 0xEFECE4, dark: 0x1C1C21)
+        /// Inactive chart bar fill, >= 3:1 against canvas, card and inset (WCAG 1.4.11).
+        static let chartTrack = Theme.adaptive(light: 0x83858D, dark: 0x6C6E77)
         /// High-contrast floating value capsule fill (`#111113` / `#F5F5F7`).
         static let valueCapsule = Theme.adaptive(light: 0x111113, dark: 0xF5F5F7)
         /// Text drawn inside `valueCapsule` (`#FFFFFF` / `#111113`).
         static let valueCapsuleInk = Theme.adaptive(light: 0xFFFFFF, dark: 0x111113)
-        /// Static obsidian graphite base for neutral KPI hero tiles (white text >= 12.1:1 across sheen).
-        static let neutralHero = Theme.rgb(0x1E1F23)
     }
 
-    /// Quiet-luxury typography and hairline ink tokens (all >= 5.0:1 on card/canvas/inset).
+    /// Text and hairline tokens (text >= 4.8:1 on card, canvas and inset).
     enum Ink {
         static let primary = Theme.adaptive(light: 0x111113, dark: 0xF5F5F7)
         static let secondary = Theme.adaptive(light: 0x5A5C63, dark: 0x9A9CA4)
         static let tertiary = Theme.adaptive(light: 0x64666E, dark: 0x8E9099)
-        static let hairline = Theme.adaptiveAlpha(light: 0x000000, lightAlpha: 0.08, dark: 0xFFFFFF, darkAlpha: 0.10)
-        static let cardBorder = Theme.adaptiveAlpha(light: 0x000000, lightAlpha: 0.06, dark: 0xFFFFFF, darkAlpha: 0.07)
-        static let cardBorderHighContrast = Theme.adaptiveAlpha(light: 0x000000, lightAlpha: 0.24, dark: 0xFFFFFF, darkAlpha: 0.22)
+        static let hairline = Theme.adaptiveAlpha(light: 0x000000, lightAlpha: 0.10, dark: 0xFFFFFF, darkAlpha: 0.10)
+        static let cardBorder = hairline
+        static let cardBorderHighContrast = Theme.adaptiveAlpha(light: 0x000000, lightAlpha: 0.26, dark: 0xFFFFFF, darkAlpha: 0.26)
     }
 
-    /// A curated accent swatch with WCAG-verified Light, Dark, and Hero KPI surface shades.
+    /// A curated accent swatch with WCAG-verified Light and Dark shades.
     struct AccentSwatch: Identifiable {
         let id: String
         let name: LocalizedStringResource
         let lightRGB: UInt32
         let darkRGB: UInt32
-        let heroLightRGB: UInt32
-        let heroDarkRGB: UInt32
 
         /// Dynamic Light/Dark accent color.
         var color: Color { Theme.adaptive(light: lightRGB, dark: darkRGB) }
-        /// Dynamic Light/Dark hero tile surface calibrated for white text >= 4.85:1 across sheen.
-        var heroColor: Color { Theme.adaptive(light: heroLightRGB, dark: heroDarkRGB) }
         /// Static Light shade for paper PDFs and Light-mode widget exports.
         var lightColor: Color { Theme.rgb(lightRGB) }
         /// Static Dark shade for Dark-mode widget and Live Activity exports.
@@ -68,34 +63,51 @@ enum Theme {
     static let record = adaptive(light: 0x8E2FC4, dark: 0xBF5AF2)
     static let superset = adaptive(light: 0xC21A9C, dark: 0xFF4FD8)
     static let heart = Color.red
+    /// Deleting, discarding, resetting. Always with an icon and a label, never colour alone.
+    static let destructive = adaptive(light: 0xC81E1E, dark: 0xFF453A)
 
     /// The app's language, picked in Settings -> Units & language: "zh" (Traditional Chinese, the
-    /// default) or "en". Read once at launch; `applyLanguage` makes the bundle follow it next launch.
+    /// default), "en" or "ja". Read once at launch; `applyLanguage` makes the bundle follow it next launch.
     static let languageKey = "language"
-    static let language = UserDefaults.standard.string(forKey: languageKey) == "en" ? "en" : "zh"
+    static let languages = ["zh", "en", "ja"]
+    static let language: String = {
+        let saved = UserDefaults.standard.string(forKey: languageKey) ?? "zh"
+        return languages.contains(saved) ? saved : "zh"
+    }()
+    /// The `.lproj` each language loads (English is the keys themselves, in en.lproj).
+    static let lproj = ["zh": "zh-Hant", "en": "en", "ja": "ja"]
+    /// The language's name in itself, from the system (no literals in code).
+    static func endonym(_ lang: String) -> String {
+        let id = lproj[lang] ?? lang
+        return Locale(identifier: id).localizedString(forIdentifier: id)?.localizedCapitalized ?? lang
+    }
+    /// Joins short lists: the ideographic comma in Chinese and Japanese, ", " in English.
+    static let listSeparator = language == "en" ? ", " : "\u{3001}"
     /// SwiftUI looks every Text up by it, and dates and numbers follow it.
-    static let locale = Locale(identifier: language == "en" ? "en_HK" : "zh_Hant_HK")
+    static let locale = Locale(identifier: ["zh": "zh_Hant_HK", "en": "en_HK", "ja": "ja_JP"][language] ?? "zh_Hant_HK")
 
     /// The accent (Settings -> Look & Home), per phone and read at launch like the language.
     /// Keeps existing IDs (`teal`..`lime`) for backward compatibility with saved preferences.
     static let accentKey = "accentColor"
     static let accents: [AccentSwatch] = [
-        AccentSwatch(id: "teal", name: "Teal", lightRGB: 0x1B6B75, darkRGB: 0x5BBAC6, heroLightRGB: 0x1B6B75, heroDarkRGB: 0x265E66),
-        AccentSwatch(id: "sky", name: "Blue", lightRGB: 0x2C5E9E, darkRGB: 0x6FA6EA, heroLightRGB: 0x2C5E9E, heroDarkRGB: 0x284E80),
-        AccentSwatch(id: "violet", name: "Purple", lightRGB: 0x6E4B9E, darkRGB: 0xB292E0, heroLightRGB: 0x6E4B9E, heroDarkRGB: 0x553B7D),
-        AccentSwatch(id: "pink", name: "Pink", lightRGB: 0xA83B57, darkRGB: 0xE68098, heroLightRGB: 0xA83B57, heroDarkRGB: 0x852F46),
-        AccentSwatch(id: "red", name: "Red", lightRGB: 0xB53632, darkRGB: 0xE87670, heroLightRGB: 0xB53632, heroDarkRGB: 0x8C2C29),
-        AccentSwatch(id: "orange", name: "Orange", lightRGB: 0x9E5216, darkRGB: 0xE09A5E, heroLightRGB: 0x9E5216, heroDarkRGB: 0x7D4214),
-        AccentSwatch(id: "gold", name: "Yellow", lightRGB: 0x7A5F12, darkRGB: 0xD4B65E, heroLightRGB: 0x7A5F12, heroDarkRGB: 0x665010),
-        AccentSwatch(id: "lime", name: "Green", lightRGB: 0x286E47, darkRGB: 0x6EC492, heroLightRGB: 0x286E47, heroDarkRGB: 0x235C3C),
+        AccentSwatch(id: "teal", name: "Teal", lightRGB: 0x1B6B75, darkRGB: 0x5BBAC6),
+        AccentSwatch(id: "sky", name: "Blue", lightRGB: 0x2C5E9E, darkRGB: 0x6FA6EA),
+        AccentSwatch(id: "violet", name: "Purple", lightRGB: 0x6E4B9E, darkRGB: 0xB292E0),
+        AccentSwatch(id: "pink", name: "Pink", lightRGB: 0xA83B57, darkRGB: 0xE68098),
+        AccentSwatch(id: "red", name: "Red", lightRGB: 0xAE332F, darkRGB: 0xE87670),
+        AccentSwatch(id: "orange", name: "Orange", lightRGB: 0xA84110, darkRGB: 0xF08C4B),
+        AccentSwatch(id: "gold", name: "Yellow", lightRGB: 0x775C11, darkRGB: 0xD4B65E),
+        AccentSwatch(id: "lime", name: "Green", lightRGB: 0x286E47, darkRGB: 0x6EC492),
     ]
-    static let accentId = UserDefaults.standard.string(forKey: accentKey) ?? "teal"
-    static let activeSwatch: AccentSwatch = accents.first { $0.id == accentId } ?? accents[0]
+    /// Burnt copper, for a phone that never picked an accent; a saved pick stays.
+    static let defaultAccentId = "orange"
+    static let accentId = UserDefaults.standard.string(forKey: accentKey) ?? defaultAccentId
+    static let activeSwatch: AccentSwatch = accents.first { $0.id == accentId }
+        ?? accents.first { $0.id == defaultAccentId }!
 
-    /// Dynamic Light/Dark accent color; default `"teal"` resolves through `AccentColor.colorset`.
-    static let accent: Color = activeSwatch.id == "teal" ? .accentColor : activeSwatch.color
-    /// Dynamic Light/Dark hero KPI tile fill for `.accent` sheen cards (white ink >= 4.85:1).
-    static let heroAccent: Color = activeSwatch.heroColor
+    /// Dynamic Light/Dark accent color; the default resolves through `AccentColor.colorset`,
+    /// which holds the same two values.
+    static let accent: Color = activeSwatch.id == defaultAccentId ? .accentColor : activeSwatch.color
     /// Static Light-mode accent for white-paper PDF exports regardless of current app Dark Mode.
     static let paperAccent: Color = activeSwatch.lightColor
 
@@ -107,9 +119,9 @@ enum Theme {
         String(format: "#%06X", v & 0xFFFFFF)
     }
 
-    /// The bundle picks zh-Hant.lproj or en.lproj (the English keys) from this, whatever the device's language.
+    /// The bundle picks the language's .lproj from this, whatever the device's language.
     static func applyLanguage(_ lang: String) {
-        UserDefaults.standard.set([lang == "en" ? "en" : "zh-Hant"], forKey: "AppleLanguages")
+        UserDefaults.standard.set([lproj[lang] ?? "zh-Hant"], forKey: "AppleLanguages")
     }
 
     static func adaptive(light: UInt32, dark: UInt32) -> Color {

@@ -19,7 +19,7 @@ export function Panel({ title, description, action, children, className }: {
   title: string; description?: string; action?: ReactNode; children: ReactNode; className?: string
 }) {
   return (
-    <Card className={cn('gap-4 rounded-2xl px-5 py-5 shadow-none', className)}>
+    <Card className={cn('gap-4 rounded-xl px-5 py-5 shadow-none', className)}>
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
           <h2 className="text-[15px] font-semibold">{title}</h2>

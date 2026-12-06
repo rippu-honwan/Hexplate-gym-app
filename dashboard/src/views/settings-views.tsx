@@ -26,74 +26,26 @@ export function SettingsGeneralView({
   serverReachable,
   sampleMode,
   previewOnly,
-  serverLang,
   onSetSampleMode,
-  onLangChanged,
+  onSelectLang,
+  langBusy,
 }: {
   dark: boolean
   onSetDark: (next: boolean) => void
   serverReachable: boolean
   sampleMode: boolean
   previewOnly: boolean
-  serverLang?: LangCode
   onSetSampleMode: (next: boolean) => void
-  onLangChanged: (lang: LangCode, strings: Record<string, string>) => Promise<void>
+  onSelectLang: (code: LangCode) => void
+  langBusy: boolean
 }) {
-  const { lang, hasZhStrings, languages, t, setLocalLang } = useI18n()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const selectLang = async (code: LangCode) => {
-    const canPersist = serverReachable && !previewOnly
-    const alreadySynced = code === lang && (code !== 'zh' || hasZhStrings) && (!canPersist || serverLang === code)
-    if (alreadySynced) return
-    setError(null)
-    if (canPersist) {
-      setBusy(true)
-      try {
-        const res = await api.setLang(code)
-        await onLangChanged(res.lang, res.strings)
-      } catch (e) {
-        setError((e as Error).message)
-      } finally {
-        setBusy(false)
-      }
-      return
-    }
-    if (code === 'en') {
-      setLocalLang('en')
-      return
-    }
-    if (hasZhStrings) {
-      setLocalLang('zh')
-      return
-    }
-    if (!serverReachable) {
-      setError(t('Switch to Local Server or connect to the server to load Traditional Chinese.'))
-      return
-    }
-    setBusy(true)
-    try {
-      const res = await api.i18n('zh')
-      if (Object.keys(res.strings).length > 0) {
-        setLocalLang('zh', res.strings)
-      } else {
-        setError(t('Switch to Local Server or connect to the server to load Traditional Chinese.'))
-      }
-    } catch (e) {
-      setError((e as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
+  const { lang, hasStrings, languages, t } = useI18n()
 
   return (
     <div className="flex flex-col gap-5">
-      {error && <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-[13px] text-destructive">{error}</div>}
-
       <Panel
         title={t('Interface Language')}
-        description={t('Choose English or Traditional Chinese for the web dashboard. Synced with your server setting.')}
+        description={t("Choose the web dashboard's language. Synced with your server setting.")}
       >
         <div className="flex flex-col gap-2.5">
           <div className="flex flex-wrap gap-2">
@@ -102,8 +54,8 @@ export function SettingsGeneralView({
                 key={opt.code}
                 size="sm"
                 variant={lang === opt.code ? 'default' : 'outline'}
-                disabled={busy}
-                onClick={() => void selectLang(opt.code)}
+                disabled={langBusy}
+                onClick={() => onSelectLang(opt.code)}
               >
                 {opt.label}
               </Button>
@@ -114,9 +66,9 @@ export function SettingsGeneralView({
               {t('Preview language only — switch to Local Server to save on server.')}
             </p>
           )}
-          {lang === 'zh' && !hasZhStrings && (
+          {!hasStrings && (
             <p className="text-[12px] text-muted-foreground">
-              {t('Switch to Local Server or connect to the server to load Traditional Chinese.')}
+              {t('Switch to Local Server or connect to the server to load this language.')}
             </p>
           )}
         </div>
@@ -451,8 +403,7 @@ export function SettingsBackupView({
   readOnly: boolean
   onRefresh: () => Promise<void>
 }) {
-  const { lang, t } = useI18n()
-  const locale = lang === 'zh' ? 'zh-Hant' : 'en-US'
+  const { locale, t } = useI18n()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)

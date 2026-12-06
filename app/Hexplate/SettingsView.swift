@@ -15,7 +15,7 @@ extension AppModel {
             try text.write(to: url, atomically: true, encoding: .utf8)
             return url
         } catch {
-            errorMessage = "The CSV could not be written. \(error.localizedDescription)"
+            errorMessage = String(localized: "The CSV could not be written. \(error.localizedDescription)")
             return nil
         }
     }
@@ -35,43 +35,58 @@ struct SettingsView: View {
 
     @State private var choosingPlan = false
 
-    /// The root is a short list of pages, grouped the way openGym's Settings groups them (Modules;
-    /// Workout, Timer alerts, Reminders; Plan, Units, Equipment; Look; Health, Data, Server).
+    /// The root is a short list of pages, grouped into five domains.
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     NavigationLink { ModulesPage() } label: {
-                        row("Modules", "square.grid.2x2.fill", .blue, value: "\(Modules.ids.filter { Modules.isOn(model.root, $0) }.count) / \(Modules.ids.count)")
+                        row("Modules", "square.grid.2x2.fill", value: "\(Modules.ids.filter { Modules.isOn(model.root, $0) }.count) / \(Modules.ids.count)")
                     }
+                    page("Units & language", "globe", value: Theme.endonym(language)) { units }
+                    NavigationLink { LookPage() } label: { row("Look & Home", "paintpalette.fill", value: themeName) }
+                } header: {
+                    Text("General & Language").editorialHeader()
                 }
+                .bentoRowSurface()
                 Section {
-                    page("Workout", "figure.strengthtraining.traditional", Theme.accent) { workout }
-                    NavigationLink { AlertsPage() } label: { row("Timer alerts", "speaker.wave.2.fill", .orange) }
-                    page("Reminders", "bell.fill", .red) { reminders }
+                    page("Workout", "figure.strengthtraining.traditional") { workout }
+                    NavigationLink { AlertsPage() } label: { row("Timer alerts", "speaker.wave.2.fill") }
+                    page("Reminders", "bell.fill") { reminders }
+                    page("Plan & schedule", "calendar") { plan }
+                    NavigationLink { EquipmentPage() } label: { row("Equipment", "scalemass.fill") }
+                } header: {
+                    Text("Training & Equipment").editorialHeader()
                 }
+                .bentoRowSurface()
                 Section {
-                    page("Plan & schedule", "calendar", .orange) { plan }
-                    page("Units & language", "globe", .blue, value: language == "en" ? "English" : "中文") { units }
-                    NavigationLink { EquipmentPage() } label: { row("Equipment", "scalemass.fill", .indigo) }
+                    page("Server", "server.rack", value: String(localized: ServerSync.shared.paired ? "Connected" : "Off")) { ServerSection() }
+                } header: {
+                    Text("AI Coach & Sync").editorialHeader()
                 }
-                Section {
-                    NavigationLink { LookPage() } label: { row("Look & Home", "paintpalette.fill", .purple, value: themeName) }
-                }
+                .bentoRowSurface()
                 Section {
                     if Modules.isOn(model.root, "health") {
-                        page("Apple Health", "heart.fill", .pink, value: String(localized: health ? "On" : "Off")) { healthPage }
+                        page("Apple Health", "heart.fill", value: String(localized: health ? "On" : "Off")) { healthPage }
                     }
                     NavigationLink { WatchSettingsPage() } label: {
-                        row("Apple Watch", "applewatch", .teal, value: watchSummary)
+                        row("Apple Watch", "applewatch", value: watchSummary)
                     }
-                    page("Data & backup", "folder.fill", .blue) { data }
-                    page("Server", "server.rack", .gray, value: String(localized: ServerSync.shared.paired ? "Connected" : "Off")) { ServerSection() }
+                } header: {
+                    Text("Health & Devices").editorialHeader()
+                }
+                .bentoRowSurface()
+                Section {
+                    page("Data & backup", "folder.fill") { data }
+                } header: {
+                    Text("Data & Export").editorialHeader()
                 } footer: {
                     Text(verbatim: "Hexplate \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
                         .frame(maxWidth: .infinity).padding(.top, 12)
                 }
+                .bentoRowSurface()
             }
+            .bentoListCanvas()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() }.fontWeight(.semibold) }
@@ -174,17 +189,16 @@ struct SettingsView: View {
         Section {
             // ponytail: read at launch (Theme.language), so a switch shows after Hexplate is opened again.
             Picker("Language", selection: $language) {
-                Text(verbatim: "中文").tag("zh")
-                Text(verbatim: "English").tag("en")
+                ForEach(Theme.languages, id: \.self) { Text(verbatim: Theme.endonym($0)).tag($0) }
             }
             .onChange(of: language) { Theme.applyLanguage(language) }
-            if language == "zh" {
-                Toggle(isOn: Binding(get: { model.root["enParens"]?.object?["zh-TW"] != .bool(false) }, set: { v in setNameChoice("enParens", v) })) {
+            if let pack = ExerciseNames.packKey[language] {
+                Toggle(isOn: Binding(get: { model.root["enParens"]?.object?[pack] != .bool(false) }, set: { v in setNameChoice("enParens", v) })) {
                     Text("English exercise names")
                     Text("Show the English name in parentheses next to the translated one.")
                 }
-                .disabled(model.root["enOnly"]?.object?["zh-TW"] == .bool(true))
-                Toggle(isOn: Binding(get: { model.root["enOnly"]?.object?["zh-TW"] == .bool(true) }, set: { v in setNameChoice("enOnly", v) })) {
+                .disabled(model.root["enOnly"]?.object?[pack] == .bool(true))
+                Toggle(isOn: Binding(get: { model.root["enOnly"]?.object?[pack] == .bool(true) }, set: { v in setNameChoice("enOnly", v) })) {
                     Text("English names only")
                     Text("Replace the translated names with the original English ones.")
                 }
@@ -221,11 +235,12 @@ struct SettingsView: View {
         }
     }
 
-    /// `enParens` / `enOnly` are kept per language, as openGym keeps them; Hexplate's is "zh-TW".
+    /// `enParens` / `enOnly` are kept per pack key ("zh-TW" or "ja") of the language being picked.
     private func setNameChoice(_ key: String, _ on: Bool) {
+        guard let pack = ExerciseNames.packKey[language] else { return }
         model.change { s in
             var m = s[key]?.object ?? [:]
-            m["zh-TW"] = .bool(on)
+            m[pack] = .bool(on)
             s[key] = .object(m)
             ExerciseNames.style = ExerciseNames.style(language: Theme.language, profile: s)
         }
@@ -277,13 +292,13 @@ struct SettingsView: View {
             NavigationLink("Export as spreadsheet (CSV)") { CSVExportView() }
             Button("Import backup", systemImage: "square.and.arrow.down") { importing = true }
         } footer: {
-            Text("JSON is the Hexplate format (openGym-compatible) and holds everything. A copy is also kept automatically once a day (the last seven days).")
+            Text("JSON is the Hexplate format and holds everything. A copy is also kept automatically once a day (the last seven days).")
         }
     }
 
     // MARK: Rows
 
-    private func row(_ title: LocalizedStringKey, _ icon: String, _ tint: Color, value: String? = nil) -> some View {
+    private func row(_ title: LocalizedStringKey, _ icon: String, value: String? = nil) -> some View {
         LabeledContent {
             if let value { Text(value) }
         } label: {
@@ -292,14 +307,14 @@ struct SettingsView: View {
             } icon: {
                 Image(systemName: icon)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.accent)
                     .frame(width: 29, height: 29)
-                    .background(tint, in: RoundedRectangle(cornerRadius: 7))
+                    .background(Theme.Surface.inset, in: RoundedRectangle(cornerRadius: 7))
             }
         }
     }
 
-    private func page<Content: View>(_ title: LocalizedStringKey, _ icon: String, _ tint: Color, value: String? = nil,
+    private func page<Content: View>(_ title: LocalizedStringKey, _ icon: String, value: String? = nil,
                                      @ViewBuilder _ content: @escaping () -> Content) -> some View {
         NavigationLink {
             Form { content() }
@@ -307,7 +322,7 @@ struct SettingsView: View {
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
         } label: {
-            row(title, icon, tint, value: value)
+            row(title, icon, value: value)
         }
     }
 
@@ -387,7 +402,7 @@ struct HealthNutritionSourcesPage: View {
     }
 }
 
-/// "Export as spreadsheet (CSV)" (openGym CsvExportSheet): a stretch of days, then the workouts
+/// "Export as spreadsheet (CSV)": a stretch of days, then the workouts
 /// (one row per set) or body weight and measurements (one row per day) as a file to share.
 private struct CSVExportView: View {
     @Environment(AppModel.self) private var model
@@ -443,7 +458,7 @@ private struct CSVExportView: View {
 }
 
 /// The workout-day reminder and the missed-workout nudge (ReminderSync), kept in the synced profile
-/// as openGym keeps them: `reminder = {on, time, tz, nudge, tone}`.
+/// as `reminder = {on, time, tz, nudge, tone}`.
 struct ReminderSection: View {
     @Environment(AppModel.self) private var model
 
@@ -499,7 +514,7 @@ struct ReminderSection: View {
     }
 }
 
-/// MyGym: the paired openGym server (ServerSync).
+/// The paired Hexplate server (ServerSync).
 struct ServerSection: View {
     @Environment(AppModel.self) private var model
     @State private var address = ""

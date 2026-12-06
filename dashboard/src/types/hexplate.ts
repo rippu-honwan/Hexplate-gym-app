@@ -1,3 +1,4 @@
+import type { LangCode } from '../lib/locale.ts'
 // Data shapes for the full-parity Hexplate web dashboard, aligned with:
 // - server/hexserver/analytics_api.py
 // - server/hexserver/coach_web.py
@@ -551,8 +552,8 @@ export interface BootstrapData {
   rev: number
   wid: string | null
   syncedAt: number | null
-  lang: 'en' | 'zh'
-  languages: { code: 'en' | 'zh'; label: string }[]
+  lang: LangCode
+  languages: { code: LangCode; label: string }[]
   strings: Record<string, string>
   unit: string
   ai: AiConfigMasked

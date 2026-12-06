@@ -5,13 +5,11 @@ import WidgetKit
 
 /*
  * What the Home Screen and Lock Screen widgets and the workout's Live Activity look like.
- * Compiled into the widget extension, which shows them (OpenGymWidgets), and into the app, which
- * only draws them into pictures for CI when started with -OpenGymWidgetPreview
- * (WidgetPreview.swift). Text and SF Symbols only: no exercise animations or pictures (Gym visual
- * licence). The words come from the page in the app's language (lib/widgets.js).
+ * Compiled into the widget extension (HexplateWidgets) and into the app. Text and SF Symbols only: no exercise animations or pictures (Gym visual
+ * licence). The words come from the app, in its language.
  */
 
-// MARK: - the snapshot (lib/widgets.js buildWidgetSnapshot)
+// MARK: - the snapshot
 
 @available(iOS 17.0, *)
 struct WidgetSnapshot: Codable {
@@ -49,12 +47,12 @@ struct WidgetSnapshot: Codable {
         var noWeighIn: String?
         var startNow: String?
     }
-    // v 2: one block per thing the configurable widget can show (lib/widgets.js).
+    // v 2: one block per thing the configurable widget can show.
     struct StreakInfo: Codable { var current: Int; var best: Int; var freezes: Int; var weekDone: Bool?; var next: Int?; var line: String?; var bestLine: String? }
     struct Weight: Codable { var current: Double; var goal: Double?; var toGo: Double?; var unit: String?; var trend: [Double]?; var currentText: String?; var goalText: String?; var line: String? }
     struct Records: Codable { var month: Int; var monthLine: String?; var last: PR? }
     struct Volume: Codable { var now: Double; var prev: Double; var unit: String?; var pct: Int?; var nowText: String?; var prevText: String?; var line: String? }
-    // The monthly challenges (lib/widgets.js challengesOfWidget): how many of the month's are done.
+    // The monthly challenges: how many of the month's are done.
     struct ChallengeItem: Codable { var id: String; var title: String?; var count: String?; var pct: Int?; var done: Bool? }
     struct Challenges: Codable { var month: String?; var done: Int; var total: Int; var items: [ChallengeItem]?; var line: String?; var next: String? }
 
@@ -64,6 +62,8 @@ struct WidgetSnapshot: Codable {
     var weekUntil: String?
     var accent: String?
     var accentDark: String?
+    /// The app's language (an .lproj name), so the widget follows it, not the device's.
+    var lang: String?
     var ink: String?
     var days: [Day]
     var week: Week?
@@ -96,6 +96,7 @@ struct WidgetModel {
     }
 
     var iso: String { WidgetModel.isoDay(date) }
+    var locale: Locale { snap?.lang.map { Locale(identifier: $0) } ?? .current }
     var labels: WidgetSnapshot.Labels { snap?.labels ?? WidgetSnapshot.Labels() }
     var day: WidgetSnapshot.Day? { snap?.days.first { $0.iso == iso } }
     var next: WidgetSnapshot.Day? { snap?.days.first { $0.iso > iso && $0.name != nil } }
@@ -109,7 +110,7 @@ struct WidgetModel {
     var weekPlanned: Int { snap?.week?.planned ?? 0 }
     var streak: Int { snap?.streak ?? 0 }
 
-    /// Curated Light or Dark accent from the phone's selected swatch (falls back to Glacier Teal).
+    /// Curated Light or Dark accent from the phone's selected swatch (falls back to Burnt Copper).
     func accent(for scheme: ColorScheme) -> Color {
         if scheme == .dark {
             return Color(hex: snap?.accentDark) ?? Color(hex: snap?.accent) ?? WidgetPalette.defaultDarkAccent
@@ -123,16 +124,18 @@ struct WidgetModel {
     }
 }
 
-/// Quiet-luxury color tokens for Home Screen, Lock Screen, and StandBy widgets,
-/// mirroring the iPhone app's alabaster Light and OLED graphite Dark palette.
+/// Color tokens for Home Screen, Lock Screen, and StandBy widgets, mirroring the iPhone app's
+/// stone paper in Light and matte carbon in Dark (Theme.Surface and Theme.Ink).
 @available(iOS 17.0, *)
 enum WidgetPalette {
-    static let card = adaptive(light: 0xFFFFFF, dark: 0x161618)
+    static let card = adaptive(light: 0xFFFDF9, dark: 0x141417)
+    /// Behind the Live Activity on the Lock Screen.
+    static let carbon = Color(red: 0x0A / 255, green: 0x0A / 255, blue: 0x0C / 255)
     static let track = adaptiveAlpha(light: 0x000000, lightAlpha: 0.09, dark: 0xFFFFFF, darkAlpha: 0.14)
-    static let divider = adaptiveAlpha(light: 0x000000, lightAlpha: 0.08, dark: 0xFFFFFF, darkAlpha: 0.10)
+    static let divider = adaptiveAlpha(light: 0x000000, lightAlpha: 0.10, dark: 0xFFFFFF, darkAlpha: 0.10)
     static let record = adaptive(light: 0x8E2FC4, dark: 0xBF5AF2)
-    static let defaultLightAccent = Color(red: 0x1B / 255, green: 0x6B / 255, blue: 0x75 / 255)
-    static let defaultDarkAccent = Color(red: 0x5B / 255, green: 0xBA / 255, blue: 0xC6 / 255)
+    static let defaultLightAccent = Color(red: 0xA8 / 255, green: 0x41 / 255, blue: 0x10 / 255)
+    static let defaultDarkAccent = Color(red: 0xF0 / 255, green: 0x8C / 255, blue: 0x4B / 255)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
         adaptiveAlpha(light: light, lightAlpha: 1, dark: dark, darkAlpha: 1)
@@ -163,7 +166,7 @@ extension Color {
 
 // MARK: - pieces
 
-/// A slim bar in the accent (drawn by SwiftUI itself, so it also renders into CI's pictures).
+/// A thin square-ended rail in the accent (drawn by SwiftUI itself, so it also renders into CI's pictures).
 @available(iOS 17.0, *)
 struct ProgressBar: View {
     let value: Double
@@ -173,16 +176,16 @@ struct ProgressBar: View {
         let clamped = min(1, max(0, value))
         GeometryReader { g in
             ZStack(alignment: .leading) {
-                Capsule().fill(WidgetPalette.track)
+                Rectangle().fill(WidgetPalette.track)
                 if clamped > 0 {
-                    Capsule()
+                    Rectangle()
                         .fill(accent)
                         .frame(width: max(5, g.size.width * clamped))
                         .widgetAccentable()
                 }
             }
         }
-        .frame(height: 5)
+        .frame(height: 3)
     }
 }
 
@@ -195,19 +198,27 @@ struct WeekRing: View {
 
     var body: some View {
         let frac = planned > 0 ? min(1, Double(done) / Double(planned)) : (done > 0 ? 1 : 0)
-        let strokeWidth = max(4, size / 8)
+        let strokeWidth = max(3, size / 11)
         ZStack {
             Circle().stroke(WidgetPalette.track, lineWidth: strokeWidth)
             Circle().trim(from: 0, to: frac)
-                .stroke(accent, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round))
+                .stroke(accent, lineWidth: strokeWidth)
                 .rotationEffect(.degrees(-90))
                 .widgetAccentable()
             Text(planned > 0 ? "\(done)/\(planned)" : "\(done)")
-                .font(.system(size: size / 4, weight: .semibold, design: .rounded))
+                .font(.system(size: size / 4, weight: .semibold))
                 .monospacedDigit()
                 .minimumScaleFactor(0.6)
         }
         .frame(width: size, height: size)
+    }
+}
+
+/// A hairline between a block's heading and what it says.
+@available(iOS 17.0, *)
+struct HairRule: View {
+    var body: some View {
+        Rectangle().fill(WidgetPalette.divider).frame(height: 0.5)
     }
 }
 
@@ -217,18 +228,21 @@ struct TodayHeader: View {
     let model: WidgetModel
 
     var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "dumbbell.fill")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(model.accent(for: scheme))
-                .widgetAccentable()
-            Text((model.active != nil ? model.labels.running : model.labels.today) ?? "Today")
-                .font(.caption2.weight(.semibold))
-                .textCase(.uppercase)
-                .kerning(0.4)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 0)
+        VStack(spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: "dumbbell.fill")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(model.accent(for: scheme))
+                    .widgetAccentable()
+                Text((model.active != nil ? model.labels.running : model.labels.today) ?? "Today")
+                    .font(.caption2.weight(.semibold))
+                    .textCase(.uppercase)
+                    .kerning(0.4)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            HairRule()
         }
     }
 }
@@ -245,12 +259,12 @@ struct TodayBlock: View {
         VStack(alignment: .leading, spacing: 4) {
             if let a = model.active {
                 Text(a.name ?? "")
-                    .font(.system(big ? .title2 : .headline, design: .rounded).weight(.semibold))
+                    .font(.system(big ? .title2 : .headline).weight(.semibold))
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
                 if let start = a.start {
                     Text(Date(timeIntervalSince1970: start / 1000), style: .timer)
-                        .font(.system(.title3, design: .rounded).weight(.semibold))
+                        .font(.system(.title3).weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(accent)
                         .widgetAccentable()
@@ -258,7 +272,7 @@ struct TodayBlock: View {
                 ProgressBar(value: Double(a.done) / Double(max(1, a.total)), accent: accent)
             } else if let d = model.day, let name = d.name {
                 Text(name)
-                    .font(.system(big ? .title2 : .title3, design: .rounded).weight(.semibold))
+                    .font(.system(big ? .title2 : .title3).weight(.semibold))
                     .lineLimit(2)
                     .minimumScaleFactor(0.75)
                 if d.done == true {
@@ -273,7 +287,7 @@ struct TodayBlock: View {
                 }
             } else {
                 Text(model.labels.restDay ?? "Rest day")
-                    .font(.system(big ? .title2 : .title3, design: .rounded).weight(.semibold))
+                    .font(.system(big ? .title2 : .title3).weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                 if let n = model.next {
@@ -297,7 +311,7 @@ struct StreakLine: View {
         Label {
             Text(model.labels.streak ?? "\(model.streak)").lineLimit(1).minimumScaleFactor(0.7)
         } icon: {
-            Image(systemName: "flame.fill").foregroundStyle(.orange)
+            Image(systemName: "flame.fill").foregroundStyle(.orange).widgetAccentable()
         }
         .font(.caption.weight(.semibold))
     }
@@ -397,9 +411,7 @@ struct LargeWidgetView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Rectangle()
-                    .fill(WidgetPalette.divider)
-                    .frame(height: 0.5)
+                HairRule()
                 HStack(alignment: .center) {
                     StreakLine(model: model)
                     Spacer(minLength: 8)
@@ -411,7 +423,7 @@ struct LargeWidgetView: View {
                                     .font(.caption.weight(.semibold)).lineLimit(1)
                             }
                         } icon: {
-                            Image(systemName: "trophy.fill").foregroundStyle(WidgetPalette.record)
+                            Image(systemName: "trophy.fill").foregroundStyle(WidgetPalette.record).widgetAccentable()
                         }
                     }
                 }
@@ -431,7 +443,7 @@ struct StreakCircleView: View {
             VStack(spacing: -1) {
                 Image(systemName: "flame.fill").font(.system(size: 13, weight: .semibold)).widgetAccentable()
                 Text("\(model.streak)")
-                    .font(.system(size: 22, weight: .semibold, design: .rounded))
+                    .font(.system(size: 22, weight: .semibold))
                     .monospacedDigit()
                     .minimumScaleFactor(0.5)
             }
@@ -487,7 +499,7 @@ enum GymWidgetKind: String, CaseIterable, Codable {
     case streak, weight, week, next, records, volume, challenges
 }
 
-/// The links a tap opens (lib/widget-links.js reads them; Android builds the same ones).
+/// The links a tap opens (WidgetSync.open reads them).
 enum GymLink {
     static let home = URL(string: "hexplate://home")!
     static let stats = URL(string: "hexplate://stats")!
@@ -618,6 +630,7 @@ struct FreezeFlakes: View {
             }
             .font(.caption.weight(.bold))
             .foregroundStyle(.cyan)
+            .widgetAccentable()
         }
     }
 }
@@ -645,10 +658,11 @@ struct KindBlock: View {
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
+            HairRule().padding(.top, 2)
             Spacer(minLength: 2)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(c.value)
-                    .font(c.kind == .next ? .system(.title3, design: .rounded).weight(.semibold) : .system(size: 32, weight: .semibold, design: .rounded))
+                    .font(c.kind == .next ? .system(.title3).weight(.semibold) : .system(size: 32, weight: .semibold))
                     .monospacedDigit()
                     .lineLimit(c.kind == .next ? 2 : 1)
                     .minimumScaleFactor(0.5)
@@ -712,7 +726,7 @@ struct KindCircleView: View {
             VStack(spacing: -1) {
                 Image(systemName: c.symbol).font(.system(size: 12, weight: .semibold)).widgetAccentable()
                 Text(c.short)
-                    .font(.system(size: 19, weight: .semibold, design: .rounded))
+                    .font(.system(size: 19, weight: .semibold))
                     .monospacedDigit()
                     .minimumScaleFactor(0.4)
                     .lineLimit(1)
@@ -731,7 +745,7 @@ struct KindRectView: View {
             Label(c.title, systemImage: c.symbol).font(.caption.weight(.semibold)).widgetAccentable().lineLimit(1)
             HStack(spacing: 4) {
                 Text(c.value).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-                if c.freezes > 0 { Image(systemName: "snowflake").font(.caption2) }
+                if c.freezes > 0 { Image(systemName: "snowflake").font(.caption2).widgetAccentable() }
             }
             if !c.caption.isEmpty { Text(c.caption).font(.caption).lineLimit(1) }
         }

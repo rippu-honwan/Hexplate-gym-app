@@ -2,7 +2,7 @@ import HexplateCore
 import SwiftUI
 
 /// The body map: a front or back figure whose muscles are shaded by how much they are worked.
-/// Outlines from MuscleMap by Melih Colpan (MIT), as the Capacitor app uses them (see NOTICE.md).
+/// Outlines from MuscleMap by Melih Colpan (MIT, see NOTICE.md).
 struct BodyMap: View {
     enum Side: String { case front, back }
 

@@ -28,7 +28,7 @@ struct HistoryListView: View {
             Button("Delete", role: .destructive) { model.deleteWorkout(id: item.id) }
             Button("Cancel", role: .cancel) {}
         } message: { item in
-            Text("\(item.workout.name ?? "This workout") is removed from your history for good.")
+            Text("\(item.workout.name ?? String(localized: "This workout")) is removed from your history for good.")
         }
     }
 }
@@ -90,7 +90,7 @@ struct WorkoutRow: View {
             .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.workout.name ?? "Workout")
+                Text(item.workout.name ?? String(localized: "Workout"))
                     .font(.headline)
                     .foregroundStyle(Theme.Ink.primary)
                 // One line at ordinary sizes; a line each once the text is too large to share one.
@@ -112,7 +112,7 @@ struct WorkoutRow: View {
     }
 
     private var spoken: String {
-        var parts = [item.workout.name ?? "Workout", item.dateSpoken] + item.metrics
+        var parts = [item.workout.name ?? String(localized: "Workout"), item.dateSpoken] + item.metrics
         if item.workout.recordCount > 0 { parts.append(RecordBadge.spoken(item.workout.recordCount)) }
         return parts.joined(separator: ", ")
     }
@@ -138,7 +138,7 @@ struct RecordBadge: View {
             .accessibilityLabel(Self.spoken(count))
     }
 
-    static func spoken(_ n: Int) -> String { n == 1 ? "1 personal record" : "\(n) personal records" }
+    static func spoken(_ n: Int) -> String { n == 1 ? String(localized: "1 personal record") : String(localized: "\(n) personal records") }
 }
 
 /// A workout's id pushed on a navigation stack opens its detail.
@@ -160,7 +160,7 @@ private struct WorkoutDestination: ViewModifier {
     }
 }
 
-/// When, how long and which routine for a workout logged after the fact (sheets.jsx LogPastWorkout).
+/// When, how long and which routine for a workout logged after the fact.
 /// A day that already has a workout asks whether to replace it or add a second one.
 struct LogPastWorkoutSheet: View {
     @Environment(AppModel.self) private var model
@@ -186,7 +186,7 @@ struct LogPastWorkoutSheet: View {
                 Picker("Routine", selection: $routineId) {
                     Text("Freestyle").tag("")
                     ForEach(routines.indices, id: \.self) { i in
-                        Text(routines[i]["name"]?.stringValue ?? "Routine").tag(routines[i]["id"]?.stringValue ?? "")
+                        Text(routines[i]["name"]?.stringValue ?? String(localized: "Routine")).tag(routines[i]["id"]?.stringValue ?? "")
                     }
                 }
             }
@@ -217,7 +217,7 @@ struct LogPastWorkoutSheet: View {
     }
     private var choosing: Binding<Bool> { Binding(get: { !sameDay.isEmpty }, set: { if !$0 { sameDay = [] } }) }
     private func replaceLabel(_ w: AppModel.Object) -> String {
-        sameDay.count > 1 ? "Replace · " + (w["name"]?.stringValue ?? "") : "Replace"
+        sameDay.count > 1 ? String(localized: "Replace") + " · " + (w["name"]?.stringValue ?? "") : String(localized: "Replace")
     }
 
     private func go(_ replaceId: String?) {

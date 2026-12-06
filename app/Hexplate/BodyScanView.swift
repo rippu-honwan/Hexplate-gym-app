@@ -173,7 +173,7 @@ struct BodyScanView: View {
                 }
 
                 if scans.count >= 2 {
-                    Section("Trends") {
+                    Section {
                         QuietInlineTabs(
                             label: "Metric",
                             options: TrendMetric.allCases.map {
@@ -197,11 +197,13 @@ struct BodyScanView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(Theme.Ink.secondary)
                         }
+                    } header: {
+                        Text("Trends").editorialHeader()
                     }
                     .bentoRowSurface()
                 }
 
-                Section("Scan history") {
+                Section {
                     ForEach(scans.reversed()) { scan in
                         Button {
                             onEditScan(scan.day)
@@ -232,6 +234,8 @@ struct BodyScanView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                } header: {
+                    Text("Scan history").editorialHeader()
                 }
                 .bentoRowSurface()
             } else {

@@ -22,13 +22,13 @@ extension AppModel {
     }
 
     /// "Repeat today": a saved workout's exercises as a new freestyle session, each seeded from
-    /// what that workout logged (session-repeat.js). The saved record stays as it is.
+    /// what that workout logged. The saved record stays as it is.
     // ponytail: no toast for exercises left out because they were deleted.
     func repeatWorkout(_ w: Object) -> Bool {
-        guard active == nil else { errorMessage = "Finish the current workout first."; return false }
+        guard active == nil else { errorMessage = String(localized: "Finish the current workout first."); return false }
         let c = catalog
         let entries = SessionCopy.repeatEntries(root, w, catalog: c) { c[$0] != nil }.entries
-        guard !entries.isEmpty else { errorMessage = "Nothing to repeat. Its exercises no longer exist."; return false }
+        guard !entries.isEmpty else { errorMessage = String(localized: "Nothing to repeat. Its exercises no longer exist."); return false }
         let name = w["name"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? "Freestyle"
         let sessionId = RoutineOps.newId(now: now)
         let session: Object = ["id": .string(sessionId), "d": .string(today), "start": .number(now), "routineIds": .array([]),
@@ -39,11 +39,11 @@ extension AppModel {
         return true
     }
 
-    /// "Save as routine": the workout's exercise setup as a new routine (session-routines.js). Its id.
+    /// "Save as routine": the workout's exercise setup as a new routine. Its id.
     func saveAsRoutine(_ w: Object) -> String? {
         let routines = (root["routines"]?.arrayValue ?? []).compactMap(\.object).filter { !RoutineOps.isAIClone($0) }
         guard let r = SessionCopy.routine(from: w, name: w["name"]?.stringValue, routines: routines, catalog: catalog) else {
-            errorMessage = "Nothing logged yet"; return nil
+            errorMessage = String(localized: "Nothing logged yet"); return nil
         }
         change { s in s["routines"] = .array((s["routines"]?.arrayValue ?? []) + [.object(r)]) }
         return r["id"]?.stringValue
@@ -54,7 +54,12 @@ extension AppModel {
     /// No clock and no rest timers: a saved workout open for editing, or one logged after the fact.
     var isPastSession: Bool { isEditingSaved || isBackfill }
 
-    /// Starts logging a workout after the fact (sheets.jsx beginBackfill).
+    /// Whether what is ticked of this exercise would count as a record, by the finish summary's rule.
+    func isRecord(_ entry: Object) -> Bool {
+        !isPastSession && !Session.records(["entries": .array([.object(entry)])], in: root, catalog: catalog).isEmpty
+    }
+
+    /// Starts logging a workout after the fact.
     func beginBackfill(start: Date, minutes: Int, routineIds: [String], replaceId: String?) {
         guard active == nil else { return }
         let iso = Day.iso(start), at = start.timeIntervalSince1970 * 1000
@@ -177,7 +182,7 @@ extension AppModel {
     /// The profile's rest between sets (Settings → Rest timer).
     var defaultRest: Double { root["restSec"]?.numberValue ?? 90 }
 
-    /// "rir" or "rpe" when sets record how hard they were (history.js effortOf), else nil.
+    /// "rir" or "rpe" when sets record how hard they were, else nil.
     var effortKind: String? {
         guard Modules.isOn(root, "effort") else { return nil }
         return switch root["effort"]?.stringValue {
@@ -189,7 +194,7 @@ extension AppModel {
     }
 
     func discardWorkout() {
-        // MyGym: named to the watch (the snapshot's "discarded"), so it ends without a summary
+        // Named to the watch (the snapshot's "discarded"), so it ends without a summary
         // or the how-hard question.
         if let id = active?["id"]?.stringValue {
             WatchBridge.shared.cancelPendingWatchOpen(workoutId: id)
@@ -292,7 +297,7 @@ final class RestTimer {
             guard wait > 1 else { return }
             try? await center.add(UNNotificationRequest(identifier: "rest", content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)))
         }
-        // Spoken cues (lib/spoken-cues.js): "10 seconds" before a rest of 20 s or more ends, and
+        // Spoken cues: "10 seconds" before a rest of 20 s or more ends, and
         // 3, 2, 1 at the end of a hold.
         if alerts.speak {
             let marks: [(Double, String)] = kind == .rest
@@ -389,14 +394,14 @@ struct WorkoutView: View {
                             skippedWeighIn = true
                         }
                     } header: {
-                        Text("Weigh in")
+                        Text("Weigh in").editorialHeader()
                     }
                     .bentoRowSurface()
                 }
                 Section {
                     WorkoutHeader()
                 }
-                .bentoRowSurface()
+                .bentoFlushSection()
                 Section {
                     ForEach(Array(model.activeEntries.enumerated()), id: \.offset) { i, entry in
                         WorkoutEntryRow(index: i, entry: entry, open: { path.append(i) }) { act($0) }
@@ -406,13 +411,14 @@ struct WorkoutView: View {
                 Section {
                     Button("Add exercise", systemImage: "plus") { picking = true }
                     Button { noteText = model.active?["note"]?.stringValue ?? ""; editingSessionNote = true } label: {
-                        Label(model.active?["note"]?.stringValue ?? "Add session note", systemImage: "note.text")
+                        Label(model.active?["note"]?.stringValue ?? String(localized: "Add session note"), systemImage: "note.text")
                             .foregroundStyle(model.active?["note"] == nil ? AnyShapeStyle(.tint) : AnyShapeStyle(Theme.Ink.primary))
                     }
                 }
                 .bentoRowSurface()
             }
             .bentoListCanvas()
+            .safeAreaBar(edge: .top) { WorkoutBanner() }
             // The second question hangs on the list, not next to the first one: two alerts on
             // one view share a presenter, and the second then ignored taps.
             .alert("Really discard this workout?", isPresented: $confirmDiscard) {
@@ -426,7 +432,7 @@ struct WorkoutView: View {
                 Text("Nothing from this session is saved. This cannot be undone.")
             }
             .keyboardDismissal()
-            .navigationTitle(model.active?["name"]?.stringValue ?? "Workout")
+            .navigationTitle(model.active?["name"]?.stringValue ?? String(localized: "Workout"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -467,7 +473,8 @@ struct WorkoutView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text(unfinished > 0 ? "\(unfinished) planned \(unfinished == 1 ? "set is" : "sets are") not done and will be left out." : "Every set is done.")
+                Text(unfinished == 0 ? String(localized: "Every set is done.")
+                     : tr(unfinished == 1 ? "{0} planned set is not done and will be left out." : "{0} planned sets are not done and will be left out.", unfinished))
             }
             .sheet(isPresented: $picking) { ExercisePicker { model.addExercise($0) } }
         }
@@ -504,7 +511,7 @@ struct WorkoutView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             }
-            .alert("Remove \(removeFor.flatMap(entry).map(name) ?? "exercise")?", isPresented: present($removeFor), presenting: removeFor) { i in
+            .alert("Remove \(removeFor.flatMap(entry).map(name) ?? String(localized: "exercise"))?", isPresented: present($removeFor), presenting: removeFor) { i in
                 Button("Remove", role: .destructive) { model.changeActive { ActiveEdit.remove(&$0, i) } }
                 Button("Cancel", role: .cancel) {}
             } message: { i in
@@ -541,7 +548,7 @@ struct WorkoutView: View {
         model.activeEntries.flatMap { $0["sets"]?.arrayValue ?? [] }.filter { !Session.hasCompletedWork($0) && !Session.isWarmup($0) }.count
     }
 
-    /// The workout's own ⋯ (Workout.jsx openViewMenu): the rest and sound used now, what to add,
+    /// The workout's own ⋯: the rest and sound used now, what to add,
     /// the note and name, progression, and throwing the session away.
     @ViewBuilder private var sessionMenu: some View {
         let a = model.active ?? [:]
@@ -570,7 +577,7 @@ struct WorkoutView: View {
                 ForEach(addableRoutines.indices, id: \.self) { i in
                     let r = addableRoutines[i], id = r["id"]?.stringValue ?? ""
                     let empty = (r["ex"]?.arrayValue ?? []).isEmpty
-                    Button(r["name"]?.stringValue ?? "Routine") { model.changeActive { ActiveEdit.addRoutine(&$0, model.root, r, catalog: model.catalog) } }
+                    Button(r["name"]?.stringValue ?? String(localized: "Routine")) { model.changeActive { ActiveEdit.addRoutine(&$0, model.root, r, catalog: model.catalog) } }
                         .disabled(inSession.contains(Schedule.canonical(model.root, id)) || empty)
                 }
             } }
@@ -592,7 +599,7 @@ struct WorkoutView: View {
     }
 
     private func entry(_ i: Int) -> AppModel.Object? { model.activeEntries.indices.contains(i) ? model.activeEntries[i] : nil }
-    private func name(_ e: AppModel.Object) -> String { e["id"]?.stringValue.map { model.catalog[$0]?.displayName ?? $0 } ?? "exercise" }
+    private func name(_ e: AppModel.Object) -> String { e["id"]?.stringValue.map { model.catalog[$0]?.displayName ?? $0 } ?? String(localized: "exercise") }
     private func present(_ v: Binding<Int?>) -> Binding<Bool> { Binding(get: { v.wrappedValue != nil }, set: { if !$0 { v.wrappedValue = nil } }) }
 
     private func act(_ a: EntryAction) {
@@ -607,7 +614,7 @@ struct WorkoutView: View {
         }
     }
 
-    /// The picked exercise takes the slot (sheets.jsx commitActiveSwap); with sets logged it asks first.
+    /// The picked exercise takes the slot; with sets logged it asks first.
     private func swap(_ i: Int, to id: String) {
         guard let current = entry(i) else { return }
         var replacement = Session.pickedEntry(model.root, id: id, catalog: model.catalog).object ?? [:]
@@ -669,6 +676,12 @@ struct EntrySection: View {
 
     @State private var expanded = false
 
+    /// The set table, until the text is too large for its columns; then each set stacks.
+    private var tabular: Bool { typeSize <= .xxLarge }
+    private var effortKind: String? { mode == "reps" ? model.effortKind : nil }
+
+    private var lastEntry: AppModel.Object? { Session.lastEntry(model.root, id, entry["rid"]?.stringValue) }
+
     /// Settings → Collapse completed exercises: a finished exercise folds into one line.
     private var folded: Bool {
         let on = model.active?["collapseCompleted"].flatMap { $0 == .null ? nil : $0 == .bool(true) } ?? (model.root["collapseCompleted"] == .bool(true))
@@ -678,7 +691,7 @@ struct EntrySection: View {
     /// Each finished set against last time (Settings → Compare sets with last time).
     private var trends: [SetTrend.Trend?] {
         guard SetTrend.on(model.root), !model.isPastSession else { return [] }
-        return SetTrend.trends(entry, last: Session.lastEntry(model.root, id, entry["rid"]?.stringValue),
+        return SetTrend.trends(entry, last: lastEntry,
                                catalog: model.catalog, formula: model.root["oneRmFormula"]?.stringValue ?? "epley")
     }
 
@@ -708,6 +721,8 @@ struct EntrySection: View {
 
     private var full: some View {
         let trends = trends
+        // A past session has no "last time": it could be the very workout being edited.
+        let previous = model.isPastSession ? [] : SetTrend.previous(entry, last: lastEntry, catalog: model.catalog)
         return Section {
             if gifSize == "full" || card {
                 WorkoutMedia(id: id, compact: !card && (entry["sg"]?.stringValue.map { !$0.isEmpty } ?? false), minimisable: !card)
@@ -715,7 +730,7 @@ struct EntrySection: View {
                     .id(id)
             }
             // The plan's instruction, the standing note, last time's pin, then today's note
-            // (Workout.jsx): four notes with four lifetimes, each on its own line.
+            // (four notes with four lifetimes, each on its own line).
             if let plan = target["note"]?.stringValue, !plan.isEmpty {
                 Label(plan, systemImage: "list.clipboard").font(.subheadline)
             }
@@ -736,10 +751,12 @@ struct EntrySection: View {
                     if !routineKeepsOut { Button("Undo") { model.changeActive { ActiveEdit.setNoProg(&$0, index, false) } }.buttonStyle(.borderless).font(.subheadline) }
                 }
             }
-            if let line = lastLine { Label(line, systemImage: "clock.arrow.circlepath").font(.subheadline).foregroundStyle(Theme.Ink.secondary) }
+            if let line = lastLine(previous) { Label(line, systemImage: "clock.arrow.circlepath").font(.subheadline).foregroundStyle(Theme.Ink.secondary) }
             if let why = advice { Label(why.text, systemImage: why.symbol).font(.subheadline).foregroundStyle(Theme.Ink.secondary) }
+            if tabular && !sets.isEmpty { heading }
             ForEach(Array(sets.enumerated()), id: \.offset) { i, row in
                 SetRow(entry: index, index: i, number: number(of: i), row: row, mode: mode, step: step, rows: sets,
+                       tabular: tabular, showsPrevious: !model.isPastSession, previous: previous.indices.contains(i) ? previous[i] : nil,
                        trend: trends.indices.contains(i) ? trends[i] : nil, onAction: onAction, onDone: { completed(set: i) })
                     .swipeActions(edge: .trailing) { deleteButton(i) }
                     .swipeActions(edge: .leading) { setButtons(i, row) }
@@ -773,12 +790,14 @@ struct EntrySection: View {
             .font(.subheadline)
         } header: {
             let superset = entry["sg"]?.stringValue.map { !$0.isEmpty } ?? false
+            let record = model.isRecord(entry)
             // On the card the name is the page's title and the ⋯ menu sits in the top bar.
-            if !card || superset {
+            if !card || superset || record {
                 HStack(spacing: 8) {
                     if gifSize == "mini" && !card { WorkoutThumb(id: id).textCase(nil) }
                     if !card { Text(name) }
                     if superset { StatusPill(text: "Superset", color: Theme.superset).textCase(nil) }
+                    if record { StatusPill(text: "PR", color: Theme.record).textCase(nil) }
                     Spacer()
                     if !card { EntryMenu(index: index, entry: entry, onAction: onAction).textCase(nil) }
                 }
@@ -788,6 +807,28 @@ struct EntrySection: View {
     }
 
     private var name: String { model.catalog[id]?.displayName ?? id }
+
+    /// The set table's column names; each field names itself to VoiceOver.
+    private var heading: some View {
+        SetColumns(showsPrevious: !model.isPastSession, showsEffort: effortKind != nil) {
+            Text("Set")
+        } previous: {
+            Text("Previous")
+        } load: {
+            Text(mode == "reps" ? "Weight" : "Time")
+        } reps: {
+            if mode != "time" { Text(mode == "cardio" ? "Speed" : "Reps") }
+        } effort: {
+            Text(verbatim: effortKind?.uppercased() ?? "")
+        } check: {
+            EmptyView()
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(Theme.Ink.secondary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .accessibilityHidden(true)
+    }
 
     /// A deload or rehab routine keeps its exercises out of progression itself.
     private var routineKeepsOut: Bool {
@@ -830,18 +871,16 @@ struct EntrySection: View {
         if alerts.speak { AlertAudio.say(Cues.restStart(model, after: index), rate: alerts.rate, onSilent: alerts.onSilent) }
     }
 
-    private var lastLine: String? {
+    /// Last time's sets and the best weight. When every one of those sets already shows beside
+    /// today's (the Previous column), only the best is left to say.
+    private func lastLine(_ previous: [JSONValue?]) -> String? {
         let rows = Session.lastRows(model.root, id, routineId: entry["rid"]?.stringValue)
         guard !rows.isEmpty else { return nil }
-        let parts = rows.map { r -> String in
-            let o = r.object ?? [:]
-            if mode == "time" { return "\(Int(o["sec"]?.numberValue ?? 0))s" }
-            if mode == "cardio" { return "\(Format.number(o["min"]?.numberValue ?? 0)) min" }
-            let w = o["w"]?.numberValue ?? 0
-            return w > 0 ? "\(Format.number(w)) × \(Int(o["r"]?.numberValue ?? 0))" : "\(Int(o["r"]?.numberValue ?? 0))"
-        }
         let best = Session.bestWeightFor(model.root, id, catalog: model.catalog)
-        return String(localized: "Last") + " " + parts.joined(separator: ", ") + (best > 0 && mode == "reps" ? " · " + String(localized: "best") + " \(Format.number(best)) \(model.settings.unit)" : "")
+        let bestText = best > 0 && mode == "reps" ? "\(Format.number(best)) \(model.settings.unit)" : nil
+        if previous.compactMap({ $0 }).count >= rows.count { return bestText.map { tr("Best before {0}", $0) } }
+        let parts = rows.map { SetRow.describe($0.object ?? [:], mode: mode) }
+        return String(localized: "Last") + " " + parts.joined(separator: ", ") + (bestText.map { " · " + String(localized: "best") + " " + $0 } ?? "")
     }
 
     /// The progression note, with its placeholders filled in.
@@ -857,7 +896,7 @@ struct EntrySection: View {
     }
 }
 
-/// An exercise's ⋯ menu (Workout.jsx openMore), on its list row and on its card.
+/// An exercise's ⋯ menu, on its list row and on its card.
 struct EntryMenu: View {
     @Environment(AppModel.self) private var model
     let index: Int
@@ -920,6 +959,44 @@ struct EntryMenu: View {
 
 }
 
+/// Widths of the set table's fixed columns; Previous takes what is left.
+private enum SetColumn {
+    static let spacing: CGFloat = 6
+    static let number: CGFloat = 32
+    static let load: CGFloat = 70
+    static let reps: CGFloat = 54
+    static let effort: CGFloat = 40
+    static let check: CGFloat = 30
+}
+
+/// One line of the set table. The heading and every set use it, so the columns line up.
+private struct SetColumns<Number: View, Previous: View, Load: View, Reps: View, Effort: View, Check: View>: View {
+    let showsPrevious: Bool
+    let showsEffort: Bool
+    @ViewBuilder let number: Number
+    @ViewBuilder let previous: Previous
+    @ViewBuilder let load: Load
+    @ViewBuilder let reps: Reps
+    @ViewBuilder let effort: Effort
+    @ViewBuilder let check: Check
+
+    var body: some View {
+        HStack(spacing: SetColumn.spacing) {
+            // Each in a stack, so an empty column still takes its width.
+            VStack { number }.frame(width: SetColumn.number, alignment: .leading)
+            if showsPrevious {
+                VStack { previous }.frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Spacer(minLength: 0)
+            }
+            VStack { load }.frame(width: SetColumn.load)
+            VStack { reps }.frame(width: SetColumn.reps)
+            if showsEffort { VStack { effort }.frame(width: SetColumn.effort) }
+            VStack { check }.frame(width: SetColumn.check, alignment: .trailing)
+        }
+    }
+}
+
 private struct SetRow: View {
     @Environment(AppModel.self) private var model
     @Environment(RestTimer.self) private var timer
@@ -930,11 +1007,30 @@ private struct SetRow: View {
     let mode: String
     let step: Double
     let rows: [JSONValue]
+    let tabular: Bool
+    let showsPrevious: Bool
+    /// Last time's row at this place, if there was one.
+    let previous: JSONValue?
     var trend: SetTrend.Trend?
     let onAction: (EntryAction) -> Void
     let onDone: () -> Void
 
     private var o: AppModel.Object { row.object ?? [:] }
+    private var showsEffort: Bool { mode == "reps" && model.effortKind != nil }
+
+    /// A logged row in a few characters: "60 × 8", "45s", "20 min".
+    static func describe(_ o: AppModel.Object, mode: String) -> String {
+        if mode == "time" { return "\(Int(o["sec"]?.numberValue ?? 0))s" }
+        if mode == "cardio" { return "\(Format.number(o["min"]?.numberValue ?? 0)) min" }
+        let w = o["w"]?.numberValue ?? 0
+        return w > 0 ? "\(Format.number(w)) × \(Int(o["r"]?.numberValue ?? 0))" : "\(Int(o["r"]?.numberValue ?? 0))"
+    }
+
+    private func previousText(_ side: String?) -> String? {
+        guard var o = previous?.object else { return nil }
+        if let side, let one = o["sides"]?.object?[side]?.object { o = one }
+        return Self.describe(o, mode: mode)
+    }
 
     var body: some View {
         if Session.isSideSet(row), let sides = o["sides"]?.object {
@@ -948,92 +1044,179 @@ private struct SetRow: View {
             Label(SetEdit.note(row), systemImage: "note.text").font(.caption).foregroundStyle(.secondary).padding(.leading, 42)
         }
         ForEach(Array((o["drops"]?.arrayValue ?? []).enumerated()), id: \.offset) { k, drop in
-            HStack {
-                Text("Drop").font(.caption).foregroundStyle(.secondary).frame(width: 44, alignment: .leading)
+            extraRow(StatusPill(text: "Drop", systemImage: "arrow.down.right")) {
                 field(drop.object?["w"], unit: model.settings.unit) { v in edit { $0.edited("drops", k, "w", v) } }
-                Text("×").foregroundStyle(.secondary)
-                field(drop.object?["r"], unit: "reps") { v in edit { $0.edited("drops", k, "r", v) } }
+            } reps: {
+                field(drop.object?["r"], unit: String(localized: "reps")) { v in edit { $0.edited("drops", k, "r", v) } }
             }
-            .padding(.leading, 12)
         }
         ForEach(Array((o["clusters"]?.arrayValue ?? []).enumerated()), id: \.offset) { k, burst in
-            HStack {
-                Text("Burst").font(.caption).foregroundStyle(.secondary).frame(width: 44, alignment: .leading)
-                field(burst.object?["r"], unit: "reps") { v in edit { $0.edited("clusters", k, "r", v) } }
+            extraRow(StatusPill(text: "Burst", systemImage: "bolt")) {
+                EmptyView()
+            } reps: {
+                field(burst.object?["r"], unit: String(localized: "reps")) { v in edit { $0.edited("clusters", k, "r", v) } }
+            }
+        }
+    }
+
+    /// A drop or a rest-pause burst under its set, its badge across the first two columns.
+    @ViewBuilder private func extraRow(_ badge: StatusPill, @ViewBuilder load: () -> some View, @ViewBuilder reps: () -> some View) -> some View {
+        if tabular {
+            HStack(spacing: SetColumn.spacing) {
+                badge.frame(maxWidth: .infinity, alignment: .leading)
+                VStack { load() }.frame(width: SetColumn.load)
+                VStack { reps() }.frame(width: SetColumn.reps)
+                Color.clear.frame(width: SetColumn.check + (showsEffort ? SetColumn.effort + SetColumn.spacing : 0), height: 1)
+            }
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        } else {
+            // Large text: the badge on its own line, so the numbers keep their width.
+            VStack(alignment: .leading, spacing: 4) {
+                badge
+                HStack {
+                    load()
+                    reps()
+                }
             }
             .padding(.leading, 12)
         }
     }
 
-    private func line(label: String, fields: AppModel.Object, side: String?) -> some View {
+    @ViewBuilder private func line(label: String, fields: AppModel.Object, side: String?) -> some View {
         let isDone = fields["done"] == .bool(true)
         let warm = Session.isWarmup(row)
-        return HStack(spacing: 10) {
-            Menu { setMenu(warm: warm) } label: {
-                if warm {
-                    Text(label)
-                        .font(.system(.caption, design: .rounded).weight(.bold))
-                        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-                        .foregroundStyle(Theme.onWarmup)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .frame(minWidth: 26, minHeight: 24)
-                        .background(Theme.warmup, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .frame(minWidth: 32, alignment: .leading)
-                        .contentShape(.rect)
-                } else {
-                    Text(label)
-                        .font(.system(.subheadline, design: .rounded).weight(.semibold))
+        let before = previousText(side)
+        if tabular {
+            SetColumns(showsPrevious: showsPrevious, showsEffort: showsEffort) {
+                numberMenu(label, warm: warm)
+            } previous: {
+                HStack(spacing: 3) {
+                    Text(verbatim: before ?? "–")
+                        .accessibilityLabel(before.map { tr("Previous {0}", $0) } ?? "")
+                        .accessibilityHidden(before == nil)
+                    trendMark(side)
+                }
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(Theme.Ink.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            } load: {
+                firstField(fields, side: side)
+            } reps: {
+                secondField(fields, side: side, isDone: isDone)
+            } effort: {
+                if !warm { effortMenu(fields, side: side, compact: true) }
+            } check: {
+                doneButton(isDone, side: side)
+            }
+            // The hairline spans the table; without this it starts at the warm-up badge's text.
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 10) {
+                    numberMenu(label, warm: warm)
+                    firstField(fields, side: side)
+                    if mode == "reps" { Text("×").foregroundStyle(.secondary) }
+                    secondField(fields, side: side, isDone: isDone)
+                    Spacer(minLength: 0)
+                    trendMark(side)
+                    doneButton(isDone, side: side)
+                }
+                // On its own line: beside the fields the pill broke letter by letter at large sizes.
+                if mode == "reps" && !warm { effortMenu(fields, side: side, compact: false) }
+                if let before {
+                    Text(tr("Previous {0}", before))
+                        .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(Theme.Ink.secondary)
-                        .frame(minWidth: 32, alignment: .leading)
-                        .contentShape(.rect)
                 }
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(warm ? "Warm-up, options" : "Set \(label), options")
-            switch mode {
-            case "time":
-                field(fields["sec"], unit: "s") { v in set("sec", v, side) }
-                if !isDone {
-                    Button("Start hold", systemImage: "play.fill") { hold(fields["sec"]?.numberValue ?? 0, side) }
-                        .labelStyle(.iconOnly).buttonStyle(.borderless)
-                }
-            case "cardio":
-                field(fields["min"], unit: "min") { v in set("min", v, side) }
-                field(fields["speed"], unit: model.settings.speedUnit == "mph" ? "mph" : "km/h") { v in set("speed", v, side) }
-            default:
-                field(fields["w"], unit: model.settings.unit) { v in set("w", v, side) }
-                Text("×").foregroundStyle(.secondary)
-                field(fields["r"], unit: "reps") { v in set("r", v, side) }
-            }
-            Spacer(minLength: 0)
-            if let trend, side != "L" {
-                Text(SetTrend.glyph(trend))
-                    .font(.subheadline.bold())
-                    .foregroundStyle(trend.dir > 0 ? AnyShapeStyle(.tint) : trend.dir < 0 ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-                    .accessibilityLabel(Text(trend.dir > 0 ? "Better than last time" : trend.dir < 0 ? "Not as good as last time" : "Same as last time"))
-            }
-            if mode == "reps" && !warm, let kind = model.effortKind {
-                EffortMenu(kind: kind, value: fields[kind]?.numberValue) { v in set(kind, v, side) }
-            }
-            Button {
-                let now = model.now
-                model.changeSets(entry) { $0[index] = Session.settingDone($0[index], !isDone, side: side, at: now) }
-                if !isDone && (side == nil || side == "R") { onDone() }
-            } label: {
-                Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
-                    .font(.title2)
-                    .foregroundStyle(isDone ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(isDone ? "Done" : "Mark done")
         }
     }
 
-    /// The set's own menu (Workout.jsx openSetMenu).
+    private func numberMenu(_ label: String, warm: Bool) -> some View {
+        Menu { setMenu(warm: warm) } label: {
+            if warm {
+                Text(label)
+                    .font(.system(.caption, design: .rounded).weight(.bold))
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                    .foregroundStyle(Theme.onWarmup)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .frame(minWidth: 26, minHeight: 24)
+                    .background(Theme.warmup, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .frame(minWidth: 32, alignment: .leading)
+                    .contentShape(.rect)
+            } else {
+                Text(label)
+                    .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.Ink.secondary)
+                    .frame(minWidth: 32, alignment: .leading)
+                    .contentShape(.rect)
+            }
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(warm ? "Warm-up, options" : "Set \(label), options")
+    }
+
+    /// Weight, or the time of a hold or a cardio set.
+    @ViewBuilder private func firstField(_ fields: AppModel.Object, side: String?) -> some View {
+        switch mode {
+        case "time": field(fields["sec"], unit: "s") { v in set("sec", v, side) }
+        case "cardio": field(fields["min"], unit: "min") { v in set("min", v, side) }
+        default: field(fields["w"], unit: model.settings.unit) { v in set("w", v, side) }
+        }
+    }
+
+    /// Reps, speed, or the button that starts a hold.
+    @ViewBuilder private func secondField(_ fields: AppModel.Object, side: String?, isDone: Bool) -> some View {
+        switch mode {
+        case "time":
+            if !isDone {
+                Button("Start hold", systemImage: "play.fill") { hold(fields["sec"]?.numberValue ?? 0, side) }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless)
+            }
+        case "cardio":
+            field(fields["speed"], unit: model.settings.speedUnit == "mph" ? "mph" : "km/h") { v in set("speed", v, side) }
+        default:
+            field(fields["r"], unit: String(localized: "reps")) { v in set("r", v, side) }
+        }
+    }
+
+    @ViewBuilder private func trendMark(_ side: String?) -> some View {
+        if let trend, side != "L" {
+            Text(SetTrend.glyph(trend))
+                .font(.subheadline.bold())
+                .foregroundStyle(trend.dir > 0 ? AnyShapeStyle(.tint) : trend.dir < 0 ? AnyShapeStyle(Theme.destructive) : AnyShapeStyle(.secondary))
+                .accessibilityLabel(Text(trend.dir > 0 ? "Better than last time" : trend.dir < 0 ? "Not as good as last time" : "Same as last time"))
+        }
+    }
+
+    @ViewBuilder private func effortMenu(_ fields: AppModel.Object, side: String?, compact: Bool) -> some View {
+        if let kind = model.effortKind {
+            EffortMenu(kind: kind, value: fields[kind]?.numberValue, compact: compact) { v in set(kind, v, side) }
+        }
+    }
+
+    private func doneButton(_ isDone: Bool, side: String?) -> some View {
+        Button {
+            let now = model.now
+            model.changeSets(entry) { $0[index] = Session.settingDone($0[index], !isDone, side: side, at: now) }
+            if !isDone && (side == nil || side == "R") { onDone() }
+        } label: {
+            Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
+                .font(.title2)
+                .foregroundStyle(isDone ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(isDone ? "Done" : "Mark done")
+    }
+
+    /// The set's own menu.
     @ViewBuilder private func setMenu(warm: Bool) -> some View {
         let start = SetEdit.span(rows, index).start
         let own = SetEdit.ownRest(rows[safe: start])
@@ -1129,28 +1312,30 @@ private extension Dictionary where Key == String, Value == JSONValue {
     }
 }
 
-/// How hard a set was: reps in reserve or RPE (history.js EFFORT, effort.js EFFORT_BANDS).
+/// How hard a set was: reps in reserve or RPE.
 private struct EffortMenu: View {
     let kind: String
     let value: Double?
+    /// In the set table the column names the scale, so the pill holds only the number.
+    var compact = false
     let commit: (Double?) -> Void
 
-    static let rir: [(Double, String)] = [(0, "Nothing left, went to failure"), (0.5, "Maybe half a rep left"), (1, "One more rep in the tank"),
-                                         (2, "Two more reps"), (3, "Three more reps"), (4, "Easy, warm-up territory")]
+    static let rir: [(Double, LocalizedStringResource)] = [(0, "Nothing left, went to failure"), (0.5, "Maybe half a rep left"), (1, "One more rep in the tank"),
+                                                          (2, "Two more reps"), (3, "Three more reps"), (4, "Easy, warm-up territory")]
     static let rpe: [Double] = Array(stride(from: 10.0, through: 6, by: -0.5))
 
     var body: some View {
         Menu {
             if kind == "rir" {
                 ForEach(Self.rir, id: \.0) { v, feel in
-                    Button { commit(v) } label: { Text("\(Format.number(v))\(v == 4 ? "+" : "") · \(feel)") }
+                    Button { commit(v) } label: { Text("\(Format.number(v))\(v == 4 ? "+" : "") · \(String(localized: feel))") }
                 }
             } else {
                 ForEach(Self.rpe, id: \.self) { v in Button("RPE \(Format.number(v))") { commit(v) } }
             }
             if value != nil { Button("Clear", role: .destructive) { commit(nil) } }
         } label: {
-            Text(value.map { (kind == "rir" ? "RIR " : "RPE ") + Format.number($0) } ?? kind.uppercased())
+            Text(verbatim: value.map { (compact ? "" : kind == "rir" ? "RIR " : "RPE ") + Format.number($0) } ?? (compact ? "–" : kind.uppercased()))
                 .font(.system(.caption, design: .rounded).weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(value == nil ? Theme.Ink.tertiary : Theme.Ink.primary)
@@ -1158,7 +1343,7 @@ private struct EffortMenu: View {
                 .background(Theme.Surface.inset, in: .capsule)
         }
         .accessibilityLabel(kind == "rir" ? "Reps in reserve" : "Effort, RPE")
-        .accessibilityValue(value.map { Format.number($0) } ?? "Not set")
+        .accessibilityValue(value.map { Format.number($0) } ?? String(localized: "Not set"))
     }
 }
 
@@ -1167,6 +1352,7 @@ private struct NumberField: View {
     let value: Double?
     let unit: String
     let commit: (Double) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var text = ""
     @FocusState private var focused: Bool
 
@@ -1178,7 +1364,9 @@ private struct NumberField: View {
             .monospacedDigit()
             .foregroundStyle(Theme.Ink.primary)
             .focused($focused)
-            .frame(minWidth: 52, maxWidth: 72)
+            // Larger than this the number is cut to "...", so cap the size and widen the box.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            .frame(minWidth: 52, maxWidth: typeSize.isAccessibilitySize ? 104 : 72)
             .padding(.vertical, 6)
             .background(Theme.Surface.inset, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .accessibilityLabel(unit)
@@ -1202,8 +1390,8 @@ struct RestBar: View {
                 let left = end.timeIntervalSince(context.date)
                 let over = -left
                 // Green: the rest can end. Red: a minute past it.
-                let colour: Color = left > 0 ? Theme.accent : over < 60 ? .green : .red
-                HStack(spacing: 12) {
+                let colour: Color = left > 0 ? Theme.accent : over < 60 ? .green : Theme.destructive
+                HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(timer.kind == .hold ? (timer.overtime ? "Past the target" : "Hold") : left > 0 ? "Rest" : "Rest over")
                             .font(.caption.weight(.semibold))
@@ -1228,6 +1416,11 @@ struct RestBar: View {
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
+                // Longer translations shrink instead of wrapping inside a button.
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                // A floating bar: past this size it would cover the card it belongs to.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
                 .glassEffect(.regular, in: .capsule)
@@ -1287,7 +1480,7 @@ private struct FinishSummary: View {
     }
 }
 
-/// Two notes for one exercise (sheets.jsx ExerciseNote): today's, saved on the entry and
+/// Two notes for one exercise: today's, saved on the entry and
 /// optionally pinned for next time, and the standing one in `S.exNotes`, shown every session.
 /// While a saved workout is edited only today's note is offered.
 struct ExerciseNoteSheet: View {
@@ -1312,7 +1505,7 @@ struct ExerciseNoteSheet: View {
                     }
                 }
             }
-            .navigationTitle(model.catalog[entry["id"]?.stringValue ?? ""]?.displayName ?? "Note")
+            .navigationTitle(model.catalog[entry["id"]?.stringValue ?? ""]?.displayName ?? String(localized: "Note"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -1349,24 +1542,33 @@ struct ExerciseNoteSheet: View {
 /// The weigh-in before a workout: today's body weight, or skip.
 private struct WeighInRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     let done: (Double?) -> Void
     @State private var text = ""
 
     var body: some View {
-        HStack {
-            TextField(BodyData.weights(model.root).last.map { Format.number($0.weight) } ?? "–", text: $text)
-                .keyboardType(.decimalPad)
-                .font(.system(.title3, design: .rounded).weight(.medium))
-                .monospacedDigit()
-            Text(model.settings.unit).foregroundStyle(Theme.Ink.secondary)
-            Button("Skip") { done(nil) }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-            Button("Save") { done(Double(text.replacingOccurrences(of: ",", with: "."))) }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
-                .foregroundStyle(Theme.ink)
-                .disabled(Double(text.replacingOccurrences(of: ",", with: ".")).map { $0 <= 0 } ?? true)
+        // At accessibility sizes the buttons get their own line instead of breaking letter by letter.
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout())
+        layout {
+            HStack {
+                TextField(BodyData.weights(model.root).last.map { Format.number($0.weight) } ?? "–", text: $text)
+                    .keyboardType(.decimalPad)
+                    .font(.system(.title3, design: .rounded).weight(.medium))
+                    .monospacedDigit()
+                Text(model.settings.unit).foregroundStyle(Theme.Ink.secondary)
+            }
+            HStack {
+                Button("Skip") { done(nil) }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                Button("Save") { done(Double(text.replacingOccurrences(of: ",", with: "."))) }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .foregroundStyle(Theme.ink)
+                    .disabled(Double(text.replacingOccurrences(of: ",", with: ".")).map { $0 <= 0 } ?? true)
+            }
         }
     }
 }

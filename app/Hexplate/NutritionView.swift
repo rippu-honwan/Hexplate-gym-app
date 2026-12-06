@@ -102,33 +102,38 @@ struct NutritionView: View {
 
                 Section {
                     daySwitcherRow
-                    macroSummaryRow(title: "Calories", unit: "kcal", value: dayTotals.total.kcal, goal: goals.kcal, subtitle: nil, decimals: 0)
-                    macroSummaryRow(
-                        title: "Protein",
-                        unit: "g",
-                        value: dayTotals.total.protein,
-                        goal: goals.protein,
-                        subtitle: goals.proteinIsDerived ? "\(Format.number(goals.proteinPerKg)) g/kg" : nil,
-                        decimals: 0
-                    )
-                    macroSummaryRow(title: "Carbs", unit: "g", value: dayTotals.total.carbs, goal: goals.carbs, subtitle: nil, decimals: 0)
-                    macroSummaryRow(title: "Fat", unit: "g", value: dayTotals.total.fat, goal: goals.fat, subtitle: nil, decimals: 0)
-                } footer: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        if dayTotals.supplements.isNonZero && !countedMacroSupplements.isEmpty {
-                            let names = countedMacroSupplements
-                                .map { $0.displayName(language: Theme.language) }
-                                .joined(separator: ", ")
-                            Text("Includes \(names).")
-                        }
-                        if healthEnabled && health.externalUnavailable {
-                            Text("Health data unavailable. Showing Hexplate meals only.")
-                        } else if let ext = dayTotals.external, ext.isNonZero {
-                            Text("Includes \(Format.number(ext.kcal, decimals: 0)) kcal from Apple Health.")
-                        }
-                    }
+                        .listRowSeparator(.hidden)
+                    MacroRatioBar(macros: dayTotals.total)
                 }
                 .bentoRowSurface()
+
+                Section {
+                    TelemetryStrip {
+                        macroCell("Calories", unit: "", value: dayTotals.total.kcal, goal: goals.kcal)
+                        macroCell(
+                            "Protein",
+                            unit: " g",
+                            value: dayTotals.total.protein,
+                            goal: goals.protein,
+                            note: goals.proteinIsDerived ? "\(Format.number(goals.proteinPerKg)) g/kg" : nil
+                        )
+                        macroCell("Carbs", unit: " g", value: dayTotals.total.carbs, goal: goals.carbs)
+                        macroCell("Fat", unit: " g", value: dayTotals.total.fat, goal: goals.fat)
+                    }
+                } footer: {
+                    if dayTotals.supplements.isNonZero && !countedMacroSupplements.isEmpty {
+                        let names = countedMacroSupplements
+                            .map { $0.displayName(language: Theme.language) }
+                            .joined(separator: ", ")
+                        Text("Includes \(names).")
+                    }
+                    if healthEnabled && health.externalUnavailable {
+                        Text("Health data unavailable. Showing Hexplate meals only.")
+                    } else if let ext = dayTotals.external, ext.isNonZero {
+                        Text("Includes \(Format.number(ext.kcal, decimals: 0)) kcal from Apple Health.")
+                    }
+                }
+                .bentoFlushSection()
 
                 // MARK: Supplements (Low-Emphasis, Manual + Coach)
 
@@ -203,39 +208,38 @@ struct NutritionView: View {
                 }
                 .bentoRowSurface()
 
-                // MARK: Meals for Selected Day
+                // MARK: Meals for Selected Day (grouped by slot)
+
+                ForEach(Nutrition.MealType.allCases) { slot in
+                    let meals = dayMeals.filter { $0.mealType == slot }
+                    if !meals.isEmpty {
+                        Section {
+                            ForEach(meals) { mealButton($0) }
+                        } header: {
+                            Text(verbatim: slot.localizedTitle).editorialHeader()
+                        }
+                        .bentoRowSurface()
+                    }
+                }
+
+                let untyped = dayMeals.filter { $0.mealType == nil }
+                if !untyped.isEmpty || !externalMeals.isEmpty {
+                    Section {
+                        ForEach(untyped) { mealButton($0) }
+                        ForEach(externalMeals) { ext in
+                            externalMealRow(ext)
+                        }
+                    } header: {
+                        Text("Other").editorialHeader()
+                    }
+                    .bentoRowSurface()
+                }
 
                 Section {
                     if dayMeals.isEmpty && externalMeals.isEmpty {
                         Text("No meals logged.")
                             .font(.subheadline)
                             .foregroundStyle(Theme.Ink.secondary)
-                    } else {
-                        ForEach(dayMeals) { meal in
-                            Button {
-                                present(.editMeal(meal))
-                            } label: {
-                                mealRow(meal)
-                            }
-                            .buttonStyle(.plain)
-                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                                Button {
-                                    model.toggleMealStar(id: meal.id)
-                                } label: {
-                                    Label(meal.starred ? "Unstar" : "Star", systemImage: meal.starred ? "star.slash" : "star.fill")
-                                }
-                                .tint(.orange)
-                            }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button("Delete", role: .destructive) {
-                                    model.deleteMeal(id: meal.id)
-                                }
-                            }
-                        }
-
-                        ForEach(externalMeals) { ext in
-                            externalMealRow(ext)
-                        }
                     }
 
                     Button("Scan meal", systemImage: "camera.viewfinder") {
@@ -250,13 +254,15 @@ struct NutritionView: View {
                         present(.addMeal(date: selectedDay))
                     }
                 } header: {
-                    Text("Meals")
+                    if dayMeals.isEmpty && externalMeals.isEmpty {
+                        Text("Meals").editorialHeader()
+                    }
                 }
                 .bentoRowSurface()
 
                 // MARK: Daily Trends
 
-                Section("Daily trends") {
+                Section {
                     QuietInlineTabs(
                         label: "Period",
                         options: Nutrition.Period.allCases.map {
@@ -308,13 +314,15 @@ struct NutritionView: View {
                         )
                         .padding(.vertical, 4)
                     }
+                } header: {
+                    Text("Daily trends").editorialHeader()
                 }
                 .bentoRowSurface()
 
                 // MARK: Body Composition
 
                 if Modules.isOn(model.root, "body") {
-                    Section("Body composition") {
+                    Section {
                         if let latest = scans.last {
                             if latest.hasSegmentalMuscle || latest.hasSegmentalFat {
                                 SegmentalBodyCard(
@@ -322,13 +330,14 @@ struct NutritionView: View {
                                     female: model.root["body"] == .string("female"),
                                     metric: $bodyMetric
                                 )
-                            } else {
-                                if let bf = latest.bodyFat {
-                                    LabeledContent("Body fat", value: "\(Format.number(bf)) %").monospacedDigit()
-                                }
-                                if let mm = latest.muscleMass {
-                                    LabeledContent("Muscle mass", value: "\(Format.number(mm)) kg").monospacedDigit()
-                                }
+                            }
+
+                            let previous = scans.dropLast().last
+                            if let bf = latest.bodyFat {
+                                scanRow("Body fat", value: bf, previous: previous?.bodyFat, unit: "%")
+                            }
+                            if let mm = latest.muscleMass {
+                                scanRow("Muscle mass", value: mm, previous: previous?.muscleMass, unit: "kg")
                             }
 
                             NavigationLink(value: NutritionRoute.bodyScans) {
@@ -342,6 +351,12 @@ struct NutritionView: View {
 
                         Button("Add scan", systemImage: "figure.arms.open") {
                             present(.addScan(day: nil))
+                        }
+                    } header: {
+                        Text("Body composition").editorialHeader()
+                    } footer: {
+                        if scans.count >= 2 {
+                            Text("Change since the previous scan.")
                         }
                     }
                     .bentoRowSurface()
@@ -520,53 +535,49 @@ struct NutritionView: View {
         return Day.date(iso)?.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).locale(Theme.locale)) ?? iso
     }
 
-    @ViewBuilder
-    private func macroSummaryRow(
-        title: LocalizedStringKey,
-        unit: String,
-        value: Double,
-        goal: Double?,
-        subtitle: String?,
-        decimals: Int
-    ) -> some View {
-        let valueText: String = if let goal, goal > 0 {
-            "\(Format.number(value, decimals: decimals)) / \(Format.number(goal, decimals: decimals)) \(unit)"
-        } else {
-            "\(Format.number(value, decimals: decimals)) \(unit)"
-        }
+    private func macroCell(_ title: LocalizedStringKey, unit: String, value: Double, goal: Double?, note: String? = nil) -> LedgerMetricCell {
+        let goal = goal.flatMap { $0 > 0 ? $0 : nil }
+        return LedgerMetricCell(
+            title: title,
+            value: Format.number(value, decimals: 0) + unit,
+            delta: goal.map { String(localized: "of \(Format.number($0, decimals: 0))") },
+            progress: goal.map { value / $0 },
+            note: note
+        )
+    }
 
-        let headerLayout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
-
-        VStack(alignment: .leading, spacing: 5) {
-            headerLayout {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .foregroundStyle(Theme.Ink.primary)
-                    if let subtitle {
-                        Text(verbatim: subtitle)
-                            .font(.caption)
-                            .foregroundStyle(Theme.Ink.secondary)
-                    }
+    private func scanRow(_ title: LocalizedStringKey, value: Double, previous: Double?, unit: String) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: 8) {
+                if let previous {
+                    StatusPill(verbatim: signedDelta(value - previous), color: Theme.Ink.secondary)
                 }
-                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-                Text(verbatim: valueText)
-                    .font(.system(.subheadline, design: .rounded).weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.Ink.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            .font(.subheadline)
-
-            if let goal, goal > 0 {
-                Gauge(value: min(value, goal), in: 0...goal) {}
-                    .gaugeStyle(.linearCapacity)
-                    .tint(Theme.accent)
+                Text(verbatim: "\(Format.number(value)) \(unit)")
             }
         }
-        .accessibilityElement(children: .combine)
+        .monospacedDigit()
+    }
+
+    private func mealButton(_ meal: Nutrition.Meal) -> some View {
+        Button {
+            present(.editMeal(meal))
+        } label: {
+            mealRow(meal)
+        }
+        .buttonStyle(.plain)
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                model.toggleMealStar(id: meal.id)
+            } label: {
+                Label(meal.starred ? "Unstar" : "Star", systemImage: meal.starred ? "star.slash" : "star.fill")
+            }
+            .tint(.orange)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button("Delete", role: .destructive) {
+                model.deleteMeal(id: meal.id)
+            }
+        }
     }
 
     private func supplementRow(_ item: Supplements.Item, counted: Bool) -> some View {
@@ -617,43 +628,23 @@ struct NutritionView: View {
     }
 
     private func mealRow(_ meal: Nutrition.Meal) -> some View {
-        let hasName = !meal.name.isEmpty
-        let title = hasName ? meal.name : (meal.mealType?.localizedTitle ?? String(localized: "Meal"))
-        let badgeTitle = hasName ? meal.mealType?.localizedTitle : nil
+        let title = !meal.name.isEmpty ? meal.name : (meal.mealType?.localizedTitle ?? String(localized: "Meal"))
         let details = macroDetailLine(kcal: meal.kcal, protein: meal.protein, carbs: meal.carbs, fat: meal.fat)
         let rowLayout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
             : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
         return rowLayout {
             VStack(alignment: .leading, spacing: 3) {
-                if !typeSize.isAccessibilitySize, let badgeTitle {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        if meal.starred {
-                            Image(systemName: "star.fill")
-                                .font(.caption)
-                                .foregroundStyle(.yellow)
-                                .accessibilityLabel("Starred")
-                        }
-                        Text(title)
-                            .font(.body)
-                            .foregroundStyle(Theme.Ink.primary)
-                        StatusPill(verbatim: badgeTitle, color: Theme.Ink.secondary)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    if meal.starred {
+                        Image(systemName: "star.fill")
+                            .font(.caption)
+                            .foregroundStyle(.yellow)
+                            .accessibilityLabel("Starred")
                     }
-                } else {
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        if meal.starred {
-                            Image(systemName: "star.fill")
-                                .font(.caption)
-                                .foregroundStyle(.yellow)
-                                .accessibilityLabel("Starred")
-                        }
-                        Text(title)
-                            .font(.body)
-                            .foregroundStyle(Theme.Ink.primary)
-                    }
-                    if let badgeTitle {
-                        StatusPill(verbatim: badgeTitle, color: Theme.Ink.secondary)
-                    }
+                    Text(title)
+                        .font(.body)
+                        .foregroundStyle(Theme.Ink.primary)
                 }
                 if !details.isEmpty {
                     Text(verbatim: details)
@@ -748,6 +739,68 @@ struct NutritionView: View {
         case .protein: "Daily protein over time"
         case .carbs: "Daily carbs over time"
         case .fat: "Daily fat over time"
+        }
+    }
+}
+
+/// Where the day's energy came from (4 kcal per gram of protein and carbs, 9 per gram of fat).
+/// Hidden on a day with no macros.
+private struct MacroRatioBar: View {
+    let macros: Nutrition.Macros
+
+    private struct Part: Identifiable {
+        let id: String
+        let name: String
+        let kcal: Double
+        let color: Color
+    }
+
+    private var parts: [Part] {
+        [
+            Part(id: "p", name: String(localized: "Protein"), kcal: macros.protein * 4, color: Theme.accent),
+            Part(id: "c", name: String(localized: "Carbs"), kcal: macros.carbs * 4, color: Theme.accent.opacity(0.55)),
+            Part(id: "f", name: String(localized: "Fat"), kcal: macros.fat * 9, color: Theme.accent.opacity(0.25)),
+        ]
+    }
+
+    var body: some View {
+        let parts = parts
+        let total = parts.reduce(0) { $0 + $1.kcal }
+        if total > 0 {
+            let labels = parts.map { "\($0.name) \(Int(($0.kcal / total * 100).rounded()))%" }
+            VStack(alignment: .leading, spacing: 8) {
+                GeometryReader { proxy in
+                    HStack(spacing: 0) {
+                        ForEach(parts) { part in
+                            part.color.frame(width: proxy.size.width * part.kcal / total)
+                        }
+                    }
+                }
+                .frame(height: 10)
+                .clipShape(.capsule)
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) { legend(parts, labels) }
+                    VStack(alignment: .leading, spacing: 4) { legend(parts, labels) }
+                }
+            }
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Macro energy split")
+            .accessibilityValue(labels.joined(separator: ", "))
+        }
+    }
+
+    private func legend(_ parts: [Part], _ labels: [String]) -> some View {
+        ForEach(Array(zip(parts, labels)), id: \.0.id) { part, label in
+            HStack(spacing: 5) {
+                Circle().fill(part.color).frame(width: 8, height: 8)
+                Text(verbatim: label)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.Ink.secondary)
+                    .lineLimit(1)
+            }
         }
     }
 }

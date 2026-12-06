@@ -2,7 +2,7 @@ import ActivityKit
 import HexplateCore
 import SwiftUI
 
-/// The running workout's Live Activity (lib/live-activity.js startLiveActivitySync): started,
+/// The running workout's Live Activity: started,
 /// updated and ended as the session and its rest change, and its buttons' taps applied here.
 /// Local updates only: a free team has no push.
 @MainActor

@@ -1,8 +1,8 @@
 import HexplateCore
 import SwiftUI
 
-/// Today: readiness overview, today's planned workout, nutrition rings with AI meal capture,
-/// how the week stands, and the rotation loop.
+/// Today, as a daily briefing: a ledger of four figures, today's planned workout, then the week,
+/// readiness, recovery, nutrition with AI meal capture, and the rotation loop.
 struct HomeView: View {
     private enum HomeSheet: Identifiable {
         case choosingPlan
@@ -72,10 +72,10 @@ struct HomeView: View {
                     .bentoRowSurface()
                 }
 
-                // MARK: Bento Hero Summary (2x2 KPI Grid)
+                // MARK: Telemetry Strip
 
                 Section {
-                    todayHeroGrid(
+                    telemetry(
                         readiness: readiness,
                         weekDays: weekDays,
                         weekLeft: weekLeft,
@@ -86,41 +86,23 @@ struct HomeView: View {
                 } header: {
                     if let date = Day.date(model.today) {
                         Text(date.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Theme.locale)))
-                            .foregroundStyle(Theme.Ink.secondary)
+                            .editorialHeader()
                     }
                 }
-
-                // MARK: Readiness Card
-
-                Section {
-                    ReadinessCard(
-                        result: readiness,
-                        signals: todayCtx.signals,
-                        load: load,
-                        today: model.today
-                    )
-                } footer: {
-                    if let footer = readinessFooter(readiness) {
-                        Text(footer)
-                    }
-                }
-                .bentoRowSurface()
 
                 // MARK: Today's Planned Workout
 
                 Section {
-                    today(ids: todayIds)
-                } header: {
-                    Text("Today’s workout")
+                    EditorialPanel(title: "Today’s workout") { today(ids: todayIds) }
+                        .bentoFlushSection()
                 } footer: {
                     VStack(alignment: .leading, spacing: 2) {
-                        if let chip = Programmes.chip(model.root, today: model.today) { Label(chip, systemImage: "calendar.badge.clock") }
+                        if let chip = Programmes.localizedChip(model.root, today: model.today) { Label(chip, systemImage: "calendar.badge.clock") }
                         if let next { Text(next) }
                     }
                 }
-                .bentoRowSurface()
 
-                // A new profile: a ready-made plan, your own, or your old app's data (Home.jsx Welcome).
+                // A new profile: a ready-made plan, your own, or your old app's data.
                 if model.routines.isEmpty && model.active == nil {
                     Section {
                         Label {
@@ -147,6 +129,43 @@ struct HomeView: View {
                     .bentoRowSurface()
                 }
 
+                Section {
+                    WeekStrip(days: weekDays)
+                        .listRowInsets(EdgeInsets(top: 14, leading: 10, bottom: 14, trailing: 10))
+                } header: {
+                    Text("This week").editorialHeader()
+                } footer: {
+                    if let weekLeft {
+                        Text(weekLeft.left == 0 ? "All done this week. Nice." : "\(weekLeft.left) of \(weekLeft.of) left this week")
+                    }
+                }
+                .bentoRowSurface()
+
+                // MARK: Readiness Card
+
+                Section {
+                    ReadinessCard(
+                        result: readiness,
+                        signals: todayCtx.signals,
+                        load: load,
+                        today: model.today
+                    )
+                } footer: {
+                    if let footer = readinessFooter(readiness) {
+                        Text(footer)
+                    }
+                }
+                .bentoRowSurface()
+
+                // Look & Home -> Recovery tips (profile `recoveryHint`, Health module).
+                if Modules.isOn(model.root, "health"), model.root["recoveryHint"] != .bool(false),
+                   let hint = Recovery.hint(model.root, now: model.now, today: model.today, catalog: model.catalog) {
+                    Section {
+                        RecoveryCard(hint: hint) { present(.swapping) }
+                    }
+                    .bentoRowSurface()
+                }
+
                 // MARK: Nutrition Rings & AI Meal Capture
 
                 Section {
@@ -166,7 +185,7 @@ struct HomeView: View {
                         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                         : AnyLayout(HStackLayout())
                     headerLayout {
-                        Text("Nutrition")
+                        Text("Nutrition").editorialHeader()
                         if !typeSize.isAccessibilitySize {
                             Spacer()
                         }
@@ -185,35 +204,16 @@ struct HomeView: View {
                 }
                 .bentoRowSurface()
 
-                // Look & Home -> Recovery tips (openGym S.recoveryHint, Health module).
-                if Modules.isOn(model.root, "health"), model.root["recoveryHint"] != .bool(false),
-                   let hint = Recovery.hint(model.root, now: model.now, today: model.today, catalog: model.catalog) {
-                    Section {
-                        RecoveryCard(hint: hint) { present(.swapping) }
-                    }
-                    .bentoRowSurface()
-                }
-
                 if model.root["homeMuscleSets"] == .bool(true) {
                     MuscleSetsSection()
                         .bentoRowSurface()
                 }
 
-                Section {
-                    WeekStrip(days: weekDays)
-                        .listRowInsets(EdgeInsets(top: 14, leading: 10, bottom: 14, trailing: 10))
-                } header: {
-                    Text("This week")
-                } footer: {
-                    if let weekLeft {
-                        Text(weekLeft.left == 0 ? "All done this week. Nice." : "\(weekLeft.left) of \(weekLeft.of) left this week")
-                    }
-                }
-                .bentoRowSurface()
-
                 if Schedule.scheduleMode(model.root) == "rotation", let view = Schedule.queueView(model.root, today: model.today) {
-                    Section(view.label.isEmpty ? "The loop" : view.label) {
+                    Section {
                         ForEach(view.items) { QueueRow(item: $0) }
+                    } header: {
+                        Text(view.label.isEmpty ? String(localized: "The loop") : view.label).editorialHeader()
                     }
                     .bentoRowSurface()
                 }
@@ -260,7 +260,7 @@ struct HomeView: View {
         }
     }
 
-    private func todayHeroGrid(
+    private func telemetry(
         readiness: Readiness.Result,
         weekDays: [WeekStrip.DayCell],
         weekLeft: Schedule.Left?,
@@ -297,37 +297,13 @@ struct HomeView: View {
             String(localized: "Set goal")
         }
 
-        return KPIGrid {
-            KPISheenTile(
-                title: "Readiness",
-                value: "\(readiness.score)",
-                detail: readinessDetail,
-                systemImage: "bolt.heart.fill",
-                style: .accent
-            )
-            KPISheenTile(
-                title: "This week",
-                value: weekValue,
-                detail: weekDetail,
-                systemImage: "calendar",
-                style: .neutral
-            )
-            KPISheenTile(
-                title: "Calories",
-                value: Format.number(totals.kcal, decimals: 0),
-                detail: kcalDetail,
-                systemImage: "flame.fill",
-                style: .neutral
-            ) {
+        return TelemetryStrip {
+            LedgerMetricCell(title: "Readiness", value: "\(readiness.score)", delta: readinessDetail)
+            LedgerMetricCell(title: "This week", value: weekValue, delta: weekDetail)
+            LedgerMetricCell(title: "Calories", value: Format.number(totals.kcal, decimals: 0), delta: kcalDetail) {
                 model.tab = "nutrition"
             }
-            KPISheenTile(
-                title: "Protein",
-                value: "\(Format.number(totals.protein, decimals: 0)) g",
-                detail: proteinDetail,
-                systemImage: "fork.knife",
-                style: .accent
-            ) {
+            LedgerMetricCell(title: "Protein", value: "\(Format.number(totals.protein, decimals: 0)) g", delta: proteinDetail) {
                 model.tab = "nutrition"
             }
         }
@@ -343,47 +319,7 @@ struct HomeView: View {
         ForEach(ids, id: \.self) { id in
             if let routine = model.routine(id) {
                 let cid = Schedule.canonical(model.root, id)
-                let logged = done.first { $0.routineId == cid }
-                HStack(spacing: 12) {
-                    Image(systemName: routine.symbol)
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(.tint)
-                        .frame(width: 34, height: 34)
-                        .background(Theme.Surface.inset, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(routine.name)
-                            .font(.headline)
-                            .foregroundStyle(Theme.Ink.primary)
-                        HStack(spacing: 6) {
-                            Text(routine.slots.count == 1 ? "1 exercise" : "\(routine.slots.count) exercises")
-                                .font(.subheadline)
-                                .foregroundStyle(Theme.Ink.secondary)
-                            if routine.isAIClone {
-                                StatusPill(text: "AI-adjusted")
-                            }
-                        }
-                    }
-
-                    Spacer(minLength: 8)
-                    if logged != nil {
-                        Label("Done", systemImage: "checkmark.circle.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.tint)
-                    } else if model.active == nil {
-                        Button("Start") {
-                            model.startWorkout(routineIds: [id])
-                            model.showWorkout = true
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .buttonBorderShape(.capsule)
-                        .foregroundStyle(Theme.ink)
-                        .accessibilityLabel("Start \(routine.name)")
-                    }
-                }
-                .padding(.vertical, 2)
-                .accessibilityElement(children: .contain)
+                briefing(routine, id: id, logged: done.contains { $0.routineId == cid })
             }
         }
         // Trained today on something the plan did not hold.
@@ -391,6 +327,88 @@ struct HomeView: View {
             Label(w.name ?? "Workout", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(Theme.Ink.primary)
         }
+    }
+
+    /// One planned session: name, size, the muscles it trains, and the way in.
+    private func briefing(_ routine: AppModel.Routine, id: String, logged: Bool) -> some View {
+        let exercises = routine.slots.count
+        // A slot without a count asks for one set; the bounds keep a stray synced value from trapping.
+        let sets = routine.slots.reduce(0) { $0 + Int(min(max($1["sets"]?.numberValue ?? 1, 1), 99)) }
+        let muscles = muscleNames(routine)
+        let facts = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 12))
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: routine.symbol)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+                Text(routine.name)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(Theme.Ink.primary)
+                if routine.isAIClone {
+                    StatusPill(text: "AI-adjusted")
+                }
+            }
+
+            HairlineRule()
+            facts {
+                Text(exercises == 1 ? "1 exercise" : "\(exercises) exercises")
+                if !typeSize.isAccessibilitySize {
+                    HairlineRule(vertical: true)
+                }
+                Text(sets == 1 ? "1 set" : "\(sets) sets")
+            }
+            .font(.subheadline)
+            .monospacedDigit()
+            .foregroundStyle(Theme.Ink.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            HairlineRule()
+
+            if !muscles.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(muscles, id: \.self) { StatusPill(verbatim: $0, color: Theme.Ink.secondary) }
+                    }
+                    Text(verbatim: muscles.joined(separator: Theme.listSeparator))
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.Ink.secondary)
+                }
+            }
+
+            if logged {
+                Label("Done", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.tint)
+            } else if model.active == nil {
+                Button {
+                    model.startWorkout(routineIds: [id])
+                    model.showWorkout = true
+                } label: {
+                    Label("Start", systemImage: "play.fill")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .foregroundStyle(Theme.ink)
+                .accessibilityLabel("Start \(routine.name)")
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The main muscle group of each exercise, first appearance first, at most four.
+    private func muscleNames(_ routine: AppModel.Routine) -> [String] {
+        var groups: [String] = []
+        for slot in routine.slots {
+            guard let exercise = slot["id"]?.stringValue.flatMap({ model.catalog[$0] }) else { continue }
+            let group = ExerciseGroups.muscle(of: exercise, catalog: model.catalog)
+            if group != "Other", !groups.contains(group) { groups.append(group) }
+        }
+        return groups.prefix(4).map { tr($0) }
     }
 
     private func readinessFooter(_ result: Readiness.Result) -> String? {
@@ -577,6 +595,8 @@ private struct ReadinessCard: View {
                 .font(.caption)
                 .foregroundStyle(Theme.Ink.secondary)
                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                // "Resting HR" must not end in an ellipsis in a four-column row.
+                .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.7)
                 .fixedSize(horizontal: false, vertical: true)
             Text(value)
                 .font(.system(.subheadline, design: .rounded).weight(.semibold))
@@ -706,14 +726,17 @@ private struct NutritionRingsCard: View {
     }
 }
 
-/// A muscle group still recovering, or one left alone for a while (RecoveryHint.jsx).
+/// A muscle group still recovering, or one left alone for a while.
 private struct RecoveryCard: View {
     @Environment(AppModel.self) private var model
     let hint: Recovery.Hint
     let swap: () -> Void
 
     var body: some View {
-        let words = Recovery.text(hint, today: model.today)
+        let (a, b) = Recovery.templates(hint)
+        let arg = hint.group != nil ? "\(hint.days ?? 0)"
+            : Recovery.dayWord(hint.day, model.today, locale: Theme.locale, yesterday: String(localized: "yesterday"))
+        let words = (tr(a, arg), tr(b, arg))
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "figure.strengthtraining.traditional")
                 .font(.callout.weight(.semibold))
@@ -749,7 +772,7 @@ private struct RecoveryCard: View {
     }
 }
 
-/// Pick what to train on one day instead of the weekly plan (sheets.jsx DayOverride).
+/// Pick what to train on one day instead of the weekly plan.
 struct DaySwapSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -776,7 +799,7 @@ struct DaySwapSheet: View {
                     }
                     Button("Rest", systemImage: "moon.fill") { set(.string("rest")) }.foregroundStyle(.primary)
                 } header: {
-                    Text("Weekly plan: \(weeklyNames.isEmpty ? "Rest" : weeklyNames.joined(separator: " + "))")
+                    Text("Weekly plan: \(weeklyNames.isEmpty ? String(localized: "Rest") : weeklyNames.joined(separator: " + "))")
                 } footer: {
                     Text("Sick, missed a day or want a different session? Pick what to train instead.")
                 }
@@ -851,7 +874,7 @@ private struct WeekStrip: View {
                 }
                 .frame(maxWidth: .infinity)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel([day.spoken, day.isToday ? "today" : nil, day.trained ? "trained" : day.planned ? "planned" : "rest"].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityLabel([day.spoken, day.isToday ? String(localized: "today") : nil, day.trained ? String(localized: "trained") : day.planned ? String(localized: "planned") : String(localized: "rest")].compactMap { $0 }.joined(separator: ", "))
             }
         }
     }
@@ -891,8 +914,8 @@ struct StarterPlanSheet: View {
             List(StarterPlans.all) { plan in
                 Button { if StarterPlans.takesOverDays(model.root, plan) { confirming = plan } else { load(plan) } } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(plan.name)
-                        Text("\(plan.days) days per week · \(plan.about)").font(.subheadline).foregroundStyle(.secondary)
+                        Text(LocalizedStringKey(plan.name))
+                        Text("\(plan.days) days per week · \(String(localized: String.LocalizationValue(plan.about)))").font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
                 .tint(.primary)
@@ -900,7 +923,7 @@ struct StarterPlanSheet: View {
             .navigationTitle("Choose starter plan")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-            .alert("Load \(confirming?.name ?? "")?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { plan in
+            .alert("Load \(confirming.map { String(localized: String.LocalizationValue($0.name)) } ?? "")?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { plan in
                 Button("Load plan") { load(plan) }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in Text("The new plan takes over its weekdays. Your existing routines stay.") }
@@ -910,7 +933,7 @@ struct StarterPlanSheet: View {
     private func load(_ plan: StarterPlans.Plan) {
         let t = model.now
         var n = 0
-        model.change { StarterPlans.load(&$0, plan) { n += 1; return RoutineOps.newId(now: t + Double(n)) } }
+        model.change { StarterPlans.load(&$0, plan, name: { String(localized: String.LocalizationValue($0)) }) { n += 1; return RoutineOps.newId(now: t + Double(n)) } }
         dismiss()
     }
 }

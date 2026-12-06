@@ -3,7 +3,7 @@ import HexplateCore
 import PDFKit
 import SwiftUI
 
-/// "Performance report (PDF)" (openGym ReportSheet + lib/report-print.js): pick a stretch of days,
+/// "Performance report (PDF)": pick a stretch of days,
 /// get its totals, charts, new bests and every set on A4. Opened from Stats and Settings → Data.
 struct ReportView: View {
     @Environment(AppModel.self) private var model
@@ -130,7 +130,7 @@ enum ReportPDF {
     }
 }
 
-/// The report's parts, top to bottom (report-print.js reportPrintHTML).
+/// The report's parts, top to bottom.
 @MainActor
 private struct ReportBlocks {
     let r: Report.Data
@@ -219,7 +219,7 @@ private struct ReportBlocks {
         }
     }
 
-    /// "▲ +3 · 33%": the change against the stretch before; nil when both are empty (report-print.js delta).
+    /// "▲ +3 · 33%": the change against the stretch before; nil when both are empty.
     func delta(_ now: Double, _ before: Double, _ fmt: (Double) -> String) -> String? {
         guard now > 0 || before > 0 else { return nil }
         let d = now - before

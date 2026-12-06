@@ -62,7 +62,7 @@ struct ProgressRing: View {
             Image(systemName: "dumbbell.fill")
         } currentValueLabel: {
             Text(verbatim: "\(done)")
-                .font(.system(.body, design: .rounded).weight(.semibold).monospacedDigit())
+                .font(.system(.body).weight(.semibold).monospacedDigit())
         }
         .gaugeStyle(.accessoryCircularCapacity)
         .widgetAccentable()
@@ -83,7 +83,7 @@ struct WidgetView: View {
                     Image(systemName: "timer")
                 } currentValueLabel: {
                     Text(timerInterval: entry.date...end, countsDown: true)
-                        .font(.system(.caption, design: .rounded).weight(.semibold).monospacedDigit())
+                        .font(.system(.caption).weight(.semibold).monospacedDigit())
                 }
                 .progressViewStyle(.circular)
                 .widgetAccentable()
@@ -117,7 +117,7 @@ struct WidgetView: View {
             Group {
                 if s.total > 0 && s.mode != "today" {
                     Text(verbatim: "\(s.done)")
-                        .font(.system(.title3, design: .rounded).weight(.semibold).monospacedDigit())
+                        .font(.system(.title3).weight(.semibold).monospacedDigit())
                         .widgetAccentable()
                 } else {
                     Image(systemName: s.mode == "today" ? "play.fill" : "dumbbell.fill")
@@ -142,7 +142,7 @@ struct WidgetView: View {
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Text(timerInterval: entry.date...end, countsDown: true)
-                        .font(.system(.title2, design: .rounded).weight(.semibold).monospacedDigit())
+                        .font(.system(.title2).weight(.semibold).monospacedDigit())
                         .widgetAccentable()
                     Text(verbatim: s.title)
                         .font(.caption2)
@@ -154,15 +154,15 @@ struct WidgetView: View {
                         .foregroundStyle(.secondary)
                         .widgetAccentable()
                     Text(verbatim: s.title)
-                        .font(.system(.headline, design: .rounded).weight(.semibold))
+                        .font(.system(.headline).weight(.semibold))
                         .lineLimit(2)
                 } else if s.mode == "set" {
                     Text(verbatim: s.title)
-                        .font(.system(.headline, design: .rounded).weight(.semibold))
+                        .font(.system(.headline).weight(.semibold))
                         .lineLimit(1)
                     if !s.detail.isEmpty {
                         Text(verbatim: s.setLabel.isEmpty ? s.detail : "\(s.setLabel) · \(s.detail)")
-                            .font(.system(.subheadline, design: .rounded).weight(.medium).monospacedDigit())
+                            .font(.system(.subheadline).weight(.medium).monospacedDigit())
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -177,7 +177,7 @@ struct WidgetView: View {
                             .frame(width: 26, height: 16)
                             .widgetAccentable()
                         Text(verbatim: "Hexplate")
-                            .font(.system(.headline, design: .rounded).weight(.semibold))
+                            .font(.system(.headline).weight(.semibold))
                     }
                 }
             }
@@ -248,7 +248,7 @@ struct LauncherView: View {
                     .widgetAccentable()
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: "Hexplate")
-                        .font(.system(.headline, design: .rounded).weight(.semibold))
+                        .font(.system(.headline).weight(.semibold))
                     if entry.state.mode == "today" {
                         Text(verbatim: entry.state.title)
                             .font(.caption2)

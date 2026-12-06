@@ -3,9 +3,9 @@ import HexplateCore
 import UIKit
 
 /* The end-of-rest sound, the buzz and the spoken cues (Settings → Timer alerts). The sounds are
-   openGym's (ios/App/App/RestTone.swift, copied as is below): rendered once to Library/Sounds,
+   synthesised by RestTone below: rendered once to Library/Sounds,
    where a notification can play them too. "Play even on silent" plays through the ring switch;
-   either way other audio only ducks for a moment (RestAlertPlugin tone/speak). */
+   either way other audio only ducks for a moment. */
 
 @MainActor
 enum AlertAudio {
@@ -13,7 +13,7 @@ enum AlertAudio {
     private static let speech = AVSpeechSynthesizer()
     private static let quiet = SpeechEnd()
 
-    /// The sound ids and their names (lib/rest-sounds.js REST_SOUND_LABEL).
+    /// The sound ids and their names.
     static let sounds: [(id: String, name: LocalizedStringResource)] = [
         ("chime", "Chime (louder)"), ("classic", "Classic beeps"), ("bell", "Bell"), ("beep", "Beep-beep"), ("whistle", "Whistle"), ("soft", "Soft"),
     ]
@@ -39,19 +39,20 @@ enum AlertAudio {
         DispatchQueue.main.asyncAfter(deadline: .now() + p.duration + 0.1) { release() }
     }
 
-    /// Says `text` in the app's language (Cantonese for Chinese). `flush` cuts off what is still being said.
+    /// Says `text` in the app's language (Cantonese for Chinese, Taiwanese Mandarin if missing). `flush` cuts off what is still being said.
     static func say(_ text: String, rate: Double, onSilent: Bool, flush: Bool = false) {
         guard !text.isEmpty else { return }
         session(onSilent: onSilent, voice: true)
         if flush && speech.isSpeaking { speech.stopSpeaking(at: .immediate) }
         speech.delegate = quiet
         let u = AVSpeechUtterance(string: text)
-        u.voice = AVSpeechSynthesisVoice(language: Theme.language == "en" ? "en-US" : "zh-HK") ?? AVSpeechSynthesisVoice(language: "zh-TW")
+        let voices = ["en": ["en-US"], "ja": ["ja-JP"], "zh": ["zh-HK", "zh-TW"]][Theme.language] ?? []
+        u.voice = voices.lazy.compactMap { AVSpeechSynthesisVoice(language: $0) }.first
         u.rate = max(AVSpeechUtteranceMinimumSpeechRate, min(AVSpeechUtteranceMaximumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * Float(rate)))
         speech.speak(u)
     }
 
-    /// Slow, normal or fast (lib/speech.js SPEECH_RATES).
+    /// Slow, normal or fast.
     nonisolated static func rate(_ s: [String: JSONValue]) -> Double {
         switch s["speechRate"]?.stringValue { case "slow": 0.8; case "fast": 1.25; default: 1 }
     }
@@ -66,7 +67,7 @@ private final class SpeechEnd: NSObject, AVSpeechSynthesizerDelegate {
     }
 }
 
-/// openGym ios/App/App/RestTone.swift, unchanged.
+/// The rest-end tones, synthesised as PCM samples.
 enum RestTone {
     static let rate = 22050
     /** Silence after the tone, as on Android: Bluetooth earbuds still hold the last note. */
@@ -200,7 +201,7 @@ enum RestTone {
     }
 }
 
-/// What the spoken cues say when a rest starts (lib/spoken-cues.js restStartText): the next set,
+/// What the spoken cues say when a rest starts: the next set,
 /// "Set 3, 80 kilos, 8 reps", with the exercise's name first when it is another exercise's.
 @MainActor
 enum Cues {

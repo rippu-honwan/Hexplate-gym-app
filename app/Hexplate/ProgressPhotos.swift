@@ -4,7 +4,7 @@ import PhotosUI
 import SwiftUI
 
 /// The bytes behind MediaRefs: one file per photo in Application Support/Hexplate/media, named
-/// by its SHA-256 the way the web app's store names them (media-store.js).
+/// by its SHA-256 the way the web app's store names them.
 enum MediaStore {
     static var folder: URL {
         URL.applicationSupportDirectory.appending(path: "Hexplate/media", directoryHint: .isDirectory)

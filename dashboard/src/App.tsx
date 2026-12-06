@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { Header, MobileNav, Sidebar } from '@/components/shell'
+import { CommandBar, PageHeader } from '@/components/shell'
 import { buildMockDataset } from '@/data/mock'
 import { useI18n, type LangCode } from '@/i18n'
 import type { RangeKey, SplitFilter } from '@/lib/analytics'
 import { api } from '@/lib/api'
+import { useLanguageSwitch } from '@/lib/language-switch'
 import type { Granularity } from '@/lib/dates'
 import { VIEW_MAP, formatHashRoute, parseHashRoute, type RouteState, type ViewKey } from '@/nav'
 import type { AiConfigMasked, BootstrapData, HexplateDataset } from '@/types/hexplate'
@@ -30,13 +31,11 @@ function useTheme() {
 
 export default function App() {
   const mockData = useMemo(() => buildMockDataset(), [])
-  const { lang, hasZhStrings, t, applyServerLocale, setLocalLang } = useI18n()
+  const { lang, hasStrings, t, applyServerLocale, setLocalLang } = useI18n()
   const [route, setRoute] = useState<RouteState>(() => parseHashRoute(window.location.hash))
   const [range, setRange] = useState<RangeKey>('30d')
   const [split, setSplit] = useState<SplitFilter>('all')
   const [granularity, setGranularity] = useState<Granularity>('daily')
-  const [collapsed, setCollapsed] = useState(false)
-  const [mobileNav, setMobileNav] = useState(false)
   const [dark, setDark] = useTheme()
 
   const [bootstrap, setBootstrap] = useState<BootstrapData | null>(null)
@@ -80,10 +79,10 @@ export default function App() {
     void refreshServer()
   }, [refreshServer])
 
-  // One-shot self-healing hydration when lang is 'zh' with an empty cached dictionary.
+  // One-shot self-healing hydration when a translated language has no cached dictionary.
   const hydrateAttemptRef = useRef<string | null>(null)
   useEffect(() => {
-    if (hasZhStrings || lang !== 'zh') {
+    if (hasStrings) {
       hydrateAttemptRef.current = null
       return
     }
@@ -93,10 +92,10 @@ export default function App() {
     hydrateAttemptRef.current = attemptKey
     let active = true
     api
-      .i18n('zh')
+      .i18n(lang)
       .then((res) => {
         if (active && Object.keys(res.strings).length > 0) {
-          setLocalLang('zh', res.strings)
+          setLocalLang(lang, res.strings)
         }
       })
       .catch(() => {
@@ -105,7 +104,7 @@ export default function App() {
     return () => {
       active = false
     }
-  }, [hasZhStrings, lang, serverReachable, setLocalLang])
+  }, [hasStrings, lang, serverReachable, setLocalLang])
 
   const handleSetSampleMode = useCallback(
     (next: boolean) => {
@@ -127,6 +126,13 @@ export default function App() {
     },
     [applyServerLocale, refreshServer],
   )
+
+  const langSwitch = useLanguageSwitch({
+    serverReachable,
+    previewOnly: sampleOverride,
+    serverLang: bootstrap?.lang as LangCode | undefined,
+    onLangChanged: handleLangChanged,
+  })
 
   const handleAiUpdated = useCallback((next: AiConfigMasked) => {
     setBootstrap((prev) => (prev ? { ...prev, ai: next } : prev))
@@ -231,9 +237,9 @@ export default function App() {
             serverReachable={serverReachable}
             sampleMode={useSample}
             previewOnly={sampleOverride}
-            serverLang={bootstrap?.lang as LangCode | undefined}
             onSetSampleMode={handleSetSampleMode}
-            onLangChanged={handleLangChanged}
+            onSelectLang={langSwitch.select}
+            langBusy={langSwitch.busy}
           />
         )
       case 'settings-ai':
@@ -252,28 +258,35 @@ export default function App() {
 
   return (
     <TooltipProvider delayDuration={300}>
-      <div className="flex min-h-svh bg-background text-foreground">
-        <Sidebar view={route.view} onSelect={(v) => navigate(v, null)} collapsed={collapsed} aiConfigured={bootstrap?.ai.configured} />
-        <MobileNav open={mobileNav} onOpenChange={setMobileNav} view={route.view} onSelect={(v) => navigate(v, null)} aiConfigured={bootstrap?.ai.configured} />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <Header
-            title={t(meta.label)}
-            lede={t(meta.lede)}
-            showFilters={Boolean(meta.hasAnalyticsFilters && !route.detailId)}
-            range={range}
-            onRange={setRange}
-            split={split}
-            onSplit={setSplit}
-            onToggleSidebar={() => setCollapsed((c) => !c)}
-            onOpenMobileNav={() => setMobileNav(true)}
-            source={useSample ? 'mock' : 'local'}
-            serverReachable={serverReachable}
-            onOpenGeneralSettings={() => navigate('settings-general')}
-          />
-          <main className="mx-auto flex w-full max-w-[1280px] flex-col gap-4 px-4 py-5 md:gap-5 md:px-7 md:py-7">
-            {renderContent()}
-          </main>
-        </div>
+      <div className="min-h-svh bg-background text-foreground">
+        <CommandBar
+          view={route.view}
+          onSelect={(v) => navigate(v, null)}
+          aiConfigured={bootstrap?.ai.configured}
+          dark={dark}
+          onSetDark={setDark}
+          onSelectLang={langSwitch.select}
+          langBusy={langSwitch.busy}
+          source={useSample ? 'mock' : 'local'}
+          serverReachable={serverReachable}
+        />
+        <PageHeader
+          title={t(meta.label)}
+          lede={t(meta.lede)}
+          showFilters={Boolean(meta.hasAnalyticsFilters && !route.detailId)}
+          range={range}
+          onRange={setRange}
+          split={split}
+          onSplit={setSplit}
+        />
+        <main className="mx-auto flex w-full max-w-[1280px] flex-col gap-4 px-4 py-5 md:gap-5 md:px-7 md:py-6">
+          {langSwitch.error && (
+            <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-[13px] text-destructive">
+              {langSwitch.error}
+            </div>
+          )}
+          {renderContent()}
+        </main>
       </div>
     </TooltipProvider>
   )

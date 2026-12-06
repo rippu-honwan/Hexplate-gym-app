@@ -265,7 +265,7 @@ struct MealEditorSheet: View {
                                         .strikethrough(!isIncluded)
                                         .foregroundStyle(isIncluded ? .primary : .secondary)
                                     Spacer(minLength: 8)
-                                    Text("\(Format.number(scaled.kcal, decimals: 0)) kcal")
+                                    Text(verbatim: "\(Format.number(scaled.kcal, decimals: 0)) kcal")
                                         .font(.subheadline)
                                         .monospacedDigit()
                                         .foregroundStyle(.secondary)

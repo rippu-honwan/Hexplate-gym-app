@@ -1,6 +1,6 @@
 import Foundation
 
-/// A routine's icon. The document stores openGym's glyph names (frontend/src/lib/glyphs.js);
+/// A routine's icon. The document stores a glyph name;
 /// each is drawn with the nearest SF Symbol.
 enum Glyph {
     static let groups: [(title: String, names: [String])] = [

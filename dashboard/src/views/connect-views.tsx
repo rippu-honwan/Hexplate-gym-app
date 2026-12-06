@@ -37,8 +37,7 @@ export function SyncDataView({
   readOnly: boolean
   onMutated: () => Promise<void>
 }) {
-  const { lang, t } = useI18n()
-  const locale = lang === 'zh' ? 'zh-Hant' : 'en-US'
+  const { locale, t } = useI18n()
   const [payload, setPayload] = useState<SyncDataPayload | null>(null)
   const [pairCode, setPairCode] = useState<{ code: string; serverAddresses: ServerAddresses } | null>(null)
   const [confirmUnpair, setConfirmUnpair] = useState<string | null>(null)
@@ -209,7 +208,7 @@ export function SyncDataView({
 
       <Panel
         title={t('Versions')}
-        description={t('Every copy the phone sends is kept. The backup is the openGym JSON the app imports; the CSV has one row per set, for a spreadsheet.')}
+        description={t('Every copy the phone sends is kept. The backup is the Hexplate JSON the app imports; the CSV has one row per set, for a spreadsheet.')}
       >
         {!payload || payload.versions.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">{t('No data yet.')}</p>
@@ -358,7 +357,7 @@ export function WebhooksView({ readOnly }: { readOnly: boolean }) {
   return (
     <div className="flex flex-col gap-5">
       {newSecret && (
-        <div className="rounded-2xl border border-primary/40 bg-primary/[0.06] p-4">
+        <div className="rounded-xl border border-primary/40 bg-primary/[0.06] p-4">
           <p className="text-[13.5px] font-medium">{t('Signing secret (shown once)')}</p>
           <p className="mt-0.5 text-[12.5px] text-muted-foreground">{t('Copy this secret now — it cannot be shown again.')}</p>
           <div className="mt-3 flex flex-wrap items-center gap-2">

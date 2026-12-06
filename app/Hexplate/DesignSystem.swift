@@ -9,7 +9,8 @@ enum DesignTokens {
     static let cardPadding: CGFloat = 16
     static let cardContentGap: CGFloat = 12
 
-    static let heroRadius: CGFloat = 24
+    /// The iOS 26 inset-grouped section radius: a smaller one loses its border corners in a `List` row.
+    static let panelRadius: CGFloat = 26
     static let cardRadius: CGFloat = 18
     static let insetRadius: CGFloat = 12
     static let barRadius: CGFloat = 10
@@ -32,269 +33,12 @@ extension View {
         listRowBackground(Theme.Surface.card)
     }
 
-    /// Removes standard list row chrome for single-row custom containers such as a 2x2 KPI grid
-    /// or a standalone `BentoCard`.
+    /// Removes standard list row chrome for single-row custom containers such as an `EditorialPanel`
+    /// or a `TelemetryStrip`.
     func bentoFlushSection() -> some View {
         listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
-    }
-}
-
-// MARK: - BentoCard (Single-Row Container)
-
-/// Borderless quiet-luxury content container (`r=18`) with a neutral primary heading.
-/// Use strictly for single-row content; keep multi-row lists as native `Section`s with `.bentoRowSurface()`.
-struct BentoCard<Trailing: View, Content: View>: View {
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    let title: LocalizedStringKey?
-    @ViewBuilder let trailing: () -> Trailing
-    @ViewBuilder let content: () -> Content
-
-    init(
-        title: LocalizedStringKey? = nil,
-        @ViewBuilder trailing: @escaping () -> Trailing,
-        @ViewBuilder content: @escaping () -> Content
-    ) {
-        self.title = title
-        self.trailing = trailing
-        self.content = content
-    }
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: DesignTokens.cardRadius, style: .continuous)
-        let strokeColor = contrast == .increased ? Theme.Ink.cardBorderHighContrast : Theme.Ink.cardBorder
-        let strokeWidth: CGFloat = contrast == .increased ? 1 : (scheme == .dark ? 0.5 : 0)
-
-        VStack(alignment: .leading, spacing: DesignTokens.cardContentGap) {
-            if let title {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(title)
-                        .font(.headline)
-                        .foregroundStyle(Theme.Ink.primary)
-                    Spacer(minLength: 4)
-                    trailing()
-                }
-            }
-            content()
-        }
-        .padding(DesignTokens.cardPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Surface.card, in: shape)
-        .overlay(shape.strokeBorder(strokeColor, lineWidth: strokeWidth))
-        .shadow(
-            color: scheme == .light ? Color.black.opacity(0.05) : .clear,
-            radius: 1,
-            x: 0,
-            y: 0.5
-        )
-    }
-}
-
-extension BentoCard where Trailing == EmptyView {
-    init(
-        title: LocalizedStringKey? = nil,
-        @ViewBuilder content: @escaping () -> Content
-    ) {
-        self.init(title: title, trailing: { EmptyView() }, content: content)
-    }
-}
-
-// MARK: - BentoInsetRow
-
-/// Soft inset row (`r=12`) for secondary actions or summary rows nested inside a `BentoCard`.
-struct BentoInsetRow<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        content()
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .background(
-                Theme.Surface.inset,
-                in: RoundedRectangle(cornerRadius: DesignTokens.insetRadius, style: .continuous)
-            )
-    }
-}
-
-// MARK: - KPISheenTile & KPIGrid
-
-/// SnowUI-inspired hero metric tile (`r=24`) with calibrated top-to-bottom white sheen.
-/// Contrast with `#FFFFFF` ink is verified >= 4.85:1 across all 8 swatches at the brightest sheen edge.
-struct KPISheenTile: View {
-    enum Style: Sendable {
-        case accent
-        case neutral
-    }
-
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    let title: LocalizedStringKey
-    let value: String
-    let detail: String?
-    let systemImage: String?
-    let style: Style
-    let action: (() -> Void)?
-
-    init(
-        title: LocalizedStringKey,
-        value: String,
-        detail: String? = nil,
-        systemImage: String? = nil,
-        style: Style = .neutral,
-        action: (() -> Void)? = nil
-    ) {
-        self.title = title
-        self.value = value
-        self.detail = detail
-        self.systemImage = systemImage
-        self.style = style
-        self.action = action
-    }
-
-    var body: some View {
-        if let action {
-            Button(action: action) {
-                tileBody
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-        } else {
-            tileBody
-                .accessibilityElement(children: .combine)
-        }
-    }
-
-    private var tileBody: some View {
-        let shape = RoundedRectangle(cornerRadius: DesignTokens.heroRadius, style: .continuous)
-        let baseFill: Color = style == .accent ? Theme.heroAccent : Theme.Surface.neutralHero
-        let sheenBottom: Double = scheme == .dark ? 0.10 : 0.08
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 6) {
-                Text(title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Color.white)
-                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                    .minimumScaleFactor(0.8)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.white.opacity(0.18), in: Capsule())
-                        .accessibilityHidden(true)
-                }
-            }
-
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: value)
-                        .font(.system(.title3, design: .rounded).weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.white)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.8)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let detail, !detail.isEmpty {
-                        Text(verbatim: detail)
-                            .font(.caption.weight(.medium))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.white)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(verbatim: value)
-                        .font(.system(.title3, design: .rounded).weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    Spacer(minLength: 2)
-                    if let detail, !detail.isEmpty {
-                        Text(verbatim: detail)
-                            .font(.caption.weight(.medium))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.white)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                }
-            }
-        }
-        .padding(DesignTokens.cardPadding)
-        .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
-        .background(baseFill, in: shape)
-        .overlay {
-            shape.fill(
-                LinearGradient(
-                    colors: [
-                        Color.white.opacity(reduceTransparency ? 0 : 0.02),
-                        Color.white.opacity(reduceTransparency ? 0 : sheenBottom),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-            .allowsHitTesting(false)
-        }
-        .overlay {
-            shape.strokeBorder(
-                Color.white.opacity(contrast == .increased ? 0.35 : 0.08),
-                lineWidth: contrast == .increased ? 1 : 0.5
-            )
-            .allowsHitTesting(false)
-        }
-        .contentShape(shape)
-    }
-}
-
-/// Adaptive eager 2x2 container for `KPISheenTile`s: renders 2-up rows at standard text sizes
-/// and collapses to a single column at Accessibility Dynamic Type sizes. Uses eager `VStack`/`HStack`
-/// + `Group(subviews:)` keyed by `dynamicTypeSize` so self-sizing `List` rows always recalculate
-/// their exact height after live Dynamic Type changes, even when a tab was off-screen.
-struct KPIGrid<Content: View>: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        Group(subviews: content()) { subviews in
-            if typeSize.isAccessibilitySize {
-                VStack(spacing: DesignTokens.kpiGap) {
-                    ForEach(subviews) { view in
-                        view
-                    }
-                }
-            } else {
-                let rowCount = (subviews.count + 1) / 2
-                VStack(spacing: DesignTokens.kpiGap) {
-                    ForEach(0..<rowCount, id: \.self) { row in
-                        let first = row * 2
-                        let second = first + 1
-                        HStack(spacing: DesignTokens.kpiGap) {
-                            subviews[first]
-                            if second < subviews.count {
-                                subviews[second]
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .id(typeSize)
     }
 }
 
@@ -315,6 +59,8 @@ struct QuietInlineTabs<Selection: Hashable>: View {
     let label: LocalizedStringKey
     let options: [Option]
     @Binding var selection: Selection
+    /// Where a tab sits in its 44pt target.
+    var tabAlignment: Alignment = .leading
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -356,7 +102,7 @@ struct QuietInlineTabs<Selection: Hashable>: View {
                         .fill(isSelected ? Theme.accent : Color.clear)
                         .frame(height: 2)
                 }
-                .frame(maxWidth: vertical ? .infinity : nil, minHeight: 44, alignment: .leading)
+                .frame(maxWidth: vertical ? .infinity : nil, minHeight: 44, alignment: tabAlignment)
                 .contentShape(.rect)
             }
             .buttonStyle(.borderless)
@@ -368,7 +114,7 @@ struct QuietInlineTabs<Selection: Hashable>: View {
 
 // MARK: - StatusPill
 
-/// Restrained SnowUI status capsule: 10% tinted fill with a 0.5pt hairline border at 22% opacity.
+/// Status capsule: 10% tinted fill with a hairline border, which alone grows under Increase Contrast.
 struct StatusPill: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -403,10 +149,197 @@ struct StatusPill: View {
         .foregroundStyle(color)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(color.opacity(contrast == .increased ? 0.18 : 0.10), in: Capsule())
+        .background(color.opacity(0.10), in: Capsule())
         .overlay(
             Capsule().strokeBorder(color.opacity(contrast == .increased ? 0.55 : 0.22), lineWidth: contrast == .increased ? 1 : 0.5)
         )
+    }
+}
+
+// MARK: - Precision Editorial primitives
+
+/// A 1pt rule, darker under Increase Contrast.
+struct HairlineRule: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+    var vertical = false
+
+    var body: some View {
+        Rectangle()
+            .fill(contrast == .increased ? Theme.Ink.cardBorderHighContrast : Theme.Ink.hairline)
+            .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct EditorialFrame: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: DesignTokens.panelRadius, style: .continuous)
+        content
+            .background(Theme.Surface.card, in: shape)
+            .overlay {
+                shape
+                    .strokeBorder(contrast == .increased ? Theme.Ink.cardBorderHighContrast : Theme.Ink.hairline, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+extension View {
+    /// Section heading: tracked capitals in English; Chinese and Japanese stay as written,
+    /// medium weight and untracked.
+    @ViewBuilder
+    func editorialHeader() -> some View {
+        let heading = foregroundStyle(Theme.Ink.primary).accessibilityAddTraits(.isHeader)
+        if Theme.language == "en" {
+            heading.font(.footnote.weight(.bold)).textCase(.uppercase).tracking(0.8)
+        } else {
+            heading.font(.subheadline.weight(.medium))
+        }
+    }
+}
+
+/// Flat hairline-framed panel. Single-row content only: keep multi-row lists as native `Section`s
+/// with `.bentoRowSurface()`.
+struct EditorialPanel<Trailing: View, Content: View>: View {
+    let title: LocalizedStringKey?
+    @ViewBuilder let trailing: () -> Trailing
+    @ViewBuilder let content: () -> Content
+
+    init(
+        title: LocalizedStringKey? = nil,
+        @ViewBuilder trailing: @escaping () -> Trailing,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.trailing = trailing
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.cardContentGap) {
+            if let title {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(title).editorialHeader()
+                    Spacer(minLength: 4)
+                    trailing()
+                }
+            }
+            content()
+        }
+        .padding(DesignTokens.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(EditorialFrame())
+    }
+}
+
+extension EditorialPanel where Trailing == EmptyView {
+    init(title: LocalizedStringKey? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.init(title: title, trailing: { EmptyView() }, content: content)
+    }
+}
+
+/// A framed row of `LedgerMetricCell`s divided by vertical hairlines; one column at
+/// Accessibility text sizes. Eager stacks re-identified by size, so a self-sizing `List` row
+/// remeasures after a live Dynamic Type change, even on a tab that was off screen.
+struct TelemetryStrip<Content: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 0))
+
+        layout {
+            Group(subviews: content()) { cells in
+                ForEach(cells) { cell in
+                    // Fills the row's height, so the rule on its leading edge runs the whole strip.
+                    cell
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .overlay(alignment: stacked ? .top : .leading) {
+                            if cell.id != cells.first?.id {
+                                HairlineRule(vertical: !stacked)
+                            }
+                        }
+                }
+            }
+        }
+        // The strip is as tall as its tallest cell, not as tall as it is offered.
+        .fixedSize(horizontal: false, vertical: true)
+        .modifier(EditorialFrame())
+        .id(typeSize)
+    }
+}
+
+/// One figure in a ledger: label, value in aligned digits, optional change pill, goal bar and note.
+struct LedgerMetricCell: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    let title: LocalizedStringKey
+    let value: String
+    var delta: String? = nil
+    var deltaColor: Color = Theme.accent
+    var progress: Double? = nil
+    var note: String? = nil
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        if let action {
+            Button(action: action) { cell }
+                .buttonStyle(.borderless)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+        } else {
+            cell.accessibilityElement(children: .combine)
+        }
+    }
+
+    private var cell: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Theme.Ink.secondary)
+            Text(verbatim: value)
+                .font(.title3.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(Theme.Ink.primary)
+            if let delta, !delta.isEmpty {
+                StatusPill(verbatim: delta, color: deltaColor)
+            }
+            if let progress {
+                ProgressView(value: min(max(progress, 0), 1))
+                    .tint(Theme.accent)
+            }
+            if let note {
+                Text(verbatim: note)
+                    .font(.caption2)
+                    .foregroundStyle(Theme.Ink.secondary)
+            }
+        }
+        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+        .minimumScaleFactor(0.7)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(.rect)
+    }
+}
+
+/// In-page segment switcher: underlined tabs on a hairline rail. Never a stand-in for `TabView`.
+struct SectionTabRail<Selection: Hashable>: View {
+    let label: LocalizedStringKey
+    let options: [QuietInlineTabs<Selection>.Option]
+    @Binding var selection: Selection
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            QuietInlineTabs(label: label, options: options, selection: $selection, tabAlignment: .bottomLeading)
+            HairlineRule()
+        }
+        .padding(.horizontal, 12)
     }
 }
 
@@ -714,6 +647,37 @@ private struct QuietChartXDomain: ViewModifier {
     }
 }
 
+#Preview("Precision Editorial") {
+    struct Demo: View {
+        @State private var tab = 0
+
+        var body: some View {
+            ScrollView {
+                VStack(spacing: DesignTokens.sectionSpacing) {
+                    SectionTabRail(
+                        label: "Range",
+                        options: [.init(value: 0, title: "1M"), .init(value: 1, title: "6M"), .init(value: 2, title: "1Y")],
+                        selection: $tab
+                    )
+                    TelemetryStrip {
+                        LedgerMetricCell(title: "Readiness", value: "86", delta: "Ready")
+                        LedgerMetricCell(title: "This week", value: "3 / 4")
+                        LedgerMetricCell(title: "Protein", value: "120 g", delta: "75%")
+                    }
+                    EditorialPanel(title: "Weekly Volume") {
+                        StatusPill(text: "On track")
+                    } content: {
+                        Text(verbatim: "14,850 kg").monospacedDigit()
+                    }
+                }
+                .padding(DesignTokens.screenMargin)
+            }
+            .background(Theme.Surface.canvas)
+        }
+    }
+    return Demo()
+}
+
 #Preview("Quiet-Luxury Design System") {
     struct Demo: View {
         @State private var tab = 0
@@ -733,15 +697,7 @@ private struct QuietChartXDomain: ViewModifier {
         var body: some View {
             List {
                 Section {
-                    KPIGrid {
-                        KPISheenTile(title: "Readiness", value: "86", detail: "Ready", systemImage: "bolt.fill", style: .accent)
-                        KPISheenTile(title: "This week", value: "3 / 4", detail: "1 left", systemImage: "calendar", style: .neutral)
-                    }
-                }
-                .bentoFlushSection()
-
-                Section {
-                    BentoCard(title: "Weekly Volume") {
+                    EditorialPanel(title: "Weekly Volume") {
                         StatusPill(text: "On track")
                     } content: {
                         QuietInlineTabs(

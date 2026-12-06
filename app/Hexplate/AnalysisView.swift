@@ -5,7 +5,7 @@ import SwiftUI
 /// fatigue BodyMap with recovery detail sheet, and the existing StatsContent sections.
 struct AnalysisView: View {
     private enum AnalysisSheet: Identifiable {
-        case coach
+        case coach(draft: String)
         case coachProfile
         case muscle(String)
         case stats(StatsSheet)
@@ -100,14 +100,8 @@ struct AnalysisView: View {
                             .foregroundStyle(.orange)
                     }
 
-                    Button {
-                        undoFeedback = nil
-                        undoError = nil
-                        present(.coach)
-                    } label: {
-                        Label("Ask AI Coach", systemImage: "sparkles")
-                    }
-                    .disabled(!ai.isAvailableForCoach)
+                    coachPromptBar
+                    coachQuickPrompts
 
                     Button {
                         present(.coachProfile)
@@ -133,7 +127,7 @@ struct AnalysisView: View {
                     }
                     .foregroundStyle(Theme.Ink.primary)
                 } header: {
-                    Text("AI Coach")
+                    Text("AI Coach").editorialHeader()
                 } footer: {
                     if !ai.isAvailableForCoach {
                         Text("Connect to your server in Profile → Settings → Server to ask AI Coach.")
@@ -174,7 +168,7 @@ struct AnalysisView: View {
                         .foregroundStyle(Theme.Ink.primary)
                     }
                 } header: {
-                    Text("Muscle fatigue")
+                    Text("Muscle fatigue").editorialHeader()
                 } footer: {
                     Text("Tap any muscle to inspect fatigue, last session sets, and estimated hours until recovered.")
                 }
@@ -190,8 +184,8 @@ struct AnalysisView: View {
                 model.analysisSheetOpen = false
             }) { activeSheet in
                 switch activeSheet {
-                case .coach:
-                    CoachSheet()
+                case .coach(let draft):
+                    CoachSheet(initialDraft: draft)
                 case .coachProfile:
                     CoachProfileSheet()
                 case .muscle(let slug):
@@ -339,6 +333,81 @@ struct AnalysisView: View {
             }
         } catch {
             undoError = String(localized: "Could not undo the AI change. Try again.")
+        }
+    }
+
+    private func openCoach(draft: String = "") {
+        undoFeedback = nil
+        undoError = nil
+        present(.coach(draft: draft))
+    }
+
+    private var promptShape: AnyShape {
+        typeSize.isAccessibilitySize ? AnyShape(.rect(cornerRadius: 22, style: .continuous)) : AnyShape(.capsule)
+    }
+
+    private var coachPromptBar: some View {
+        Button {
+            openCoach()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "sparkles")
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+                Text("Ask AI Coach")
+                    .foregroundStyle(Theme.Ink.secondary)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.Ink.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, typeSize.isAccessibilitySize ? 10 : 0)
+            .frame(minHeight: 48)
+            // A capsule turns into a blob once the text wraps: a rounded rectangle at Accessibility sizes.
+            .background(Theme.Surface.inset, in: promptShape)
+            .contentShape(promptShape)
+        }
+        .buttonStyle(.borderless)
+        .disabled(!ai.isAvailableForCoach)
+        .opacity(ai.isAvailableForCoach ? 1 : 0.4)
+        .listRowSeparator(.hidden)
+    }
+
+    /// The coach sheet's quick prompts; a chip fills the composer and sends nothing.
+    /// One column at Accessibility text sizes, where a sideways row would cut the text off.
+    private var coachQuickPrompts: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) { promptChips }
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) { promptChips }
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+        .disabled(!ai.isAvailableForCoach)
+        .opacity(ai.isAvailableForCoach ? 1 : 0.4)
+    }
+
+    private var promptChips: some View {
+        ForEach(CoachSheet.quickPrompts(model), id: \.self) { prompt in
+            Button {
+                openCoach(draft: prompt)
+            } label: {
+                Text(verbatim: prompt)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.Ink.primary)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 44)
+                    .background(Theme.Surface.inset, in: .rect(cornerRadius: 22, style: .continuous))
+                    .contentShape(.rect(cornerRadius: 22, style: .continuous))
+            }
+            .buttonStyle(.borderless)
         }
     }
 

@@ -32,10 +32,10 @@ struct ProfileView: View {
 
         NavigationStack(path: $path) {
             List {
-                // MARK: Profile Bento Hero Summary
+                // MARK: Athlete dossier strip
 
                 Section {
-                    profileHeroGrid(
+                    dossierStrip(
                         bodyOn: bodyOn,
                         motivationOn: motivationOn,
                         strengthOn: strengthOn,
@@ -45,6 +45,57 @@ struct ProfileView: View {
                     )
                     .bentoFlushSection()
                 }
+
+                Section {
+                    TrainingCalendarView(
+                        byDay: Stats.workoutsByDay(model.root),
+                        today: model.today,
+                        weekStart: weekStart
+                    ) { iso, ids in
+                        let validIds = ids.filter { model.workout(id: $0) != nil }
+                        guard !validIds.isEmpty else { return }
+                        if validIds.count == 1 {
+                            path.append(WorkoutLink(id: validIds[0]))
+                        } else {
+                            pickingDay = DayWorkouts(id: iso, workoutIds: validIds)
+                        }
+                    }
+
+                    if model.months.isEmpty {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("No workouts yet")
+                                    .font(.headline)
+                                    .foregroundStyle(Theme.Ink.primary)
+                                Text("Import your backup to see your history here.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(Theme.Ink.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "dumbbell")
+                                .foregroundStyle(.tint)
+                                .accessibilityHidden(true)
+                        }
+                        Button("Import data", systemImage: "square.and.arrow.down") { importing = true }
+                    }
+                } header: {
+                    Text("Training calendar").editorialHeader()
+                }
+                .bentoRowSurface()
+
+                LastWeekTargetsSection()
+
+                // MARK: History and Settings
+
+                Section {
+                    if !model.months.isEmpty {
+                        NavigationLink(value: ProfileRoute.history) {
+                            LabeledContent("All workouts", value: "\(model.history?.workouts.count ?? 0)")
+                        }
+                    }
+                    Button("Settings", systemImage: "gearshape") { settings = true }
+                }
+                .bentoRowSurface()
 
                 if motivationOn {
                     WrappedHomeSection()
@@ -83,56 +134,17 @@ struct ProfileView: View {
                 }
 
                 if let latest = model.months.first?.items.first {
-                    Section("Latest workout") {
+                    Section {
                         NavigationLink(value: WorkoutLink(id: latest.id)) { WorkoutRow(item: latest) }
+                    } header: {
+                        Text("Latest workout").editorialHeader()
                     }
                     .bentoRowSurface()
                 }
 
-                Section("Training calendar") {
-                    TrainingCalendarView(
-                        byDay: Stats.workoutsByDay(model.root),
-                        today: model.today,
-                        weekStart: weekStart
-                    ) { iso, ids in
-                        let validIds = ids.filter { model.workout(id: $0) != nil }
-                        guard !validIds.isEmpty else { return }
-                        if validIds.count == 1 {
-                            path.append(WorkoutLink(id: validIds[0]))
-                        } else {
-                            pickingDay = DayWorkouts(id: iso, workoutIds: validIds)
-                        }
-                    }
-
-                    if model.months.isEmpty {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("No workouts yet")
-                                    .font(.headline)
-                                    .foregroundStyle(Theme.Ink.primary)
-                                Text("Import your backup to see your history here.")
-                                    .font(.subheadline)
-                                    .foregroundStyle(Theme.Ink.secondary)
-                            }
-                        } icon: {
-                            Image(systemName: "dumbbell")
-                                .foregroundStyle(.tint)
-                                .accessibilityHidden(true)
-                        }
-                        Button("Import data", systemImage: "square.and.arrow.down") { importing = true }
-                    } else {
-                        NavigationLink(value: ProfileRoute.history) {
-                            LabeledContent("All workouts", value: "\(model.history?.workouts.count ?? 0)")
-                        }
-                    }
-                }
-                .bentoRowSurface()
-
                 if strengthOn {
                     RMProgressSection(rows: rmRows)
                 }
-
-                LastWeekTargetsSection()
             }
             .bentoListCanvas()
             .navigationTitle("Profile")
@@ -193,7 +205,7 @@ struct ProfileView: View {
         }
     }
 
-    private func profileHeroGrid(
+    private func dossierStrip(
         bodyOn: Bool,
         motivationOn: Bool,
         strengthOn: Bool,
@@ -225,46 +237,26 @@ struct ProfileView: View {
             return ("–", String(localized: "4 weeks"))
         }()
 
-        return KPIGrid {
+        return TelemetryStrip {
             if bodyOn {
-                KPISheenTile(
-                    title: "Body weight",
-                    value: weightValue,
-                    detail: weightDetail,
-                    systemImage: "scalemass.fill",
-                    style: .accent
-                ) {
+                LedgerMetricCell(title: "Body weight", value: weightValue, delta: weightDetail) {
                     model.presentWeightSheet = true
                 }
             }
 
-            KPISheenTile(
+            LedgerMetricCell(
                 title: "Workouts",
                 value: "\(totalWorkouts)",
-                detail: String(localized: "All time"),
-                systemImage: "figure.strengthtraining.traditional",
-                style: bodyOn ? .neutral : .accent,
+                delta: String(localized: "All time"),
                 action: model.months.isEmpty ? nil : { path.append(ProfileRoute.history) }
             )
 
             if let streak {
-                KPISheenTile(
-                    title: "Week streak",
-                    value: "\(streak.current)",
-                    detail: tr("Best: {0}", streak.best),
-                    systemImage: "flame.fill",
-                    style: .neutral
-                )
+                LedgerMetricCell(title: "Week streak", value: "\(streak.current)", delta: tr("Best: {0}", streak.best))
             }
 
             if strengthOn {
-                KPISheenTile(
-                    title: "1RM (4w)",
-                    value: rmValue,
-                    detail: rmDetail,
-                    systemImage: "bolt.fill",
-                    style: .accent
-                )
+                LedgerMetricCell(title: "1RM (4w)", value: rmValue, delta: rmDetail)
             }
         }
     }
@@ -287,7 +279,7 @@ struct ProfileView: View {
     }
 }
 
-private func signedDelta(_ value: Double, decimals: Int = 1) -> String {
+func signedDelta(_ value: Double, decimals: Int = 1) -> String {
     let text = Format.number(abs(value), decimals: decimals)
     if text == "0" { return "0" }
     return (value > 0 ? "+" : "-") + text
@@ -321,7 +313,7 @@ private struct DayWorkoutPickerSheet: View {
                         if let item = lookup[id] {
                             WorkoutRow(item: item)
                         } else if let workout = model.workout(id: id) {
-                            Text(workout.name ?? "Workout").font(.headline)
+                            Text(workout.name ?? String(localized: "Workout")).font(.headline)
                         }
                     }
                     .buttonStyle(.plain)
@@ -360,7 +352,7 @@ private struct RMProgressSection: View {
     var body: some View {
         let activeGroups = rows.filter { $0.id != "Overall" && $0.current != nil }.count
 
-        Section("Estimated 1RM progress") {
+        Section {
             if activeGroups == 0 {
                 Text("No 1RM data yet.")
                     .font(.subheadline)
@@ -383,6 +375,8 @@ private struct RMProgressSection: View {
                     }
                 }
             }
+        } header: {
+            Text("Estimated 1RM progress").editorialHeader()
         }
         .bentoRowSurface()
     }
@@ -459,7 +453,7 @@ private struct LastWeekTargetsSection: View {
                 MuscleTargetRow(row: row)
             }
         } header: {
-            Text("Last week’s targets")
+            Text("Last week’s targets").editorialHeader()
         } footer: {
             Text("Ticked-off work sets, shared out by how much each exercise works a muscle.")
         }

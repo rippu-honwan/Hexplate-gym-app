@@ -6,11 +6,12 @@ import WidgetKit
 /*
  * Hexplate on the Apple Watch, laid out like the watch's own apps: one primary action per screen
  * as a big round button in the middle, secondary actions small at the edges, the Digital Crown as
- * the obvious value control, black background, the accent colour only on the primary action.
+ * the obvious value control, black background, flat hairline panels, the accent on the primary
+ * action, the progress rail and the bar beside what is up next.
  *
  *   start   today's workout as one big Start, the other routines in a short list below
  *   3-2-1   with Apple Health on, a countdown before it starts (the heart-rate sensor warms up)
- *   set     weight × reps in big rounded numerals, the round Done, the set dots; the crown turns
+ *   set     weight × reps in big numerals, the round Done, the set strip; the crown turns
  *           the reps (or the weight, after a tap on it), marked by the crown symbol under it
  *           and, when the profile rates effort, RPE or RIR in a small disc beside Done
  *   rest    a full-screen ring around a huge countdown, +15 s and Skip as small round buttons
@@ -18,7 +19,7 @@ import WidgetKit
  *   finish  after the last exercise, one round button
  *   summary the workout at its end: time, sets, volume, heart rate, calories, records; Done
  * Exercises are vertical pages (swipe), with the system's page indicator. Each kind of set has its
- * own look: a warm-up is orange and says so, a per-side set says Left or Right, a bodyweight set
+ * own look: a warm-up is yellow and says so, a per-side set says Left or Right, a bodyweight set
  * shows the reps (and added weight, when there is some), a superset says so and goes in turns.
  *
  * Battery: nothing ticks while nothing runs (no timers at the start screen), the animation and the
@@ -69,58 +70,85 @@ struct DemoEnvironment: ViewModifier {
 }
 
 enum Theme {
-    /// Quiet-luxury OLED Watch accent: fixed Glacier Teal (#5BBAC6, 9.28:1 with black ink),
-    /// independent of the phone accent setting for consistent mid-set glanceability.
-    static let accent = Color(red: 0x5B / 255, green: 0xBA / 255, blue: 0xC6 / 255)
+    /// Burnt copper, the app's default accent in its Dark shade (8.56:1 with black ink). Fixed on the
+    /// watch, whatever accent the phone uses, so a glance between sets always reads the same.
+    static let accent = Color(red: 0xF0 / 255, green: 0x8C / 255, blue: 0x4B / 255)
     /// Ink drawn on the accent surface.
     static let ink = Color.black
     /*
      * Semantic status colors (one meaning each across iPhone and Apple Watch):
-     *   accent  Glacier Teal  primary action and up-next row
+     *   accent  Burnt Copper  primary action and what is up next
      *   yellow                warm-up set
      *   green                 heart rate ready to end rest
      *   purple                personal record
      *   magenta               superset
-     *   orange                auto-end / fatigue warning
      *   red                   rest overrun, heart rate, live recording
+     * Warnings (auto-end, fatigue) are white with their own shape or symbol: orange would read as
+     * the accent.
      */
     static let warmup = Color(red: 1, green: 0xd6 / 255, blue: 0x0a / 255)
     static let record = Color(red: 0xbf / 255, green: 0x5a / 255, blue: 0xf2 / 255)
     static let superset = Color(red: 1, green: 0x4f / 255, blue: 0xd8 / 255)
-    static let surfaceInactive = Color(red: 0x1A / 255, green: 0x1B / 255, blue: 0x1F / 255)
-    static let surfaceActive = Color(red: 0x24 / 255, green: 0x26 / 255, blue: 0x2C / 255)
-    static let hairline = Color.white.opacity(0.09)
-    static let hairlineHighContrast = Color.white.opacity(0.28)
-    static let focusRim = accent.opacity(0.65)
-    static let focusRimHighContrast = accent.opacity(0.95)
+    /// Matte graphite panels on black; the focused or up-next one is a step lighter.
+    static let surfaceInactive = Color(red: 0x14 / 255, green: 0x14 / 255, blue: 0x17 / 255)
+    static let surfaceActive = Color(red: 0x1C / 255, green: 0x1C / 255, blue: 0x21 / 255)
+    static let hairline = Color.white.opacity(0.10)
+    static let hairlineHighContrast = Color.white.opacity(0.26)
+    static let focusRim = accent.opacity(0.95)
     static let dim = Color.white.opacity(0.14)
     /// Minimum tap target dimension.
     static let tap: CGFloat = 44
-    /// Machined obsidian graphite tile surface; focused tile elevates to `#24262C`.
-    static func tile(_ on: Bool) -> LinearGradient {
-        LinearGradient(
-            colors: on
-                ? [surfaceActive, Color(red: 0x1C / 255, green: 0x1D / 255, blue: 0x22 / 255)]
-                : [surfaceInactive, Color(red: 0x14 / 255, green: 0x15 / 255, blue: 0x18 / 255)],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-    }
-    /// Subtle top-edge sheen along focused obsidian tiles.
-    static let tileEdge = LinearGradient(
-        colors: [Color.white.opacity(0.16), Color.white.opacity(0.02)],
-        startPoint: .top,
-        endPoint: .bottom
-    )
-    /// Calibrated top sheen for the solid Glacier Teal up-next row (keeps black ink >= 9.0:1).
-    static let upNextSheen = LinearGradient(
-        colors: [Color.white.opacity(0.14), .clear],
-        startPoint: .top,
-        endPoint: .bottom
-    )
+    static let corner: CGFloat = 10
 }
 
-/// MyGym: Liquid Glass behind a round control, the functional layer only (never a tile or a list
+/// A flat panel framed by a hairline. `active` is a step lighter, `bar` marks what is up next.
+struct Panel: ViewModifier {
+    var active = false
+    var bar = false
+    var border: Color? = nil
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)
+        let line = border ?? (contrast == .increased ? Theme.hairlineHighContrast : Theme.hairline)
+        content
+            .background(shape.fill(active ? Theme.surfaceActive : Theme.surfaceInactive))
+            .overlay(shape.strokeBorder(line, lineWidth: contrast == .increased ? 1 : 0.5).allowsHitTesting(false))
+            .sideBar(bar)
+    }
+}
+
+extension View {
+    /// The accent at the leading edge: the mark of what the crown turns or what comes next.
+    func sideBar(_ on: Bool) -> some View {
+        overlay(alignment: .leading) {
+            if on {
+                Capsule().fill(Theme.accent).frame(width: 3).padding(.vertical, 6).padding(.leading, 2)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+/// The workout's sets done, as a rail along the top of a screen.
+struct SetRail: View {
+    let done: Int
+    let total: Int
+
+    var body: some View {
+        GeometryReader { g in
+            Rectangle().fill(Theme.dim)
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(Theme.accent).frame(width: g.size.width * CGFloat(done) / CGFloat(max(1, total)))
+                }
+        }
+        .frame(height: 2)
+        .accessibilityElement()
+        .accessibilityLabel(Text("\(done) of \(total) sets"))
+    }
+}
+
+/// Liquid Glass behind a round control, the functional layer only (never a tile or a list
 /// row). Before watchOS 26, and with the wrist down (Always On), the plain `fallback` disc as before.
 struct GlassDisc: ViewModifier {
     var tint: Color? = nil
@@ -182,7 +210,7 @@ struct RootView: View {
         .simultaneousGesture(TapGesture().onEnded { store.ackRestOver(); store.cancelAutoEnd() })
         // The complication's Start: today's workout, when none runs yet.
         .onOpenURL { url in
-            guard url.scheme == "hexplate-watch" || url.scheme == "opengym-watch" else { return }
+            guard url.scheme == "hexplate-watch" else { return }
             if url.host == "start", store.workout == nil, let today = store.ready?.today { store.start(today) }
         }
         .onChange(of: store.widgetState) { state in
@@ -193,22 +221,22 @@ struct RootView: View {
     }
 }
 
-/// A word in a small capsule: "Warm-up", "Left", "Superset".
+/// A word in a small framed label: "Warm-up", "Left", "Superset".
 struct Tag: View {
     let text: Text
     let color: Color
 
     var body: some View {
         text
-            .font(.system(.caption2, design: .rounded).weight(.bold))
+            .font(.system(.caption2).weight(.bold))
             .textCase(.uppercase)
             .foregroundStyle(color)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(Capsule().fill(color.opacity(0.14)))
-            .overlay(Capsule().strokeBorder(color.opacity(0.30), lineWidth: 0.5))
+            .background(RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.14)))
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(color.opacity(0.45), lineWidth: 0.5))
     }
 }
 
@@ -234,11 +262,10 @@ struct RoundButton: View {
     var size: CGFloat = 76
     /// The label under the button, said in words (on by default: "Done" under the check).
     var caption = true
-    /// MyGym: the Apple Watch double tap presses this button (it must sit on the Button itself).
+    /// The Apple Watch double tap presses this button (it must sit on the Button itself).
     var doubleTap = false
     let action: () -> Void
     @Environment(\.isLuminanceReduced) private var dimmed
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         VStack(spacing: 3) {
@@ -248,16 +275,6 @@ struct RoundButton: View {
                     .foregroundStyle(dimmed ? Theme.accent : Theme.ink)
                     .frame(width: size, height: size)
                     .modifier(GlassDisc(tint: Theme.accent, fallback: dimmed ? Color.clear : Theme.accent))
-                    .overlay(
-                        Circle().fill(
-                            LinearGradient(
-                                colors: [Color.white.opacity((dimmed || reduceTransparency) ? 0 : 0.16), .clear],
-                                startPoint: .top,
-                                endPoint: .center
-                            )
-                        )
-                        .allowsHitTesting(false)
-                    )
                     .overlay(Circle().stroke(Theme.accent, lineWidth: dimmed ? 2 : 0))
             }
             .buttonStyle(.plain)
@@ -267,6 +284,12 @@ struct RoundButton: View {
             if caption { label.font(.caption2.weight(.semibold)).foregroundStyle(dimmed ? Color.secondary : Theme.accent).lineLimit(1) }
         }
     }
+}
+
+extension View {
+    /// A row of corner buttons on a page that reaches the bottom edge: nudged inwards so the
+    /// display's round corners do not trim the discs. The page's layout stays as it is.
+    func clearOfCorners() -> some View { padding(.horizontal, 10).offset(y: -8) }
 }
 
 /// A small round secondary button at an edge: an SF Symbol on a dim disc, a 44 pt target.
@@ -319,7 +342,7 @@ struct CountdownView: View {
                     ZStack {
                         CountdownRing(start: from, end: from.addingTimeInterval(Double(Countdown.seconds)))
                         Text(verbatim: "\(n)")
-                            .font(.system(size: 64, weight: .bold, design: .rounded).monospacedDigit())
+                            .font(.system(size: 64, weight: .bold).monospacedDigit())
                             .foregroundStyle(Theme.accent)
                     }
                     .aspectRatio(1, contentMode: .fit)
@@ -334,6 +357,7 @@ struct CountdownView: View {
                 EdgeButton(systemImage: "xmark", label: Text("Cancel")) { if let cancel = cancel { cancel() } else { store.cancelCountdown() } }
                 Spacer()
             }
+            .clearOfCorners()
         }
         .ignoresSafeArea(edges: .bottom)
     }
@@ -357,22 +381,21 @@ struct IdleView: View {
             ScrollView {
                 VStack(spacing: 10) {
                     if let today = ready.today {
-                        VStack(spacing: 2) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text("Today")
-                                .font(.system(.caption2, design: .rounded).weight(.semibold))
+                                .font(.system(.caption2).weight(.semibold))
                                 .foregroundStyle(Theme.accent)
                             Text(today.name)
-                                .font(.system(.headline, design: .rounded).weight(.semibold))
+                                .font(.system(.headline).weight(.semibold))
                                 .foregroundStyle(.white)
                                 .lineLimit(2)
                                 .minimumScaleFactor(0.7)
-                                .multilineTextAlignment(.center)
+                                .multilineTextAlignment(.leading)
                         }
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.tile(false)))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.5))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .modifier(Panel(bar: true))
                         .accessibilityElement(children: .combine)
 
                         RoundButton(systemImage: "play.fill", label: Text("Start workout")) { store.start(today) }
@@ -383,7 +406,7 @@ struct IdleView: View {
                                 Button { store.start(pair.element) } label: {
                                     HStack {
                                         Text(pair.element.name)
-                                            .font(.system(.body, design: .rounded).weight(.medium))
+                                            .font(.system(.body).weight(.medium))
                                             .foregroundStyle(.white)
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.8)
@@ -395,8 +418,7 @@ struct IdleView: View {
                                     }
                                     .frame(minHeight: Theme.tap)
                                     .padding(.horizontal, 12)
-                                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.tile(false)))
-                                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.5))
+                                    .modifier(Panel())
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -431,9 +453,8 @@ struct IdleView: View {
 
 /* ---------- the exercises, one per page ---------- */
 
-/// MyGym (docs/dev/rep-counter.md): the workout is a list of its exercises; a tap opens one. On
-/// its page the crown turns the numbers and never moves to another exercise (upstream: vertical
-/// pages, the crown paging through them).
+/// The workout is a list of its exercises; a tap opens one. On
+/// its page the crown turns the numbers and never moves to another exercise.
 struct ExercisePager: View {
     @EnvironmentObject var store: SessionStore
 
@@ -454,7 +475,7 @@ struct ExercisePager: View {
     }
 }
 
-/// MyGym: the list's title: the workout's name, how far through it is under it.
+/// The list's title: the workout's name, how far through it is under it, and the rail.
 struct ListHeader: View {
     let name: String
     let done: Int
@@ -463,10 +484,13 @@ struct ListHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: name)
-                .font(.system(.title3, design: .rounded).weight(.bold))
+                .font(.system(.title3).weight(.bold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-            if total > 0 { Text("\(done) of \(total) sets").font(.caption2.monospacedDigit()).foregroundStyle(.secondary) }
+            if total > 0 {
+                Text("\(done) of \(total) sets").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                SetRail(done: done, total: total).padding(.top, 3).accessibilityHidden(true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 6)
@@ -475,24 +499,21 @@ struct ListHeader: View {
     }
 }
 
-/// MyGym: an exercise's sets as a thin ring: empty, part way round, or full with a check. On the
-/// lit row (the exercise up next) it is drawn in black.
+/// An exercise's sets as a thin ring: empty, part way round, or full with a check.
 struct ProgressDisc: View {
     let done: Int
     let total: Int
-    var lit = false
 
     var body: some View {
-        let color = lit ? Theme.ink : Theme.accent
         ZStack {
             if total > 0, done == total {
-                Circle().fill(color)
-                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(lit ? Theme.accent : Theme.ink)
+                Circle().fill(Theme.accent)
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.ink)
             } else {
-                Circle().stroke((lit ? Theme.ink : Color.white).opacity(0.18), lineWidth: 2.5)
+                Circle().stroke(Color.white.opacity(0.18), lineWidth: 2.5)
                 Circle()
                     .trim(from: 0, to: total > 0 ? CGFloat(done) / CGFloat(total) : 0)
-                    .stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .stroke(Theme.accent, lineWidth: 2.5)
                     .rotationEffect(.degrees(-90))
             }
         }
@@ -504,7 +525,6 @@ struct ProgressDisc: View {
 /// The workout's exercises with their sets done, the one up next marked; Finish at the end.
 struct ExerciseList: View {
     @EnvironmentObject var store: SessionStore
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let entries = store.workout?.entries ?? []
@@ -518,35 +538,27 @@ struct ExerciseList: View {
                         let total = pair.element.sets.count
                         let done = pair.element.sets.filter { $0.done }.count
                         let all = done == total
-                        // The exercise up next: solid Glacier Teal (#5BBAC6) fill with black ink (9.28:1).
+                        // The exercise up next: a lighter row with the accent at its edge.
                         let up = pair.offset == store.entryIndex && !all
-                        let rowShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
                         Button { store.open(entry: pair.offset) } label: {
                             HStack(spacing: 8) {
-                                ProgressDisc(done: done, total: total, lit: up)
+                                ProgressDisc(done: done, total: total)
                                 Text(pair.element.name)
-                                    .font(.system(.body, design: .rounded).weight(up ? .semibold : .medium))
+                                    .font(.system(.body).weight(up ? .semibold : .medium))
                                     .lineLimit(2)
                                     .minimumScaleFactor(0.8)
                                     .multilineTextAlignment(.leading)
-                                    .foregroundStyle(up ? Theme.ink : (all ? Color.secondary : Color.white))
+                                    .foregroundStyle(all ? Color.secondary : Color.white)
                                 Spacer(minLength: 2)
                                 Text(verbatim: "\(done)/\(total)")
-                                    .font(.system(.caption2, design: .rounded).monospacedDigit())
-                                    .foregroundStyle(up ? Theme.ink.opacity(0.75) : Color.secondary)
+                                    .font(.system(.caption2).monospacedDigit())
+                                    .foregroundStyle(up ? Theme.accent : Color.secondary)
                                     .accessibilityHidden(true)
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .frame(maxWidth: .infinity, minHeight: Theme.tap)
-                            .background(rowShape.fill(up ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.tile(false))))
-                            .overlay {
-                                if up && !reduceTransparency {
-                                    rowShape.fill(Theme.upNextSheen).allowsHitTesting(false)
-                                } else if !up {
-                                    rowShape.strokeBorder(Theme.hairline, lineWidth: 0.5).allowsHitTesting(false)
-                                }
-                            }
+                            .modifier(Panel(active: up, bar: up))
                             .contentShape(Rectangle())
                             .accessibilityElement(children: .combine)
                             .accessibilityValue(Text("\(done) of \(total) sets"))
@@ -559,13 +571,12 @@ struct ExerciseList: View {
                             Image(systemName: "flag.checkered").font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(Theme.accent)
                                 .frame(width: 22, height: 22).accessibilityHidden(true)
-                            Text("Finish workout").font(.system(.body, design: .rounded).weight(.medium))
+                            Text("Finish workout").font(.system(.body).weight(.medium))
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 10)
                         .frame(maxWidth: .infinity, minHeight: Theme.tap)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.tile(false)))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.5))
+                        .modifier(Panel())
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -578,14 +589,14 @@ struct ExerciseList: View {
 }
 
 extension View {
-    /// MyGym: the Apple Watch double tap (thumb and finger, watchOS 11, Series 9 and later) presses
+    /// The Apple Watch double tap (thumb and finger, watchOS 11, Series 9 and later) presses
     /// this button: Start set and Done without the other hand.
     @ViewBuilder func primaryDoubleTap(_ on: Bool = true) -> some View {
         if on, #available(watchOS 11.0, *) { self.handGestureShortcut(.primaryAction) } else { self }
     }
 }
 
-/// The weight's step on the watch (MyGym): 0.5 kg (1 lb) on the crown and on − and +, fine enough
+/// The weight's step on the watch: 0.5 kg (1 lb) on the crown and on − and +, fine enough
 /// for any cable stack (3.5, 6.5, 8.5 kg).
 func weightStep(_ unit: String) -> Double { unit == "lb" ? 1 : 0.5 }
 
@@ -609,8 +620,8 @@ struct StepButton: View {
 }
 
 /*
- * A number the Digital Crown turns right on the exercise page (MyGym): the tile in focus has the
- * accent outline, a tap hands the crown to the other one. The crown counts steps in `raw`, which
+ * A number the Digital Crown turns right on the exercise page: the tile in focus has the
+ * accent bar at its edge, a tap hands the crown to the other one. The crown counts steps in `raw`, which
  * SwiftUI moves smoothly between two; the value only ever takes a whole step, so no 5.1 shows on
  * the way from 5 to 6.
  */
@@ -629,43 +640,37 @@ struct CrownTile<Field: Hashable>: View {
     @ScaledMetric(relativeTo: .largeTitle) private var largeSize: CGFloat = 42
     @Environment(\.isLuminanceReduced) private var dimmed
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     // ponytail: how far the crown turns per step is a guess until the user has felt it (.low: the
     // most turning per step, as upstream's reps editor).
     static var sensitivity: DigitalCrownRotationalSensitivity { .low }
 
     var body: some View {
         let on = focus.wrappedValue == field && !dimmed
-        let tileShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let fillStyle: AnyShapeStyle = if dimmed {
-            AnyShapeStyle(Color.clear)
-        } else if reduceTransparency {
-            AnyShapeStyle(on ? Theme.surfaceActive : Theme.surfaceInactive)
-        } else {
-            AnyShapeStyle(Theme.tile(on))
-        }
+        let tileShape = RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)
+        let fill: Color = dimmed ? .clear : (on ? Theme.surfaceActive : Theme.surfaceInactive)
         let borderColor: Color = if dimmed {
             Theme.dim
-        } else if on {
-            contrast == .increased ? Theme.focusRimHighContrast : Theme.focusRim
+        } else if contrast == .increased {
+            on ? Theme.focusRim : Theme.hairlineHighContrast
         } else {
-            contrast == .increased ? Theme.hairlineHighContrast : Theme.hairline
+            Theme.hairline
         }
-        let borderWidth: CGFloat = (on || dimmed || contrast == .increased) ? 1 : 0.5
+        let borderWidth: CGFloat = (dimmed || contrast == .increased) ? 1 : 0.5
 
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(verbatim: formatNumber(value))
-                    .font(.system(size: large ? largeSize : size, weight: .semibold, design: .rounded).monospacedDigit())
+                    .font(.system(size: large ? largeSize : size, weight: .semibold).monospacedDigit())
                     // The digits roll up or down like a wheel as the number changes.
                     .contentTransition(.numericText(value: value))
                     .animation(.snappy(duration: 0.2), value: value)
+                    .layoutPriority(1)  // shrink to fit before anything truncates
                 if let u = unit {
-                    Text(verbatim: u).font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
+                    Text(verbatim: u).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).fixedSize()
                 }
             }
             .lineLimit(1)
-            .minimumScaleFactor(0.5)
+            .minimumScaleFactor(0.35)  // four digits and a decimal fit on 42 mm at the largest size
             HStack(spacing: 2) {
                 if on {
                     Image(systemName: "digitalcrown.arrow.clockwise.fill").font(.system(size: 8)).accessibilityHidden(true)
@@ -678,13 +683,11 @@ struct CrownTile<Field: Hashable>: View {
         .foregroundStyle(tint.opacity(dimmed ? 0.7 : (on ? 1 : 0.62)))
         .frame(maxWidth: .infinity, minHeight: Theme.tap)
         .padding(.vertical, 3)
-        .background(tileShape.fill(fillStyle))
-        .overlay {
-            if on && !reduceTransparency {
-                tileShape.strokeBorder(Theme.tileEdge, lineWidth: 1).allowsHitTesting(false)
-            }
-        }
+        // Room for the bar, so the digits never run under it.
+        .padding(.horizontal, 6)
+        .background(tileShape.fill(fill))
         .overlay(tileShape.strokeBorder(borderColor, lineWidth: borderWidth).allowsHitTesting(false))
+        .sideBar(on)
         .contentShape(Rectangle())
         .focusable()
         .focused(focus, equals: field)
@@ -725,7 +728,7 @@ struct ExercisePage: View {
     let index: Int
     @State private var editing: EditField?
     @State private var confirmSkip = false
-    /// The number the crown turns (MyGym): the weight first, a tap on Reps hands it over.
+    /// The number the crown turns: the weight first, a tap on Reps hands it over.
     enum Crown: Hashable { case weight, reps }
     @FocusState private var crown: Crown?
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -740,7 +743,12 @@ struct ExercisePage: View {
             let current = index == store.entryIndex
             VStack(spacing: 0) {
                 header(entry)
-                Spacer(minLength: 2)
+                    // In the gap below the name, adding little height: a full page (bodyweight on 42 mm)
+                    // would otherwise be pushed up under the clock.
+                    .overlay(alignment: .bottom) {
+                        SetRail(done: store.progress.done, total: store.progress.total).offset(y: 3)
+                    }
+                Spacer(minLength: 5)
                 if let si = si {
                     let row = entry.sets[si]
                     tags(entry, row)
@@ -757,12 +765,13 @@ struct ExercisePage: View {
                         numbers(entry, row, unit: entry.weightUnit(w.unit), current: current)
                     }
                     if current && store.fatigueWarned {
-                        Tag(text: Text(verbatim: "Slowing down"), color: .orange).padding(.bottom, 2)
+                        Tag(text: Text(Image(systemName: "exclamationmark.triangle.fill")) + Text(verbatim: " ") + Text("Slowing down"),
+                            color: .white).padding(.bottom, 2)
                     }
                     if let over = store.restOverSince {
-                        // MyGym: the rest ran out and the next set has not started: how long ago, in red.
+                        // The rest ran out and the next set has not started: how long ago, in red.
                         (Text(verbatim: "-") + Text(timerInterval: over...Date.distantFuture, countsDown: false))
-                            .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
+                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
                             .foregroundStyle(.red)
                             .padding(.top, 1)
                     } else if store.show.showLast, let last = entry.last, !last.isEmpty {
@@ -821,7 +830,7 @@ struct ExercisePage: View {
 
     /// Weight × reps as two tiles; a bodyweight set: the reps big, the added weight small.
     @ViewBuilder private func numbers(_ entry: Entry, _ row: SetRow, unit: String, current: Bool) -> some View {
-        // MyGym: only the exercise up is on screen (ExercisePager), so the numbers are the store's.
+        // Only the exercise up is on screen (ExercisePager), so the numbers are the store's.
         let weight = store.weight
         let tint = row.warmup ? Theme.warmup : Color.white
         if entry.isBodyweight {
@@ -860,7 +869,7 @@ struct ExercisePage: View {
 
     @ViewBuilder private func header(_ entry: Entry) -> some View {
         HStack(alignment: .top, spacing: 6) {
-            // MyGym: back to the list of exercises.
+            // Back to the list of exercises.
             Button { store.browsing = true } label: {
                 Image(systemName: "list.bullet")
                     .font(.system(size: 12, weight: .bold))
@@ -874,7 +883,7 @@ struct ExercisePage: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text(entry.name)
-                    .font(.system(.footnote, design: .rounded).weight(.semibold))
+                    .font(.system(.footnote).weight(.semibold))
                     // One line at the large sizes (shrunk to fit): two would push the page up into the clock.
                     .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
                     .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.6 : 0.8)
@@ -910,7 +919,7 @@ struct ExercisePage: View {
         if entry.isTimed || entry.isCardio {
             doneButton(entry, current: current)
         } else {
-            // MyGym: − and + for the number the crown is on, either side of Start set / Done.
+            // − and + for the number the crown is on, either side of Start set / Done.
             HStack(spacing: 8) {
                 StepButton(symbol: "minus", label: Text("Less")) { nudge(-1, entry) }
                 doneButton(entry, current: current)
@@ -946,7 +955,7 @@ struct ExercisePage: View {
                     // Auto-end (setting): the set ends when this ring has run out; a tap stops it.
                     .overlay {
                         if current, let at = store.autoEndAt {
-                            CountdownRing(start: at.addingTimeInterval(-SessionStore.autoEndCountdown), end: at, color: .orange)
+                            CountdownRing(start: at.addingTimeInterval(-SessionStore.autoEndCountdown), end: at, color: .white)
                                 .frame(width: doneSize + 10, height: doneSize + 10)
                                 .allowsHitTesting(false)
                         }
@@ -980,7 +989,7 @@ struct WorkoutExtras: View {
                 }
                 if show.showKcal { CaloriesText(health: store.health) }
             }
-            .font(.system(size: 11, weight: .medium, design: .rounded))
+            .font(.system(size: 11, weight: .medium))
             .foregroundStyle(.secondary)
             .lineLimit(1)
         }
@@ -988,7 +997,7 @@ struct WorkoutExtras: View {
 }
 
 /// The set's effort as a small disc beside Done: the scale's name over the number, in the phone's
-/// colour for it (lib/effort.js), or a dash while it is not rated. A tap opens it on the crown.
+/// colour for it, or a dash while it is not rated. A tap opens it on the crown.
 struct EffortButton: View {
     let kind: String
     let value: Double?
@@ -998,9 +1007,9 @@ struct EffortButton: View {
         let color = value.map { Effort.color(kind, $0) } ?? Color.white
         Button(action: tap) {
             VStack(spacing: -1) {
-                Text(verbatim: Effort.name(kind)).font(.system(size: 9, weight: .bold, design: .rounded)).foregroundStyle(.secondary)
+                Text(verbatim: Effort.name(kind)).font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
                 Text(verbatim: value.map(formatNumber) ?? "–")
-                    .font(.system(size: 16, weight: .semibold, design: .rounded).monospacedDigit())
+                    .font(.system(size: 16, weight: .semibold).monospacedDigit())
                     .foregroundStyle(color)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
@@ -1019,7 +1028,7 @@ struct EffortButton: View {
 }
 
 extension Effort {
-    /// The phone's band colours (index.css --purple … --green, then the accent's soft tone).
+    /// The phone's effort band colours, hardest first.
     static func color(_ kind: String, _ value: Double) -> Color {
         [Color.purple, .red, .orange, .yellow, .green, .teal][band(kind, value)]
     }
@@ -1048,20 +1057,18 @@ struct ValueTile: View {
     @ScaledMetric(relativeTo: .largeTitle) private var largeSize: CGFloat = 42
     @Environment(\.isLuminanceReduced) private var dimmed
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        let tileShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let fillStyle: AnyShapeStyle = dimmed ? AnyShapeStyle(Color.clear) : (reduceTransparency ? AnyShapeStyle(Theme.surfaceActive) : AnyShapeStyle(Theme.tile(true)))
-        let borderColor: Color = dimmed ? Theme.dim : (contrast == .increased ? Theme.focusRimHighContrast : Theme.focusRim)
+        let tileShape = RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)
+        let borderColor: Color = dimmed ? Theme.dim : (contrast == .increased ? Theme.focusRim : Theme.hairline)
 
         Button(action: tap) {
             VStack(spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
                     Text(verbatim: value)
-                        .font(.system(size: large ? largeSize : size, weight: .semibold, design: .rounded).monospacedDigit())
+                        .font(.system(size: large ? largeSize : size, weight: .semibold).monospacedDigit())
                     if let u = unit {
-                        Text(verbatim: u).font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
+                        Text(verbatim: u).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                     }
                 }
                 .lineLimit(1)
@@ -1073,8 +1080,9 @@ struct ValueTile: View {
             .frame(maxWidth: .infinity, minHeight: Theme.tap)
             .padding(.vertical, 3)
             // Always On: no lit tiles, only their outline (less light, the numbers still read).
-            .background(tileShape.fill(fillStyle))
+            .background(tileShape.fill(dimmed ? Color.clear : Theme.surfaceActive))
             .overlay(tileShape.strokeBorder(borderColor, lineWidth: 1))
+            .sideBar(!dimmed)
         }
         .buttonStyle(.plain)
         // VoiceOver: "Weight, 62.5 kg, button: tap to change it".
@@ -1113,7 +1121,7 @@ struct ValueEditor: View {
         case .seconds: return 5
         }
     }
-    /// The crown's and the buttons' step. MyGym: a weight moves in 0.5 kg (weightStep).
+    /// The crown's and the buttons' step. a weight moves in 0.5 kg (weightStep).
     private var crownStep: Double { field == .weight ? weightStep(unit) : step }
     /// What shows and what is saved: the crown's value on its step (it glides between two).
     private var snapped: Double { (value / crownStep).rounded() * crownStep }
@@ -1158,10 +1166,10 @@ struct ValueEditor: View {
                 VStack(spacing: 0) {
                     HStack(alignment: .firstTextBaseline, spacing: 2) {
                         Text(verbatim: shown)
-                            .font(.system(size: size, weight: .semibold, design: .rounded).monospacedDigit())
+                            .font(.system(size: size, weight: .semibold).monospacedDigit())
                             .foregroundStyle(shownColor)
                             .contentTransition(.numericText())
-                        if let s = suffix { Text(verbatim: s).font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(.secondary) }
+                        if let s = suffix { Text(verbatim: s).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary) }
                     }
                     .lineLimit(1)
                     .minimumScaleFactor(0.4)
@@ -1212,7 +1220,7 @@ struct ValueEditor: View {
     }
 
     private func nudge(_ d: Double) {
-        // From where the crown left it (MyGym: no snap to the step's grid, 8.5 + 2.5 is 11), kept
+        // From where the crown left it (no snap to the step's grid, 8.5 + 2.5 is 11), kept
         // on the crown's grid.
         let next = ((value + d) / crownStep).rounded() * crownStep
         value = min(range.upperBound, max(range.lowerBound, next))
@@ -1251,12 +1259,12 @@ struct WeighInView: View {
         let p = WeighIn.parts(store.bodyWeight)
         ScrollView {
             VStack(spacing: 6) {
-                Text("Quick check-in").font(.system(.headline, design: .rounded))
+                Text("Quick check-in").font(.system(.headline))
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
                     digits(String(Int(p.whole)), .whole, whole, 20...(store.unit == "lb" ? 700 : 320))
-                    Text(verbatim: ".").font(.system(size: size, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
+                    Text(verbatim: ".").font(.system(size: size, weight: .semibold)).foregroundStyle(.secondary)
                     digits(String(Int(p.tenth)), .tenth, tenth, 0...9)
-                    Text(verbatim: " " + store.unit).font(.system(size: 13, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
+                    Text(verbatim: " " + store.unit).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
@@ -1295,13 +1303,13 @@ struct WeighInView: View {
     private func digits(_ text: String, _ which: Part, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
         let on = part == which
         return Text(verbatim: text)
-            .font(.system(size: which == .whole ? size : size * 0.8, weight: .semibold, design: .rounded).monospacedDigit())
+            .font(.system(size: which == .whole ? size : size * 0.8, weight: .semibold).monospacedDigit())
             .foregroundStyle(on ? Theme.accent : Color.white)
             .contentTransition(.numericText())
             .padding(.horizontal, 4)
             .frame(minWidth: Theme.tap * 0.7, minHeight: Theme.tap)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(on ? AnyShapeStyle(Theme.tile(true)) : AnyShapeStyle(Color.clear)))
+            .background(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)
+                .fill(on ? Theme.surfaceActive : Color.clear))
             .contentShape(Rectangle())
             .focusable()
             .focused($part, equals: which)
@@ -1311,8 +1319,8 @@ struct WeighInView: View {
     }
 }
 
-/// One dot per set: filled when done, ringed when it is the one up, orange and small for a warm-up,
-/// half-filled for a per-side set with one side done, hollow and dim when skipped. A tap picks a set.
+/// One segment per set in a strip: filled when done, framed when it is the one up, yellow and short
+/// for a warm-up, half-filled for a per-side set with one side done, dashed when skipped. A tap picks a set.
 struct SetDots: View {
     let entry: Entry
     let current: Int?
@@ -1326,12 +1334,13 @@ struct SetDots: View {
                 let s = pair.element
                 let color = s.warmup ? Theme.warmup : Color.white
                 let half = !s.done && (s.sides.map { $0.L.done || $0.R.done } ?? false)
-                Circle()
+                let segment = RoundedRectangle(cornerRadius: 2)
+                segment
                     .fill(s.done ? color : (half ? color.opacity(0.5) : Theme.dim))
-                    .overlay(Circle().stroke(color, lineWidth: pair.offset == current ? 1.5 : 0))
-                    .overlay(Circle().stroke(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [1.5, 1.5]))
+                    .overlay(segment.stroke(color, lineWidth: pair.offset == current ? 1.5 : 0))
+                    .overlay(segment.stroke(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [1.5, 1.5]))
                         .opacity(skipped(pair.offset) && !s.done ? 1 : 0))
-                    .frame(width: s.warmup ? 6 : 9, height: s.warmup ? 6 : 9)
+                    .frame(width: s.warmup ? 8 : 13, height: s.warmup ? 5 : 7)
                     .frame(width: 16, height: 16)
                     .contentShape(Rectangle())
                     .onTapGesture { if !s.done { pick(pair.offset) } }
@@ -1362,11 +1371,11 @@ struct FinishPage: View {
     var body: some View {
         VStack(spacing: 8) {
             Text(verbatim: store.workout?.name ?? "")
-                .font(.system(.footnote, design: .rounded).weight(.semibold))
+                .font(.system(.footnote).weight(.semibold))
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
             RoundButton(systemImage: "flag.checkered", label: Text("Finish workout")) { confirming = true }
-            // MyGym: back to the list of exercises.
+            // Back to the list of exercises.
             EdgeButton(systemImage: "list.bullet", label: Text("Exercises")) { store.browsing = true }
             let p = store.progress
             if p.total > 0 {
@@ -1428,14 +1437,14 @@ struct RestView: View {
                                   color: store.hrReadyAt == nil ? Theme.accent : .green)
                 }
                 VStack(spacing: 1) {
-                    // MyGym: the heart rate says ready (setting): the rest can end here
+                    // The heart rate says ready (setting): the rest can end here
                     if store.hrReadyAt != nil {
-                        Text(verbatim: "Ready").font(.caption2.weight(.bold)).foregroundStyle(.green)
+                        Text("Ready").font(.caption2.weight(.bold)).foregroundStyle(.green)
                     } else {
                         Text("Rest").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                     }
                     Text(timerInterval: min(Date(), end)...end, countsDown: true)
-                        .font(.system(size: store.show.restRing ? countdownSize : countdownSize * 1.35, weight: .semibold, design: .rounded).monospacedDigit())
+                        .font(.system(size: store.show.restRing ? countdownSize : countdownSize * 1.35, weight: .semibold).monospacedDigit())
                         .minimumScaleFactor(0.5)
                         .lineLimit(1)
                         .multilineTextAlignment(.center)
@@ -1450,8 +1459,9 @@ struct RestView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
-                        .minimumScaleFactor(0.7)
+                        .minimumScaleFactor(0.5)
                         .multilineTextAlignment(.center)
+                        .padding(.horizontal, 12)  // the ring narrows here (42 mm)
                     }
                     if store.offline {
                         Text("Saved on the watch, syncs later")
@@ -1471,6 +1481,7 @@ struct RestView: View {
                 Spacer()
                 EdgeButton(systemImage: "forward.end.fill", label: Text("Skip")) { store.skipRestAndGo() }
             }
+            .clearOfCorners()
             .opacity(dimmed ? 0 : 1)
         }
         .ignoresSafeArea(edges: .bottom)
@@ -1492,7 +1503,7 @@ struct HoldView: View {
                 VStack(spacing: 1) {
                     Text(store.entry?.name ?? "").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
                     Text(timerInterval: min(Date(), end)...end, countsDown: true)
-                        .font(.system(size: countdownSize, weight: .semibold, design: .rounded).monospacedDigit())
+                        .font(.system(size: countdownSize, weight: .semibold).monospacedDigit())
                         .minimumScaleFactor(0.5)
                         .lineLimit(1)
                         .multilineTextAlignment(.center)
@@ -1506,6 +1517,7 @@ struct HoldView: View {
                 Spacer()
                 EdgeButton(systemImage: "stop.fill", label: Text("Stop")) { store.endHold(early: true) }
             }
+            .clearOfCorners()
             .opacity(dimmed ? 0 : 1)
         }
         .ignoresSafeArea(edges: .bottom)
@@ -1524,7 +1536,6 @@ struct SummaryView: View {
 
     @EnvironmentObject var store: SessionStore
     @Environment(\.locale) private var locale
-    @Environment(\.dynamicTypeSize) private var typeSize
     let summary: WorkoutSummary
 
     private var numericMetrics: [MetricItem] {
@@ -1568,7 +1579,7 @@ struct SummaryView: View {
                                 .foregroundStyle(Theme.accent)
                                 .accessibilityHidden(true)
                             Text(summary.endedOnPhone ? LocalizedStringKey("Ended on your iPhone") : LocalizedStringKey("Workout saved"))
-                                .font(.system(.headline, design: .rounded).weight(.semibold))
+                                .font(.system(.headline).weight(.semibold))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Text(verbatim: summary.name)
@@ -1576,41 +1587,17 @@ struct SummaryView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    if typeSize.isAccessibilitySize {
-                        VStack(spacing: 6) {
-                            ForEach(metrics) { item in
-                                statCard(item.label, item.value)
-                            }
-                            if let avg = summary.hrAvg, let top = summary.hrMax {
-                                statCard(Text("Heart rate"), Text("\(Int(avg)) avg · \(Int(top)) max"), color: .red)
-                            }
+                    VStack(spacing: 0) {
+                        ForEach(Array(metrics.enumerated()), id: \.element.id) { i, item in
+                            if i > 0 { Theme.hairline.frame(height: 1) }
+                            ledgerRow(item.label, item.value)
                         }
-                    } else {
-                        let rowCount = (metrics.count + 1) / 2
-                        Grid(horizontalSpacing: 6, verticalSpacing: 6) {
-                            ForEach(0..<rowCount, id: \.self) { row in
-                                let first = row * 2
-                                let second = first + 1
-                                if second < metrics.count {
-                                    GridRow {
-                                        statCard(metrics[first].label, metrics[first].value)
-                                        statCard(metrics[second].label, metrics[second].value)
-                                    }
-                                } else {
-                                    GridRow {
-                                        statCard(metrics[first].label, metrics[first].value)
-                                            .gridCellColumns(2)
-                                    }
-                                }
-                            }
-                            if let avg = summary.hrAvg, let top = summary.hrMax {
-                                GridRow {
-                                    statCard(Text("Heart rate"), Text("\(Int(avg)) avg · \(Int(top)) max"), color: .red)
-                                        .gridCellColumns(2)
-                                }
-                            }
+                        if let avg = summary.hrAvg, let top = summary.hrMax {
+                            Theme.hairline.frame(height: 1)
+                            ledgerRow(Text("Heart rate"), Text("\(Int(avg)) avg · \(Int(top)) max"), color: .red)
                         }
                     }
+                    .modifier(Panel())
 
                     if !summary.prs.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
@@ -1622,8 +1609,7 @@ struct SummaryView: View {
                         }
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.tile(false)))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.record.opacity(0.35), lineWidth: 0.75))
+                        .modifier(Panel(border: Theme.record.opacity(0.45)))
                         .accessibilityElement(children: .combine)
                     }
                     if store.offline {
@@ -1633,7 +1619,7 @@ struct SummaryView: View {
                     }
                     Button { store.closeSummary() } label: {
                         Text("Done")
-                            .font(.system(.body, design: .rounded).weight(.semibold))
+                            .font(.system(.body).weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: Theme.tap)
                     }
                     .tint(Theme.accent)
@@ -1649,25 +1635,24 @@ struct SummaryView: View {
         }
     }
 
-    private func statCard(_ label: Text, _ value: Text, color: Color = .white) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            label
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-            value
-                .font(.system(.headline, design: .rounded).weight(.semibold).monospacedDigit())
-                .foregroundStyle(color)
-                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                .minimumScaleFactor(0.65)
-                .fixedSize(horizontal: false, vertical: true)
+    /// Label and value on one line; a long value or large text puts the value under its label.
+    private func ledgerRow(_ label: Text, _ value: Text, color: Color = .white) -> some View {
+        let name = label.font(.caption2.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
+        let number = value.font(.system(.headline).weight(.semibold).monospacedDigit()).foregroundStyle(color)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                name
+                Spacer(minLength: 4)
+                number.lineLimit(1)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                name.minimumScaleFactor(0.75)
+                number.lineLimit(2).minimumScaleFactor(0.65).fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 9)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.tile(false)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.5))
+        .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
     }
 
@@ -1766,7 +1751,7 @@ struct DebugView: View {
     }
 }
 
-/// MyGym: how hard the workout was, asked once at its end and not skippable. Five levels on
+/// How hard the workout was, asked once at its end and not skippable. Five levels on
 /// the crown (low sensitivity, one detent each) or a tap on a bar, then the check.
 struct EffortRatingView: View {
     @EnvironmentObject var store: SessionStore
@@ -1775,9 +1760,9 @@ struct EffortRatingView: View {
 
     var body: some View {
         let n = min(5, max(1, Int(level.rounded())))
-        VStack(spacing: 8) {
+        VStack(spacing: 5) {
             HStack {
-                Text("How hard was it?").font(.headline)
+                Text("How hard was it?").font(.headline).lineLimit(2).minimumScaleFactor(0.6)
                 Spacer()
                 Button { store.rateSession(n) } label: {
                     Image(systemName: "checkmark").font(.headline).foregroundStyle(Theme.ink)
@@ -1786,28 +1771,22 @@ struct EffortRatingView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("Save"))
             }
-            HStack(alignment: .bottom, spacing: 4) {
-                ForEach(1...5, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(i == n ? Theme.accent : Color.white.opacity(i < n ? 0.35 : 0.15))
-                        .frame(height: 22 + CGFloat(i) * 14)
-                        .contentShape(Rectangle())
-                        .onTapGesture { level = Double(i) }
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .bottom)
-            .accessibilityHidden(true)
+            NotchBars(count: 5, selected: n - 1) { level = Double($0 + 1) }
             HStack(spacing: 10) {
                 Text(verbatim: "\(n)").font(.headline.monospacedDigit()).foregroundStyle(Theme.ink)
                     .frame(width: 30, height: 30).background(Circle().fill(Theme.accent))
-                Text(Self.words[n - 1]).font(.headline)
+                Text(Self.words[n - 1]).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
                 Spacer()
             }
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.tile(false)))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.5))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .modifier(Panel())
+            .padding(.horizontal, 12)  // clear of the display's round corners
         }
         .padding(.horizontal, 4)
+        .padding(.bottom, 8)
+        .ignoresSafeArea(edges: .bottom)  // 42 mm has no room for the bars otherwise
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .focusable()
         .digitalCrownRotation($level, from: 1, through: 5, by: 1, sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
         .accessibilityElement(children: .combine)
@@ -1816,7 +1795,32 @@ struct EffortRatingView: View {
     }
 }
 
-/// MyGym: after Done on a work set, how many more reps were left in it (RIR, or RPE when the
+/// One bar per answer, taller to the right. The bars take whatever height the page has left, so
+/// the header stays below the clock and the answer stays on screen (42 mm).
+struct NotchBars: View {
+    let count: Int
+    let selected: Int
+    let pick: (Int) -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            HStack(alignment: .bottom, spacing: 4) {
+                ForEach(0..<count, id: \.self) { k in
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(k == selected ? Theme.accent : Color.white.opacity(k < selected ? 0.35 : 0.15))
+                        .frame(height: geo.size.height * (0.3 + 0.7 * CGFloat(k) / CGFloat(max(1, count - 1))))
+                        .contentShape(Rectangle())
+                        .onTapGesture { pick(k) }
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .bottom)
+        }
+        .frame(minHeight: 28)  // never squeezed away
+        .accessibilityHidden(true)
+    }
+}
+
+/// After Done on a work set, how many more reps were left in it (RIR, or RPE when the
 /// profile logs that), laid out like the workout's how-hard page: a bar per answer (taller is
 /// the larger number), the crown at low sensitivity or a tap. Not skippable: the rest starts at the check.
 struct RirView: View {
@@ -1829,9 +1833,9 @@ struct RirView: View {
         let notches = (Effort.notches(kind) ?? [5, 4, 3, 2, 1, 0]).sorted()
         let i = min(notches.count - 1, max(0, Int(position.rounded())))
         let label = { (v: Double) in kind == "rir" && v >= 5 ? "5+" : formatNumber(v) }
-        VStack(spacing: 8) {
+        VStack(spacing: 5) {
             HStack {
-                Text(kind == "rpe" ? "How hard was the set?" : "Reps left in the tank?").font(.headline).lineLimit(2)
+                Text(kind == "rpe" ? "How hard was the set?" : "Reps left in the tank?").font(.headline).lineLimit(2).minimumScaleFactor(0.6)
                 Spacer()
                 Button { store.answerRir(notches[i]) } label: {
                     Image(systemName: "checkmark").font(.headline).foregroundStyle(Theme.ink)
@@ -1845,32 +1849,28 @@ struct RirView: View {
                 HStack(spacing: 8) {
                     StepButton(symbol: "minus", label: Text("Fewer reps")) { store.adjustHeldReps(by: -1) }
                     (Text(verbatim: formatNumber(r)).font(.title3.monospacedDigit().bold()) + Text(verbatim: " ") + Text("Reps").font(.footnote))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
                         .frame(maxWidth: .infinity)
                     StepButton(symbol: "plus", label: Text("More reps")) { store.adjustHeldReps(by: 1) }
                 }
             }
-            HStack(alignment: .bottom, spacing: 4) {
-                ForEach(notches.indices, id: \.self) { k in
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(k == i ? Theme.accent : Color.white.opacity(k < i ? 0.35 : 0.15))
-                        .frame(height: 22 + CGFloat(k) * 12)
-                        .contentShape(Rectangle())
-                        .onTapGesture { position = Double(k) }
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .bottom)
-            .accessibilityHidden(true)
+            NotchBars(count: notches.count, selected: i) { position = Double($0) }
             HStack(spacing: 10) {
                 Text(verbatim: label(notches[i])).font(.headline.monospacedDigit()).foregroundStyle(Theme.ink)
                     .frame(width: 36, height: 30).background(Capsule().fill(Theme.accent))
                 Text(verbatim: Effort.name(kind)).font(.headline)
                 Spacer()
             }
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.tile(false)))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.5))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .modifier(Panel())
+            .padding(.horizontal, 12)  // clear of the display's round corners
         }
         .padding(.horizontal, 4)
+        .padding(.bottom, 8)
+        .ignoresSafeArea(edges: .bottom)  // 42 mm has no room for the bars otherwise
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .focusable()
         .digitalCrownRotation($position, from: 0, through: Double(notches.count - 1), by: 1, sensitivity: .low,
                               isContinuous: false, isHapticFeedbackEnabled: true)

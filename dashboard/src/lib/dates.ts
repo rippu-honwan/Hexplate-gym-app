@@ -1,15 +1,20 @@
 // ISO-day helpers in UTC, so a day string never shifts with the viewer's time zone.
+import { LOCALES, type LangCode } from './locale.ts'
 
 export type Granularity = 'daily' | 'weekly' | 'monthly'
-export type DateLang = 'en' | 'zh'
+export type DateLang = LangCode
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
-const ZH_SHORT = new Intl.DateTimeFormat('zh-Hant', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-const ZH_MONTH = new Intl.DateTimeFormat('zh-Hant', { month: 'short', timeZone: 'UTC' })
-const ZH_WEEKDAY = new Intl.DateTimeFormat('zh-Hant', { month: 'short', day: 'numeric', weekday: 'short', timeZone: 'UTC' })
-const ZH_WEEKDAY_SHORT = new Intl.DateTimeFormat('zh-Hant', { weekday: 'short', timeZone: 'UTC' })
+const formats = new Map<string, Intl.DateTimeFormat>()
+/** A cached UTC formatter for a translated language (English keeps the hand-written forms below). */
+function fmt(lang: DateLang, opts: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = lang + JSON.stringify(opts)
+  let f = formats.get(key)
+  if (!f) formats.set(key, (f = new Intl.DateTimeFormat(LOCALES[lang], { ...opts, timeZone: 'UTC' })))
+  return f
+}
 
 const utc = (iso: string) => new Date(iso + 'T00:00:00Z')
 const iso = (t: Date) => t.toISOString().slice(0, 10)
@@ -45,29 +50,29 @@ export function weekdayOfIso(d: string): number {
 
 export function weekdayShort(weekdayIdx: number, lang: DateLang = 'en'): string {
   const idx = ((weekdayIdx % 7) + 7) % 7
-  if (lang === 'zh') {
+  if (lang !== 'en') {
     // 2026-01-04 is a Sunday in UTC.
-    return ZH_WEEKDAY_SHORT.format(new Date(Date.UTC(2026, 0, 4 + idx)))
+    return fmt(lang, { weekday: 'short' }).format(new Date(Date.UTC(2026, 0, 4 + idx)))
   }
   return WEEKDAYS[idx]
 }
 
 export function shortDate(d: string, lang: DateLang = 'en'): string {
   const t = utc(d)
-  if (lang === 'zh') return ZH_SHORT.format(t)
+  if (lang !== 'en') return fmt(lang, { month: 'short', day: 'numeric' }).format(t)
   return `${MONTHS[t.getUTCMonth()]} ${t.getUTCDate()}`
 }
 
 export function bucketLabel(b: string, g: Granularity, lang: DateLang = 'en'): string {
   if (g === 'monthly') {
     const t = utc(b)
-    return lang === 'zh' ? ZH_MONTH.format(t) : MONTHS[t.getUTCMonth()]
+    return lang !== 'en' ? fmt(lang, { month: 'short' }).format(t) : MONTHS[t.getUTCMonth()]
   }
   return shortDate(b, lang)
 }
 
 export function weekdayDate(d: string, lang: DateLang = 'en'): string {
   const t = utc(d)
-  if (lang === 'zh') return ZH_WEEKDAY.format(t)
+  if (lang !== 'en') return fmt(lang, { month: 'short', day: 'numeric', weekday: 'short' }).format(t)
   return `${WEEKDAYS[t.getUTCDay()]}, ${shortDate(d, 'en')}`
 }

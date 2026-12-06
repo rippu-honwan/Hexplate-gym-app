@@ -2,12 +2,11 @@ import HexplateCore
 import SwiftUI
 import UserNotifications
 
-/* The Settings pages with more than a few rows (openGym views/Settings.jsx, sheets.jsx,
-   components/WeeklySets.jsx): modules, timer alerts, equipment, weekly sets per muscle and
-   Look & Home. Every choice is stored in the profile under openGym's key, unless noted. */
+/* The Settings pages with more than a few rows: modules, timer alerts, equipment, weekly sets per muscle and
+   Look & Home. Every choice is stored in the synced profile, unless noted. */
 
-/// A switch bound to a profile key. `fallback` is what an absent key means (openGym's `!== false`
-/// is true, `=== true` is false).
+/// A switch bound to a profile key. `fallback` is what an absent key means ("on unless false"
+/// is true, "off unless true" is false).
 struct ProfileToggle: View {
     @Environment(AppModel.self) private var model
     let title: LocalizedStringKey
@@ -181,7 +180,7 @@ struct EquipmentPage: View {
     }
 }
 
-/// A gym's name and what it has (openGym EquipmentProfileSheet). A new one starts with the plates,
+/// A gym's name and what it has. A new one starts with the plates,
 /// dumbbells and bars set now.
 private struct GymEditor: View {
     @Environment(AppModel.self) private var model

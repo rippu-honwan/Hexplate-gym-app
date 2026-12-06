@@ -1,16 +1,25 @@
 import HexplateCore
 import SwiftUI
 
-/* The week streak and the monthly challenges (openGym Streak.jsx, Challenges.jsx): Home's
+/* The week streak and the monthly challenges: Home's
    challenge card and its parties, Stats' streak with its badges and the trophy shelf. The
    numbers come from HexplateCore (WidgetData.streak, Challenges); only what was shown and
    which picks were made is stored (streakSeen, challenges). */
 
-/// An openGym "{0}" template, translated, with its arguments in.
+/// A "{0}" template, translated, with its arguments in.
 func tr(_ key: String, _ args: CustomStringConvertible...) -> String {
     var s = String(localized: String.LocalizationValue(key))
     for (i, a) in args.enumerated() { s = s.replacingOccurrences(of: "{\(i)}", with: a.description) }
     return s
+}
+
+extension Programmes {
+    /// `chip` in the app's language.
+    static func localizedChip(_ s: [String: JSONValue], today: String) -> String? {
+        chipTemplate(s, today: today).map { t, args in
+            args.enumerated().reduce(String(localized: String.LocalizationValue(t))) { $0.replacingOccurrences(of: "{\($1.offset)}", with: $1.element) }
+        }
+    }
 }
 
 enum Medal {
@@ -111,7 +120,7 @@ struct ChallengesSection: View {
                 }
             } header: {
                 HStack {
-                    Text("This month’s challenges")
+                    Text("This month’s challenges").editorialHeader()
                     Spacer()
                     Text(verbatim: "\(monthLabel(key)) · \(tr("{0} of {1} done", done, progress.count))")
                     Button("Hide until next month", systemImage: "xmark") { model.set("challengesHidden", .string(key)) }
@@ -234,7 +243,7 @@ struct StreakSection: View {
                 }
             }
         } header: {
-            Text("Week streak")
+            Text("Week streak").editorialHeader()
         } footer: {
             Text((st.next == nil ? tr("Every badge collected. Legend.") + " " : "")
                  + (st.freezes >= WidgetData.freezeMax ? tr("Freezes full. A missed week uses one, no harm done.")
@@ -267,7 +276,7 @@ struct TrophyShelfSection: View {
                     .accessibilityLabel((m.gold ? tr("Gold month") + ": " : "") + tr("{0}: {1} of {2} challenges", monthLabel(m.key), m.done, m.total))
                 }
             } header: {
-                Text("Trophy shelf")
+                Text("Trophy shelf").editorialHeader()
             }
         }
     }

@@ -1,3 +1,4 @@
+import type { LangCode } from '@/lib/locale'
 import type {
   AiConfigMasked,
   BackupStatus,
@@ -80,8 +81,8 @@ export const api = {
   bootstrap: (today = clientToday()) =>
     requestJson<BootstrapData>(`/analytics/api/bootstrap?today=${encodeURIComponent(today)}`),
 
-  i18n: (lang: 'en' | 'zh') =>
-    requestJson<{ lang: 'en' | 'zh'; strings: Record<string, string> }>(`/analytics/api/i18n/${encodeURIComponent(lang)}`),
+  i18n: (lang: LangCode) =>
+    requestJson<{ lang: LangCode; strings: Record<string, string> }>(`/analytics/api/i18n/${encodeURIComponent(lang)}`),
 
   dataset: (today = clientToday()) =>
     requestJson<HexplateDataset>(`/analytics/api/dataset?today=${encodeURIComponent(today)}`),
@@ -150,8 +151,8 @@ export const api = {
       method: 'DELETE',
     }),
 
-  setLang: (lang: 'en' | 'zh') =>
-    requestJson<{ ok: boolean; lang: 'en' | 'zh'; strings: Record<string, string> }>('/analytics/api/settings/lang', {
+  setLang: (lang: LangCode) =>
+    requestJson<{ ok: boolean; lang: LangCode; strings: Record<string, string> }>('/analytics/api/settings/lang', {
       method: 'POST',
       body: JSON.stringify({ lang }),
     }),
@@ -220,7 +221,7 @@ export const api = {
     history?: CoachChatTurn[]
     today?: string
     timezone?: string
-    lang?: 'en' | 'zh'
+    lang?: LangCode
   }) =>
     requestJson<CoachProposal>('/analytics/api/ai/coach', {
       method: 'POST',
@@ -238,7 +239,7 @@ export const api = {
     expectedDigests: Record<string, string>
     today?: string
     timezone?: string
-    lang?: 'en' | 'zh'
+    lang?: LangCode
   }) =>
     requestJson<{
       ok: boolean

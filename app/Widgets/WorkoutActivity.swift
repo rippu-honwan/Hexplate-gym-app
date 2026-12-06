@@ -5,7 +5,7 @@ import UserNotifications
 
 /*
  * The running workout's Live Activity: what it carries, and its buttons (Log set, and Next exercise
- * or Skip rest beside it), moved from frontend/ios/App/App/WorkoutActivity.swift. Compiled into the
+ * or Skip rest beside it). Compiled into the
  * app and the widget extension: the extension draws it (LiveActivityViews.swift), the app starts
  * and updates it (Hexplate/LiveActivitySync.swift) and runs the buttons' intents.
  *
@@ -88,7 +88,7 @@ struct WorkoutActivityAttributes: ActivityAttributes {
 
     var wid: String
     var start: Double?
-    var accent = "#5BBAC6"
+    var accent = "#F08C4B"
     var ink = "#000000"
     var labels = Labels()
 }

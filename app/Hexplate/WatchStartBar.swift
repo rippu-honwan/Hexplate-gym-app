@@ -2,7 +2,7 @@ import HexplateCore
 import SwiftUI
 import WatchConnectivity
 
-/// MyGym: the workout screen's bottom bar while an Apple Watch is paired (WatchStartBar.jsx).
+/// The workout screen's bottom bar while an Apple Watch is paired.
 /// Start asks the watch to open the exercise and record its next set (motion for the rep
 /// counter); while it records, Done asks the watch to press its own Done, so the reps it counted
 /// and the RIR asked there are what gets logged. The exercise card on screen picks the exercise.
@@ -47,10 +47,15 @@ struct WatchStartBar: View {
                             .foregroundStyle(recording ? Theme.accent : Theme.Ink.secondary)
                     }
                     // No picker: the exercise card on screen picks the exercise (ExerciseCards sets "cur").
-                    Text(verbatim: "\(next["exName"]?.stringValue ?? "") · \(line)")
-                        .font(.system(.subheadline, design: .rounded).weight(.medium))
-                        .foregroundStyle(Theme.Ink.primary)
-                        .lineLimit(1)
+                    // A long name gives way; the set to do stays readable.
+                    HStack(spacing: 4) {
+                        Text(verbatim: next["exName"]?.stringValue ?? "")
+                        Text(verbatim: "· \(line)").monospacedDigit().layoutPriority(1)
+                    }
+                    .font(.system(.subheadline, design: .rounded).weight(.medium))
+                    .foregroundStyle(Theme.Ink.primary)
+                    .lineLimit(1)
+                    .accessibilityElement(children: .combine)
                 }
                 Spacer(minLength: 8)
                 if recording {
@@ -72,6 +77,8 @@ struct WatchStartBar: View {
                     .foregroundStyle(Theme.ink)
                 }
             }
+            // A floating bar: past this size it would cover the card it belongs to.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .padding(.horizontal, 16).padding(.vertical, 10)
             .glassEffect(.regular, in: .rect(cornerRadius: 22))
             .padding(.horizontal, 12).padding(.bottom, 4)

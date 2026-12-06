@@ -117,7 +117,7 @@ private struct LibraryList: View {
     // ponytail: filters all 5,600 exercises on every render; cache per (query, filters) if typing lags.
     private var results: [Exercise] {
         let catalog = model.catalog
-        let words = query.lowercased().split(separator: " ")
+        let words = ExerciseNames.fold(query).split(separator: " ")
         let have = mineOnly ? profile.map { ExerciseCatalog.equipment(of: $0) } : nil
         let favourites = model.favourites
         let aliases = model.root["exAliases"]?.object ?? [:]
@@ -125,7 +125,7 @@ private struct LibraryList: View {
             if favouritesOnly && !favourites.contains(ex.id) { return false }
             if customOnly && !ex.isCustom { return false }
             if !words.isEmpty {
-                let text = ([ex.name, ex.translatedName ?? ""] + (aliases[ex.id]?.arrayValue ?? []).compactMap(\.stringValue)).joined(separator: " ").lowercased()
+                let text = ex.searchText + " " + ExerciseNames.fold((aliases[ex.id]?.arrayValue ?? []).compactMap(\.stringValue).joined(separator: " "))
                 if !words.allSatisfy({ text.contains($0) }) { return false }
             }
             if let have, !ex.isCustom, !catalog.isAvailable(ex, with: have) { return false }
@@ -144,7 +144,7 @@ struct ExerciseRow: View {
     private var groups: String {
         let eq = ExerciseGroups.equipment(of: exercise)
         let muscles = ExerciseGroups.muscles(of: exercise, catalog: catalog).map { tr($0) }
-        return tr(eq == "None" ? "No equipment" : eq) + " · " + muscles.joined(separator: Theme.language == "zh" ? "、" : ", ")
+        return tr(eq == "None" ? "No equipment" : eq) + " · " + muscles.joined(separator: Theme.listSeparator)
     }
 
     var body: some View {
@@ -324,7 +324,7 @@ struct ExerciseDetailView: View {
                                 .flatMap { history.rows(of: $0) }
                                 .filter { !$0.isWarmup }
                                 .map(\.label)
-                            Text(sets.isEmpty ? "No completed sets" : sets.joined(separator: "  ·  "))
+                            Text(sets.isEmpty ? String(localized: "No completed sets") : sets.joined(separator: "  ·  "))
                                 .monospacedDigit()
                         }
                     }

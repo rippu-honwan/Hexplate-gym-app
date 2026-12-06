@@ -4,7 +4,7 @@ import UIKit
 import WidgetKit
 
 /*
- * Hexplate's widgets, moved from the Capacitor app's extension (frontend/ios/App/OpenGymWidgets):
+ * Hexplate's widgets:
  * today's workout on the Home Screen in three sizes and on the Lock Screen, the streak on the Lock
  * Screen, and the configurable widget (you pick what it shows). A tap opens the screen it is
  * about (GymLink). What they show is the snapshot the app writes to the App Group
@@ -67,6 +67,7 @@ struct TodayWidgetView: View {
         }
         // A tap: back into the workout running, else today's (or the next) workout, else Home.
         .widgetURL(model.active != nil ? GymLink.workout : GymLink.start(model.nextWorkout?.ids))
+        .environment(\.locale, model.locale)
         .containerBackground(for: .widget) {
             if family == .accessoryRectangular || family == .accessoryInline {
                 Color.clear
@@ -91,8 +92,10 @@ struct TodayWidget: Widget {
 struct StreakWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "HexplateStreak", provider: SnapshotProvider()) { entry in
-            StreakCircleView(model: WidgetModel(snap: entry.snapshot, date: entry.date))
+            let model = WidgetModel(snap: entry.snapshot, date: entry.date)
+            StreakCircleView(model: model)
                 .widgetURL(GymLink.stats)
+                .environment(\.locale, model.locale)
                 .containerBackground(for: .widget) { Color.clear }
         }
         .configurationDisplayName("Streak")
@@ -181,7 +184,9 @@ struct ConfigurableWidgetView: View {
     let entry: GymEntry
 
     var body: some View {
-        KindWidgetView(model: WidgetModel(snap: entry.snapshot, date: entry.date), kind: entry.kind, second: entry.second)
+        let model = WidgetModel(snap: entry.snapshot, date: entry.date)
+        KindWidgetView(model: model, kind: entry.kind, second: entry.second)
+            .environment(\.locale, model.locale)
             .containerBackground(for: .widget) {
                 if family == .systemSmall || family == .systemMedium {
                     WidgetPalette.card

@@ -27,23 +27,13 @@ struct StatsContent: View {
     @Environment(AppModel.self) private var model
     @Binding var sheet: StatsSheet?
 
+    /// The analytics ledger first (1RM, volume, balance, report, recaps), then body and badges.
     var body: some View {
-        if Modules.isOn(model.root, "motivation") {
-            StreakSection()
-                .bentoRowSurface()
-        }
-        if Modules.isOn(model.root, "body") { bodySection }
+        if Modules.isOn(model.root, "strength") { strengthSection }
+        volumeSection
         MuscleSetsSection()
             .bentoRowSurface()
-        volumeSection
         daysSection
-        if Modules.isOn(model.root, "strength") { strengthSection }
-        if Modules.isOn(model.root, "motivation") {
-            TrophyShelfSection()
-                .bentoRowSurface()
-            WrappedYearsSection()
-                .bentoRowSurface()
-        }
         Section {
             NavigationLink("Structural balance") { BalanceView() }
         } footer: {
@@ -56,6 +46,17 @@ struct StatsContent: View {
             Text("Totals, charts, new bests and every set over a stretch of days, to print or send to your coach.")
         }
         .bentoRowSurface()
+        if Modules.isOn(model.root, "motivation") {
+            WrappedYearsSection()
+                .bentoRowSurface()
+        }
+        if Modules.isOn(model.root, "body") { bodySection }
+        if Modules.isOn(model.root, "motivation") {
+            StreakSection()
+                .bentoRowSurface()
+            TrophyShelfSection()
+                .bentoRowSurface()
+        }
     }
 
     // MARK: Body
@@ -101,13 +102,13 @@ struct StatsContent: View {
             let comp = BodyData.compositionFields.prefix(5).compactMap { f in BodyData.latest(model.root, f.id).map { (f, $0) } }
             if !comp.isEmpty {
                 ForEach(comp, id: \.0.id) { f, v in
-                    LabeledContent(f.name, value: "\(Format.number(v.value))\(f.unit.isEmpty ? "" : " " + f.unit)")
+                    LabeledContent(f.localizedName, value: "\(Format.number(v.value))\(f.unit.isEmpty ? "" : " " + f.unit)")
                 }
             }
             Button("Add body composition", systemImage: "figure.arms.open") { sheet = .composition }
             Button("Add measurements", systemImage: "ruler") { sheet = .tape }
         } header: {
-            Text("Body")
+            Text("Body").editorialHeader()
         }
         .bentoRowSurface()
     }
@@ -130,7 +131,7 @@ struct StatsContent: View {
                     spokenLabel: label
                 )
             }
-            Section("Volume per week") {
+            Section {
                 SelectedBarChart(
                     data: bars,
                     yAxisTitle: "Volume",
@@ -138,6 +139,8 @@ struct StatsContent: View {
                     height: 176
                 )
                 .padding(.vertical, 4)
+            } header: {
+                Text("Volume per week").editorialHeader()
             }
             .bentoRowSurface()
         }
@@ -166,7 +169,7 @@ struct StatsContent: View {
                 .accessibilityElement()
                 .accessibilityLabel("\(weeks.flatMap { w in (0..<7).compactMap { Day.adding($0, to: w) } }.filter(trained.contains).count) training days in the last 18 weeks")
             } header: {
-                Text("Training days")
+                Text("Training days").editorialHeader()
             }
             .bentoRowSurface()
         }
@@ -185,7 +188,15 @@ struct StatsContent: View {
                             Spacer(minLength: 4)
                             StatusPill(text: LocalizedStringKey(Stats.levels[l.level]))
                         }
-                        Text("\(Format.number(l.ratio, decimals: 2))× body weight" + (l.nextWeight.map { " · \(Format.number($0)) \(model.settings.unit) for \(Stats.levels[l.level + 1].lowercased())" } ?? ""))
+                        Group {
+                            let ratio = Format.number(l.ratio, decimals: 2)
+                            if let next = l.nextWeight {
+                                let level = String(localized: String.LocalizationValue(Stats.levels[l.level + 1])).lowercased()
+                                Text("\(ratio)× body weight · \(Format.number(next)) \(model.settings.unit) for \(level)")
+                            } else {
+                                Text("\(ratio)× body weight")
+                            }
+                        }
                             .font(.subheadline)
                             .foregroundStyle(Theme.Ink.secondary)
                     }
@@ -199,9 +210,10 @@ struct StatsContent: View {
                 }
             }
         } header: {
-            Text("Strength")
+            Text("Strength").editorialHeader()
         } footer: {
-            Text(levels.isEmpty ? "Estimated one-rep maxes (\(Stats.formulaNames[Stats.formula(model.root)] ?? "Epley")). Log your body weight to see strength levels." : "Estimated one-rep maxes (\(Stats.formulaNames[Stats.formula(model.root)] ?? "Epley")).")
+            let formula = String(localized: String.LocalizationValue(Stats.formulaNames[Stats.formula(model.root)] ?? "Epley"))
+            Text(levels.isEmpty ? "Estimated one-rep maxes (\(formula)). Log your body weight to see strength levels." : "Estimated one-rep maxes (\(formula)).")
         }
         .bentoRowSurface()
     }
@@ -279,7 +291,7 @@ struct WeightEntry: View {
                 TextField("Weight (\(model.settings.unit))", text: $text)
                     .keyboardType(.decimalPad)
                     .font(.title2.monospacedDigit())
-                DatePicker("Day", selection: $date, in: ...Date.now, displayedComponents: .date)
+                DatePicker("Date", selection: $date, in: ...Date.now, displayedComponents: .date)
             }
             .keyboardDismissal()
             .navigationTitle("Log weight")
@@ -300,10 +312,19 @@ struct WeightEntry: View {
     }
 }
 
+extension BodyData.Field {
+    /// The name in the app's language. Tape sites have their own keys ("tape.chest"): the chest
+    /// girth is not the chest muscle.
+    var localizedName: String {
+        let key = BodyData.tapeFields.contains { $0.id == id } ? "tape.\(id)" : name
+        return Bundle.main.localizedString(forKey: key, value: name, table: nil)
+    }
+}
+
 struct MeasurementEntry: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let title: String
+    let title: LocalizedStringKey
     let fields: [BodyData.Field]
     let withWeight: Bool
     @State private var texts: [String: String] = [:]
@@ -313,13 +334,13 @@ struct MeasurementEntry: View {
     var body: some View {
         NavigationStack {
             Form {
-                DatePicker("Day", selection: $date, in: ...Date.now, displayedComponents: .date)
+                DatePicker("Date", selection: $date, in: ...Date.now, displayedComponents: .date)
                 if withWeight {
-                    row("Weight", unit: model.settings.unit, text: $weight)
+                    row(String(localized: "Body weight"), unit: model.settings.unit, text: $weight)
                 }
                 Section {
                     ForEach(fields) { f in
-                        row(f.name, unit: f.unit, text: Binding(get: { texts[f.id] ?? "" }, set: { texts[f.id] = $0 }))
+                        row(f.localizedName, unit: f.unit, text: Binding(get: { texts[f.id] ?? "" }, set: { texts[f.id] = $0 }))
                     }
                 }
             }
@@ -370,7 +391,7 @@ struct MeasurementEntry: View {
     }
 }
 
-/// Structural balance against the chosen standard (views/StructuralBalance.jsx).
+/// Structural balance against the chosen standard.
 // ponytail: changing a role's exercise is not here yet; overrides set in the old app are honoured.
 private struct BalanceView: View {
     @Environment(AppModel.self) private var model
@@ -424,15 +445,16 @@ private struct BalanceView: View {
         let actual = r.status == "no-data" ? "–" : reps ? "\(Int(r.current?.r ?? 0))" : "\(Int((r.actualPct ?? 0).rounded()))%"
         let exId = r.mappedExerciseId ?? r.configuredExerciseId
         let (label, symbol): (String, String) = switch r.status {
-        case "balanced": ("Balanced", "checkmark.circle.fill")
-        case "borderline": ("Borderline", "minus.circle")
-        case "weak": ("Weak", "arrow.down.circle")
-        default: (r.needsAnchor ? "Not scored" : "No data", "circle.dashed")
+        case "balanced": (String(localized: "balance.status.balanced", defaultValue: "Balanced"), "checkmark.circle.fill")
+        case "borderline": (String(localized: "Borderline"), "minus.circle")
+        case "weak": (String(localized: "Weak"), "arrow.down.circle")
+        default: (r.needsAnchor ? String(localized: "Not scored") : String(localized: "No data"), "circle.dashed")
         }
         return HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(role?.label ?? r.roleId)
-                Text((exId.flatMap { model.catalog[$0]?.displayName } ?? "") + (r.isOverridden ? " · Custom" : ""))
+                // Role names come from the bundled templates in English; translate them by that name.
+                Text(role.map { Bundle.main.localizedString(forKey: $0.label, value: $0.label, table: nil) } ?? r.roleId)
+                Text((exId.flatMap { model.catalog[$0]?.displayName } ?? "") + (r.isOverridden ? " · " + String(localized: "Custom") : ""))
                     .font(.subheadline).foregroundStyle(.secondary)
                 if r.needsBodyweight { Text("Log your body weight to score this lift.").font(.footnote).foregroundStyle(.secondary) }
                 if r.needsAnchor { Text("Log the anchor lift to score this one.").font(.footnote).foregroundStyle(.secondary) }
@@ -444,6 +466,7 @@ private struct BalanceView: View {
                 Text("\(actual) / \(Format.number(r.targetPct))\(reps ? "" : "%")").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
             }
         }
+        .multilineTextAlignment(.leading)
         .accessibilityElement(children: .combine)
     }
 }
@@ -484,7 +507,7 @@ struct MuscleSetsSection: View {
                 MuscleTargetRow(row: row)
             }
         } header: {
-            Text("Sets per muscle this week")
+            Text("Sets per muscle this week").editorialHeader()
         } footer: {
             Text("Ticked-off work sets, shared out by how much each exercise works a muscle.")
         }

@@ -1,7 +1,8 @@
 import HexplateCore
 import SwiftUI
 
-/// The Gym tab: summary card + radar chart above Plan, Programmes, and Exercises under one navigation stack.
+/// The Gym tab: Plan, Programmes, and Exercises under one navigation stack, switched by a rail that stays
+/// at the top.
 struct GymView: View {
     @Environment(AppModel.self) private var model
     @State private var path = NavigationPath()
@@ -16,7 +17,14 @@ struct GymView: View {
     private var activeEquipmentProfile: [String: JSONValue]? { ExerciseCatalog.activeProfile(model.root) }
     private var isExercisesFiltered: Bool { favouritesOnly || customOnly }
 
+    private let segments: [QuietInlineTabs<AppModel.GymSegment>.Option] = [
+        .init(value: .plan, title: "Plan"),
+        .init(value: .programmes, title: "Programmes"),
+        .init(value: .exercises, title: "Exercises"),
+    ]
+
     var body: some View {
+        @Bindable var model = model
         NavigationStack(path: $path) {
             Group {
                 switch model.gymSegment {
@@ -33,6 +41,12 @@ struct GymView: View {
                         mineOnly: $mineOnly
                     )
                 }
+            }
+            .safeAreaBar(edge: .top) {
+                SectionTabRail(label: "Gym", options: segments, selection: $model.gymSegment)
+                    .padding(.horizontal, 4)
+                    // A bar, like the system's own: it stops growing before it takes over the screen.
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             }
             .navigationTitle("Gym")
             .toolbar {
@@ -82,18 +96,13 @@ struct GymView: View {
     }
 }
 
-/// Scrollable top sections shared by Plan, Programmes, and Exercises: summary card + segment picker.
+/// The training summary above Plan, Programmes, and Exercises, scrolling with each list. Compact, so
+/// the list under it starts on the first screen; the balance radar opens on request.
 struct GymHeader: View {
-    @Binding var period: Stats.SummaryPeriod
-
-    var body: some View {
-        GymSummarySection(period: $period)
-        GymSegmentSection()
-    }
-}
-
-private struct GymSummarySection: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
+    // Scene storage: the choice holds across the three segments, each of which builds its own header.
+    @SceneStorage("gymBalanceOpen") private var balanceOpen = false
     @Binding var period: Stats.SummaryPeriod
 
     private var periodOptions: [QuietInlineTabs<Stats.SummaryPeriod>.Option] {
@@ -105,84 +114,57 @@ private struct GymSummarySection: View {
     var body: some View {
         // ponytail: decodes up to 1Y of workouts when root or period changes; cache keyed by (root._ts, period) if 1Y ever lags.
         let summary = Stats.dailyVolumeSummary(model.root, period: period, today: model.today, catalog: model.catalog)
-        let radar = Stats.trainingBalanceRadar(model.root, today: model.today, catalog: model.catalog)
-        let periodLabel = tr(period.rawValue)
 
         Section {
-            BentoCard {
+            VStack(alignment: .leading, spacing: 4) {
                 QuietInlineTabs(
                     label: "Summary period",
                     options: periodOptions,
                     selection: $period
                 )
+                .padding(.horizontal, 12)
 
-                KPIGrid {
-                    KPISheenTile(
+                TelemetryStrip {
+                    LedgerMetricCell(
                         title: "Daily avg volume",
-                        value: "\(Format.number(summary.avgDailyVolume, decimals: model.settings.weightDecimals)) \(model.settings.unit)",
-                        detail: periodLabel,
-                        systemImage: "scalemass.fill",
-                        style: .accent
+                        value: "\(Format.number(summary.avgDailyVolume, decimals: model.settings.weightDecimals)) \(model.settings.unit)"
                     )
-                    KPISheenTile(
-                        title: "Daily avg sets",
-                        value: Format.number(summary.avgDailySets, decimals: 1),
-                        detail: periodLabel,
-                        systemImage: "square.stack.3d.up.fill",
-                        style: .neutral
-                    )
+                    LedgerMetricCell(title: "Daily avg sets", value: Format.number(summary.avgDailySets, decimals: 1))
+                    balanceToggle
                 }
-
-                Rectangle()
-                    .fill(Theme.Ink.hairline)
-                    .frame(height: 1)
-
-                Text("4-week balance")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Theme.Ink.secondary)
-
-                RadarChart(axes: radar)
             }
             .bentoFlushSection()
         }
-    }
-}
 
-private struct GymSegmentSection: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    private let options: [QuietInlineTabs<AppModel.GymSegment>.Option] = [
-        .init(value: .plan, title: "Plan"),
-        .init(value: .programmes, title: "Programmes"),
-        .init(value: .exercises, title: "Exercises"),
-    ]
-
-    var body: some View {
-        @Bindable var model = model
-        let shape = RoundedRectangle(cornerRadius: DesignTokens.cardRadius, style: .continuous)
-        let strokeColor = contrast == .increased ? Theme.Ink.cardBorderHighContrast : Theme.Ink.cardBorder
-        let strokeWidth: CGFloat = contrast == .increased ? 1 : (scheme == .dark ? 0.5 : 0)
-
-        Section {
-            QuietInlineTabs(
-                label: "Gym",
-                options: options,
-                selection: $model.gymSegment
-            )
-            .padding(.horizontal, DesignTokens.cardPadding)
-            .padding(.vertical, 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.Surface.card, in: shape)
-            .overlay(shape.strokeBorder(strokeColor, lineWidth: strokeWidth))
-            .shadow(
-                color: scheme == .light ? Color.black.opacity(0.05) : .clear,
-                radius: 1,
-                x: 0,
-                y: 0.5
-            )
-            .bentoFlushSection()
+        if balanceOpen {
+            Section {
+                EditorialPanel(title: "4-week balance") {
+                    RadarChart(axes: Stats.trainingBalanceRadar(model.root, today: model.today, catalog: model.catalog))
+                }
+                .bentoFlushSection()
+            }
         }
+    }
+
+    private var balanceToggle: some View {
+        Button { balanceOpen.toggle() } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("4-week balance")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Theme.Ink.secondary)
+                Image(systemName: balanceOpen ? "chevron.up" : "chevron.down")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+            }
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityAddTraits(balanceOpen ? .isSelected : [])
     }
 }

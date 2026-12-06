@@ -1,98 +1,94 @@
 import HexplateCore
 import SwiftUI
 
-// The workout as a list of today's exercises, each opening a card (MyGym's workout redesign):
-// the list's header shows how far the session is and what it trains; a card holds the exercise
+// The workout as a list of today's exercises, each opening a card:
+// a banner over both shows how far the session is; the list's header what it moved and trains; a card holds the exercise
 // itself, its numbers today and its record so far, and swiping across cards moves between
 // exercises, taking the watch's next set along.
 
+// MARK: - The banner
+
+/// Pinned over the list and over every card: time so far, sets done with a rail of them, and what
+/// the watch is doing. There is no heart rate to show: the watch sends calories only.
+struct WorkoutBanner: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let p = ExerciseRecords.progress(model.activeEntries)
+        let percent = p.total > 0 ? "\(Int((Double(p.done) / Double(p.total) * 100).rounded()))%" : "–"
+        VStack(spacing: 6) {
+            HStack(spacing: 10) {
+                if let start = model.active?["start"]?.numberValue, !model.isPastSession {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        HStack(spacing: 5) {
+                            Image(systemName: "timer")
+                                .foregroundStyle(Theme.Ink.secondary)
+                                .accessibilityHidden(true)
+                            Text(verbatim: Format.seconds(Date.now.timeIntervalSince1970 - start / 1000))
+                        }
+                        .font(.system(.headline, design: .rounded))
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                Spacer(minLength: 4)
+                if !model.isPastSession && WatchStartBar.watchReady { watch }
+                Text(verbatim: "\(p.done) / \(p.total) · \(percent)")
+                    .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
+                .tint(Theme.accent)
+                .accessibilityLabel("Sets done")
+                .accessibilityValue(tr("{0} of {1}", p.done, p.total))
+        }
+        .foregroundStyle(Theme.Ink.primary)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 6)
+        // A bar, like the system's own: it stops growing before it takes over the screen.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    /// The watch glyph, a dot while it records, and its active calories once it sends them.
+    private var watch: some View {
+        let recording = model.watchRecording.map { model.now - $0.at < 15 * 60_000 } ?? false
+        let kcal = model.watchKcal.flatMap { $0.wid == model.active?["id"]?.stringValue ? "\(Int($0.kcal)) kcal" : nil }
+        return HStack(spacing: 4) {
+            if recording { Circle().fill(Theme.accent).frame(width: 6, height: 6) }
+            Image(systemName: "applewatch")
+            if let kcal { Text(verbatim: kcal) }
+        }
+        .font(.system(.caption, design: .rounded).weight(.semibold))
+        .foregroundStyle(Theme.Ink.secondary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(recording ? "Recording on the watch" : "Apple Watch")
+        .accessibilityValue(kcal ?? "")
+    }
+}
+
 // MARK: - The list's header
 
-/// How far the session is (sets done of planned), what it moved and burned, and which muscles it
-/// trains, darker for more of today's sets.
+/// What the session moved and burned, and which muscles it trains, darker for more of today's sets.
 struct WorkoutHeader: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let entries = model.activeEntries
-        let p = ExerciseRecords.progress(entries)
-        let unit = model.settings.unit
         let volume = entries.reduce(0) { $0 + ExerciseRecords.metrics([$1]).session }
         let levels = ExerciseRecords.sessionMuscles(entries, catalog: model.catalog)
 
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                let headerLayout = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                    : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
-
-                headerLayout {
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text(p.total > 0 ? "\(Int((Double(p.done) / Double(p.total) * 100).rounded()))%" : "–")
-                            .font(.system(.title2, design: .rounded).weight(.semibold))
-                            .foregroundStyle(Theme.Ink.primary)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .fixedSize()
-                        Text("done")
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.Ink.secondary)
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-                    if !typeSize.isAccessibilitySize {
-                        Spacer(minLength: 4)
-                    }
-                    if let start = model.active?["start"]?.numberValue, !model.isPastSession {
-                        TimelineView(.periodic(from: .now, by: 1)) { _ in
-                            HStack(spacing: 4) {
-                                Image(systemName: "timer")
-                                    .accessibilityHidden(true)
-                                Text(verbatim: Format.seconds(Date.now.timeIntervalSince1970 - start / 1000))
-                                    .monospacedDigit()
-                                    .lineLimit(1)
-                                    .fixedSize()
-                            }
-                            .font(.system(.caption, design: .rounded).weight(.semibold))
-                            .foregroundStyle(Theme.Ink.secondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Theme.Surface.inset, in: Capsule())
-                            .accessibilityElement(children: .combine)
-                        }
-                    }
-                }
-                ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
-                    .tint(Theme.accent)
-                    .accessibilityLabel("Sets done")
-                    .accessibilityValue(tr("{0} of {1}", p.done, p.total))
+        VStack(spacing: DesignTokens.kpiGap) {
+            TelemetryStrip {
+                LedgerMetricCell(title: "Lifted", value: "\(Format.number(volume)) \(model.settings.unit)")
+                LedgerMetricCell(title: "Calories", value: calories)
             }
-
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 12) {
-                    telemetryColumn(volume: volume, unit: unit, progress: p)
-                    bodyMaps(levels: levels)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 144)
-                }
-            } else {
-                HStack(alignment: .center, spacing: 12) {
-                    telemetryColumn(volume: volume, unit: unit, progress: p)
-                    Spacer(minLength: 8)
-                    bodyMaps(levels: levels)
-                        .frame(width: 132, height: 136)
-                }
+            EditorialPanel {
+                bodyMaps(levels: levels)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 144)
             }
-        }
-        .padding(.vertical, 6)
-    }
-
-    private func telemetryColumn(volume: Double, unit: String, progress p: (done: Int, total: Int)) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            stat("Lifted", Text(verbatim: "\(Format.number(volume)) \(unit)"))
-            stat("Calories", calories)
-            stat("Sets done", Text(verbatim: "\(p.done) / \(p.total)"))
         }
     }
 
@@ -105,29 +101,14 @@ struct WorkoutHeader: View {
         .accessibilityLabel(muscleSummary(levels))
     }
 
-    private func stat(_ title: LocalizedStringKey, _ value: Text) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(Theme.Ink.secondary)
-            value
-                .font(.system(.headline, design: .rounded).weight(.semibold))
-                .foregroundStyle(Theme.Ink.primary)
-                .monospacedDigit()
-        }
-        .accessibilityElement(children: .combine)
-    }
-
     /// The watch's active calories when it sends them; else an estimate from the time so far and
     /// your weight. ponytail: MET 5 for weight training, about what Apple Health counts for it.
-    private var calories: Text {
-        if let k = model.watchKcal, k.wid == model.active?["id"]?.stringValue {
-            return Text(verbatim: "\(Int(k.kcal)) kcal")
-        }
-        guard let start = model.active?["start"]?.numberValue, !model.isPastSession else { return Text(verbatim: "–") }
+    private var calories: String {
+        if let k = model.watchKcal, k.wid == model.active?["id"]?.stringValue { return "\(Int(k.kcal)) kcal" }
+        guard let start = model.active?["start"]?.numberValue, !model.isPastSession else { return "–" }
         let kg = BodyData.weights(model.root).last.map { model.settings.unit == "lb" ? $0.weight * 0.4536 : $0.weight } ?? 70
         let hours = max(0, Date.now.timeIntervalSince1970 - start / 1000) / 3600
-        return Text(verbatim: "≈ \(Int((5 * kg * hours).rounded())) kcal")
+        return "≈ \(Int((5 * kg * hours).rounded())) kcal"
     }
 
     private func muscleSummary(_ levels: [String: Double]) -> String {
@@ -142,6 +123,7 @@ struct WorkoutHeader: View {
 /// Tapping the row opens its card.
 struct WorkoutEntryRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     let index: Int
     let entry: AppModel.Object
     let open: () -> Void
@@ -151,26 +133,31 @@ struct WorkoutEntryRow: View {
         let id = entry["id"]?.stringValue ?? ""
         let work = (entry["sets"]?.arrayValue ?? []).filter { !Session.isWarmup($0) }
         let done = work.filter(Session.hasCompletedWork).count
+        // Large text: picture, name and count stack, so the name keeps the row's width.
+        let stacked = typeSize.isAccessibilitySize
+        let label = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
         HStack(spacing: 10) {
             Button(action: open) {
-                HStack(spacing: 12) {
+                label {
                     ExerciseThumb(id: id)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(model.catalog[id]?.displayName ?? id)
                             .font(.body.weight(.medium))
                             .foregroundStyle(Theme.Ink.primary)
-                            .lineLimit(2)
-                        HStack(spacing: 6) {
-                            if let sg = entry["sg"]?.stringValue, !sg.isEmpty {
-                                StatusPill(text: "Superset", color: Theme.superset)
+                            .lineLimit(stacked ? nil : 2)
+                        // One line when it fits; else the badges above the plan, so neither is cut.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 6) {
+                                badges
+                                planText(work).fixedSize()
                             }
-                            Text(verbatim: plan(work))
-                                .font(.subheadline)
-                                .foregroundStyle(Theme.Ink.secondary)
-                                .lineLimit(1)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) { badges }
+                                planText(work)
+                            }
                         }
                     }
-                    Spacer(minLength: 4)
+                    if !stacked { Spacer(minLength: 4) }
                     if !work.isEmpty && done == work.count {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.title3)
@@ -180,6 +167,7 @@ struct WorkoutEntryRow: View {
                         StatusPill(verbatim: "\(done)/\(work.count)", color: Theme.Ink.secondary)
                     }
                 }
+                .frame(maxWidth: stacked ? .infinity : nil, alignment: .leading)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -188,6 +176,20 @@ struct WorkoutEntryRow: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(Theme.Ink.secondary)
         }
+    }
+
+    @ViewBuilder private var badges: some View {
+        if let sg = entry["sg"]?.stringValue, !sg.isEmpty {
+            StatusPill(text: "Superset", color: Theme.superset)
+        }
+        if model.isRecord(entry) { StatusPill(text: "PR", color: Theme.record) }
+    }
+
+    private func planText(_ work: [JSONValue]) -> some View {
+        Text(verbatim: plan(work))
+            .font(.subheadline)
+            .foregroundStyle(Theme.Ink.secondary)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
     }
 
     /// "3 sets · 60 kg × 8", "3 sets · 45 s", from the next set still to do (else the last).
@@ -226,6 +228,7 @@ struct ExerciseCards: View {
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
         .background(Theme.Surface.canvas)
+        .safeAreaBar(edge: .top) { WorkoutBanner() }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -281,9 +284,6 @@ private struct ExerciseCard: View {
 /// the last fourteen sessions.
 private struct ExerciseRecordSections: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.dynamicTypeSize) private var typeSize
     let id: String
     let entry: AppModel.Object
     @State private var metric = Metric.oneRM
@@ -348,15 +348,19 @@ private struct ExerciseRecordSections: View {
         let best = { (m: Metric) in past.map { m.value($0.metrics) }.max() ?? 0 }
 
         Section {
-            KPIGrid {
-                tile(.heaviest, now, best(.heaviest), unit)
-                tile(.oneRM, now, best(.oneRM), unit)
-                tile(.bestSet, now, best(.bestSet), unit)
-                tile(.session, now, best(.session), unit)
+            VStack(spacing: DesignTokens.kpiGap) {
+                TelemetryStrip {
+                    cell(.heaviest, now, best(.heaviest), unit)
+                    cell(.oneRM, now, best(.oneRM), unit)
+                }
+                TelemetryStrip {
+                    cell(.bestSet, now, best(.bestSet), unit)
+                    cell(.session, now, best(.session), unit)
+                }
             }
             .bentoFlushSection()
         } header: {
-            Text("This session’s numbers")
+            Text("This session’s numbers").editorialHeader()
         }
 
         Section {
@@ -382,7 +386,7 @@ private struct ExerciseRecordSections: View {
             }
             .padding(.vertical, 2)
         } header: {
-            Text("Records so far")
+            Text("Records so far").editorialHeader()
         }
         .bentoRowSurface()
 
@@ -416,63 +420,21 @@ private struct ExerciseRecordSections: View {
                 .accessibilityElement(children: .combine)
             }
         } header: {
-            Text("Last 14 sessions")
+            Text("Last 14 sessions").editorialHeader()
         }
         .bentoRowSurface()
     }
 
-    /// A number today against the best before: a record shows as a purple PR StatusPill.
-    private func tile(_ m: Metric, _ now: ExerciseRecords.Metrics, _ best: Double, _ unit: String) -> some View {
+    /// A number today against the best before: a record shows as a purple PR pill.
+    private func cell(_ m: Metric, _ now: ExerciseRecords.Metrics, _ best: Double, _ unit: String) -> LedgerMetricCell {
         let v = m.value(now)
-        let record = v > 0 && v > best
-        let shape = RoundedRectangle(cornerRadius: DesignTokens.cardRadius, style: .continuous)
-        let strokeColor = contrast == .increased ? Theme.Ink.cardBorderHighContrast : Theme.Ink.cardBorder
-        let strokeWidth: CGFloat = contrast == .increased ? 1 : (scheme == .dark ? 0.5 : 0)
-
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
-                Text(m.title)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Theme.Ink.secondary)
-                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                    .minimumScaleFactor(0.8)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                if record {
-                    StatusPill(text: "PR", color: Theme.record)
-                }
-            }
-
-            if v > 0 {
-                Text("\(Text(verbatim: Format.number(v)).font(.system(.title2, design: .rounded).weight(.semibold)).foregroundStyle(Theme.Ink.primary)) \(Text(verbatim: unit).font(.subheadline).foregroundStyle(Theme.Ink.secondary))")
-                    .monospacedDigit()
-                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                    .minimumScaleFactor(0.75)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text(verbatim: "–")
-                    .font(.system(.title2, design: .rounded).weight(.semibold))
-                    .foregroundStyle(Theme.Ink.secondary)
-            }
-
-            Text(best > 0 ? tr("Best before {0}", "\(Format.number(best)) \(unit)") : String(localized: "First time"))
-                .font(.caption)
-                .foregroundStyle(Theme.Ink.secondary)
-                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                .minimumScaleFactor(0.8)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Surface.card, in: shape)
-        .overlay(shape.strokeBorder(strokeColor, lineWidth: strokeWidth))
-        .shadow(
-            color: scheme == .light ? Color.black.opacity(0.05) : .clear,
-            radius: 1,
-            x: 0,
-            y: 0.5
+        return LedgerMetricCell(
+            title: m.title,
+            value: v > 0 ? "\(Format.number(v)) \(unit)" : "–",
+            delta: v > 0 && v > best ? "PR" : nil,
+            deltaColor: Theme.record,
+            note: best > 0 ? tr("Best before {0}", "\(Format.number(best)) \(unit)") : String(localized: "First time")
         )
-        .accessibilityElement(children: .combine)
     }
 
     private func chartPoints(_ past: [ExerciseRecords.Session], _ now: ExerciseRecords.Metrics) -> [Point] {

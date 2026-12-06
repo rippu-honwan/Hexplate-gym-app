@@ -2,7 +2,7 @@ import HexplateCore
 import SwiftUI
 import UserNotifications
 
-/* "Your year" (openGym Wrapped.jsx, WrappedEntry.jsx, lib/wrapped-cards.js, wrapped-notify.js): the
+/* "Your year": the
    year's numbers (HexplateCore Wrapped) as full-screen story cards, each one a picture to share.
    Ways in: Home's card from Dec 1 to Jan 31, a row per year in Stats, and the one notification on
    Dec 1 at 18:00. Only `wrapped = {opened, dismissed, phone}` and `wrappedBody` are stored. */
@@ -342,7 +342,7 @@ struct WrappedYearsSection: View {
                     Button { model.wrappedYear = y } label: { Label(tr("Your {0} in Hexplate", y), systemImage: "sparkles") }
                 }
             } header: {
-                Text("Your year")
+                Text("Your year").editorialHeader()
             } footer: {
                 Text("Your year in Hexplate as stories, every card ready to share.")
             }

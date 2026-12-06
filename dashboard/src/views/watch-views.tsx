@@ -27,7 +27,7 @@ const AXIS = { fontSize: 11, fill: 'var(--muted-foreground)' }
 
 function Tile({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <Card className="gap-1 rounded-2xl px-5 py-4 shadow-none">
+    <Card className="gap-1 rounded-xl px-5 py-4 shadow-none">
       <p className="text-[12.5px] text-muted-foreground">{label}</p>
       <p className="text-[24px] leading-tight font-medium">{value}</p>
       {sub && <p className="text-[12px] text-muted-foreground">{sub}</p>}
@@ -36,8 +36,7 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
 }
 
 export function RepCounterView({ data }: { data: HexplateDataset }) {
-  const { lang, t } = useI18n()
-  const locale = lang === 'zh' ? 'zh-Hant' : 'en-US'
+  const { locale, t } = useI18n()
   const reps = data.reps
   if (!reps || reps.setsRecorded === 0) {
     return (
@@ -346,9 +345,10 @@ export function MotionDetailView({
                         )
                       }}
                     />
-                    <Line type="monotone" dataKey="ax" stroke="#3b82f6" strokeWidth={1} dot={false} isAnimationActive={false} />
-                    <Line type="monotone" dataKey="ay" stroke="#10b981" strokeWidth={1} dot={false} isAnimationActive={false} />
-                    <Line type="monotone" dataKey="az" stroke="#f59e0b" strokeWidth={1} dot={false} isAnimationActive={false} />
+                    {/* Three neutral axes told apart by stroke pattern, so the accent stays on the magnitude. */}
+                    <Line type="monotone" dataKey="ax" stroke="var(--chart-5)" strokeWidth={1} dot={false} isAnimationActive={false} />
+                    <Line type="monotone" dataKey="ay" stroke="var(--chart-2)" strokeWidth={1} strokeDasharray="5 3" dot={false} isAnimationActive={false} />
+                    <Line type="monotone" dataKey="az" stroke="var(--chart-5)" strokeWidth={1} strokeDasharray="1.5 3" dot={false} isAnimationActive={false} />
                     <Line type="monotone" dataKey="mag" stroke="var(--chart-1)" strokeWidth={2} dot={false} isAnimationActive={false} />
                   </LineChart>
                 </div>

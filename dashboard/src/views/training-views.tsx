@@ -20,7 +20,7 @@ const AXIS = { fontSize: 11, fill: 'var(--muted-foreground)' }
 
 function StatTile({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <Card className="gap-1 rounded-2xl px-5 py-4 shadow-none">
+    <Card className="gap-1 rounded-xl px-5 py-4 shadow-none">
       <p className="text-[12.5px] text-muted-foreground">{label}</p>
       <p className="text-[24px] leading-tight font-medium">{value}</p>
       {sub && <p className="text-[12px] text-muted-foreground">{sub}</p>}

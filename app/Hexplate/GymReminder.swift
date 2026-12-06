@@ -3,7 +3,7 @@ import HexplateCore
 import SwiftUI
 import UserNotifications
 
-/* Gym reminder (openGym lib/gym-reminder.js, ios/App/App/GymReminderPlugin.swift): a nudge when
+/* Gym reminder: a nudge when
    you walk into your gym, so you never forget to hit Start. The phone watches the places itself
    (region monitoring), so it works with the app closed. The places stay on this phone, never in
    the synced profile. No-nag rules (skipReason): once a day, not after a workout today, not on an

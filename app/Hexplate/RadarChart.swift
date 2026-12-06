@@ -1,11 +1,10 @@
 import HexplateCore
 import SwiftUI
 
-/// Quiet-luxury SwiftUI Path 6-axis radar chart (hairline rings, single Theme.accent polygon, VoiceOver summary).
+/// SwiftUI Path 6-axis radar chart (hairline rings, one flat Theme.accent polygon, VoiceOver summary).
 struct RadarChart: View {
     let axes: [Stats.RadarAxis]
 
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ScaledMetric(relativeTo: .caption) private var horizontalGutter: CGFloat = 58
     @ScaledMetric(relativeTo: .caption) private var verticalGutter: CGFloat = 24
     @ScaledMetric(relativeTo: .body) private var chartHeight: CGFloat = 216
@@ -41,17 +40,7 @@ struct RadarChart: View {
 
                     if hasData {
                         let dataPath = valuePath(center: center, radius: radius)
-                        if reduceTransparency {
-                            dataPath.fill(Theme.accent.opacity(0.20))
-                        } else {
-                            dataPath.fill(
-                                LinearGradient(
-                                    colors: [Theme.accent.opacity(0.24), Theme.accent.opacity(0.08)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                        }
+                        dataPath.fill(Theme.accent.opacity(0.16))
                         dataPath.stroke(Theme.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
 
                         ForEach(Array(axes.enumerated()), id: \.element.id) { index, axis in

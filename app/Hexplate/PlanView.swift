@@ -48,7 +48,7 @@ struct PlanContent: View {
                                 .accessibilityHidden(true)
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(routine.name.isEmpty ? "Untitled" : routine.name)
+                                Text(routine.name.isEmpty ? String(localized: "Untitled") : routine.name)
                                     .foregroundStyle(Theme.Ink.primary)
                                 Text(routine.slots.count == 1 ? "1 exercise" : "\(routine.slots.count) exercises")
                                     .font(.subheadline)
@@ -59,6 +59,7 @@ struct PlanContent: View {
                     }
                     .swipeActions {
                         Button("Delete", systemImage: "trash", role: .destructive) { deleting = routine }
+                            .tint(Theme.destructive)
                     }
                 }
                 .onMove { from, to in
@@ -78,7 +79,7 @@ struct PlanContent: View {
                 }
                 Button("New routine", systemImage: "plus") { addRoutine() }
             } header: {
-                Text("Routines")
+                Text("Routines").editorialHeader()
             } footer: {
                 if model.routines.isEmpty { Text("No routines yet. Make one to start planning.") }
             }
@@ -128,7 +129,7 @@ struct PlanContent: View {
                         Text(Self.weekdayName(weekday))
                             .foregroundStyle(Theme.Ink.primary)
                         Spacer()
-                        Text(names.isEmpty ? "Rest day" : names.joined(separator: " + "))
+                        Text(names.isEmpty ? String(localized: "Rest day") : names.joined(separator: " + "))
                             .foregroundStyle(names.isEmpty ? Theme.Ink.tertiary : Theme.Ink.secondary)
                             .multilineTextAlignment(.trailing)
                         Image(systemName: "chevron.right")
@@ -141,7 +142,7 @@ struct PlanContent: View {
                 .buttonStyle(.plain)
             }
         } header: {
-            Text("Your weekly routine")
+            Text("Your weekly routine").editorialHeader()
         } footer: {
             Text("Want two routines on one day? Tap the day and pick both.")
         }
@@ -149,7 +150,9 @@ struct PlanContent: View {
     }
 
     static func weekdayName(_ weekday: Int) -> String {
-        ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][weekday % 7]
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Theme.locale
+        return calendar.standaloneWeekdaySymbols[weekday % 7]
     }
 
     /// The routines a weekday holds, as stored (a single id or a list), that still exist.
@@ -197,7 +200,7 @@ struct PlanContent: View {
             }
             .disabled(model.routines.isEmpty)
         } header: {
-            Text("The loop")
+            Text("The loop").editorialHeader()
         } footer: {
             if sequence.isEmpty {
                 Text("No rotation yet. Add routines in the order you want to train them. The first one you haven’t logged stays up next.")

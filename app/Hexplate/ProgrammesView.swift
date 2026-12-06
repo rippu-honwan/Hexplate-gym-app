@@ -48,7 +48,7 @@ struct ProgrammesContent: View {
                     model.change { Programmes.save(&$0, p) }
                     opened = ProgrammeLink(id: p["id"]?.stringValue ?? "")
                 }
-            } header: { Text("Your programmes") } footer: {
+            } header: { Text("Your programmes").editorialHeader() } footer: {
                 Text(list.isEmpty ? "No programmes yet. Make one from your plan." : "Your routines as a block of weeks, each week with its own %1RM or RPE.")
             }
             .bentoRowSurface()
@@ -59,7 +59,7 @@ struct ProgrammesContent: View {
 
     private func weeksText(_ p: AppModel.Object) -> String {
         let n = p["weeks"]?.arrayValue?.count ?? 1
-        return n == 1 ? "1 week" : "\(n) weeks"
+        return n == 1 ? String(localized: "1 week") : String(localized: "\(n) weeks")
     }
 }
 
@@ -77,8 +77,8 @@ struct RunningProgrammeCard: View {
     var body: some View {
         if let st = Programmes.status(model.root, today: model.today) {
             let name = Programmes.name(st.programme)
-            Section("Running now") {
-                LabeledContent(name, value: Programmes.chip(model.root, today: model.today) ?? "")
+            Section {
+                LabeledContent(name, value: Programmes.localizedChip(model.root, today: model.today) ?? "")
                 if !st.done {
                     ProgressView(value: Double(st.week), total: Double(st.weeks))
                     if let w = st.current { Text(weekSummary(w, model.root)).font(.subheadline).foregroundStyle(.secondary) }
@@ -94,6 +94,8 @@ struct RunningProgrammeCard: View {
                     Button("Run it again", systemImage: "arrow.counterclockwise") { act { Programmes.again(&$0, today: $1) } }
                     Button("Back to my plan", systemImage: "calendar") { ending = true }
                 }
+            } header: {
+                Text("Running now").editorialHeader()
             }
             .alert("End “\(name)”?", isPresented: $ending) {
                 Button("End programme", role: .destructive) { let t = model.now; act { Programmes.end(&$0, today: $1, now: t) } }
@@ -112,11 +114,11 @@ struct RunningProgrammeCard: View {
 func weekSummary(_ w: [String: JSONValue], _ s: [String: JSONValue]) -> String {
     let c = Programmes.cleanWeek(.object(w))
     var parts: [String] = []
-    if c["deload"] == .bool(true) { parts.append("Deload week") }
+    if c["deload"] == .bool(true) { parts.append(String(localized: "Deload week")) }
     if let r = c["rpe"]?.numberValue { parts.append(rpeText(r, s)) }
     let n = (c["t"]?.object ?? [:]).values.filter { $0.object?["pct"] != nil }.count
-    if n > 0 { parts.append(n == 1 ? "1 lift at a %1RM" : "\(n) lifts at a %1RM") }
-    return parts.isEmpty ? "Nothing set, progression as usual" : parts.joined(separator: " · ")
+    if n > 0 { parts.append(n == 1 ? String(localized: "1 lift at a %1RM") : String(localized: "\(n) lifts at a %1RM")) }
+    return parts.isEmpty ? String(localized: "Nothing set, progression as usual") : parts.joined(separator: " · ")
 }
 
 /// The RPE as the profile logs effort: "RPE 8", or "RIR 2".
@@ -151,7 +153,7 @@ struct ProgrammeEditor: View {
                     Stepper("Weeks: \(weeks.count)", value: Binding(get: { weeks.count }, set: { n in edit { $0["weeks"] = .array(Programmes.resizeWeeks($0["weeks"]?.arrayValue ?? [], n)) } }),
                             in: 1...Programmes.maxWeeks)
                     LabeledContent {
-                        Text(summary.isEmpty ? "No schedule yet" : summary).multilineTextAlignment(.trailing)
+                        Text(summary.isEmpty ? String(localized: "No schedule yet") : summary).multilineTextAlignment(.trailing)
                     } label: { Label(p["sequence"] != nil ? "Rotation" : "Schedule", systemImage: p["sequence"] != nil ? "arrow.triangle.2.circlepath" : "calendar") }
                     Button("Use my current plan", systemImage: "square.and.arrow.down") {
                         let schedule = Programmes.currentSchedule(model.root)
@@ -216,11 +218,13 @@ struct ProgrammeEditor: View {
     }
 
     private func scheduleSummary(_ p: [String: JSONValue]) -> String {
-        func name(_ id: String) -> String? { id == Schedule.rest ? "Rest day" : model.routine(id)?.name }
+        func name(_ id: String) -> String? { id == Schedule.rest ? String(localized: "Rest day") : model.routine(id)?.name }
         if let seq = p["sequence"]?.arrayValue { return seq.compactMap { $0.stringValue.flatMap(name) }.joined(separator: " → ") }
         let days = p["days"]?.object ?? [:]
         let ws = model.root["weekStart"] == .number(0) ? 0 : 1
-        let symbols = Calendar(identifier: .gregorian).shortWeekdaySymbols
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Theme.locale
+        let symbols = calendar.shortWeekdaySymbols
         return (0..<7).map { ($0 + ws) % 7 }.compactMap { d -> String? in
             let ids = (days[String(d)]?.arrayValue ?? []).compactMap(\.stringValue)
             guard !ids.isEmpty else { return nil }
@@ -231,7 +235,7 @@ struct ProgrammeEditor: View {
 
 struct WeekLink: Identifiable { let index: Int; var id: Int { index } }
 
-/// One week's targets: a deload, an effort for the week, a %1RM per lift (Programmes.jsx WeekSheet).
+/// One week's targets: a deload, an effort for the week, a %1RM per lift.
 struct WeekEditor: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss

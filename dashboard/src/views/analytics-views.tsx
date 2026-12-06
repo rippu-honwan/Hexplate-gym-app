@@ -156,7 +156,7 @@ export function AnalyticsViews({
 
   const emptyLocalBanner =
     data.source === 'local' && data.sessions.length === 0 ? (
-      <Card className="flex flex-col gap-3 rounded-2xl px-5 py-4 shadow-none sm:flex-row sm:items-center sm:justify-between">
+      <Card className="flex flex-col gap-3 rounded-xl px-5 py-4 shadow-none sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="text-[14px] font-medium">{t('No synced workouts yet')}</p>
           <p className="mt-0.5 text-[13px] text-muted-foreground">
@@ -576,7 +576,7 @@ function LoggedMealsPanel({
                         <div className="flex flex-wrap items-center gap-1.5">
                           {meal.starred && (
                             <Star
-                              className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-400"
+                              className="h-3.5 w-3.5 shrink-0 fill-primary text-primary"
                               aria-label={t('Starred')}
                             />
                           )}
