@@ -107,7 +107,8 @@ private struct RootView: View {
         .alert("Something went wrong", isPresented: .init(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(model.errorMessage ?? "")
+            // HexplateCore's own errors arrive in English: look them up too (an app message is already translated).
+            Text(model.errorMessage.map { Bundle.main.localizedString(forKey: $0, value: $0, table: nil) } ?? "")
         }
     }
 

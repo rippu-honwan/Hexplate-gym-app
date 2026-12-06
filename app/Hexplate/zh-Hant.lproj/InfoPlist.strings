@@ -1,0 +1,8 @@
+/* Hexplate permission prompts, Traditional Chinese. */
+
+"NSHealthShareUsageDescription" = "Hexplate 會從 Apple「健康」讀取你的體重、營養、睡眠、心率變異度和靜止心率。";
+"NSHealthUpdateUsageDescription" = "Hexplate 會將你的體重紀錄、餐點和已完成的訓練寫入 Apple「健康」。";
+"NSCameraUsageDescription" = "Hexplate 使用相機拍攝餐點以估算營養，並掃描體組成 QR 碼。";
+"NSLocationWhenInUseUsageDescription" = "Hexplate 使用你的位置來記住健身房的所在地。";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "即使 App 已關閉，Hexplate 也會在你抵達健身房時提醒你開始訓練。";
+"NSLocalNetworkUsageDescription" = "用於連接你家中網絡上自己的 Hexplate 伺服器（如有連接）。";

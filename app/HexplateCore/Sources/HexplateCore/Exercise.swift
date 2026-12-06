@@ -1,7 +1,7 @@
 import Foundation
 
-/// What Hexplate's logic and labels read of an exercise. Same keys as the openGym catalogue
-/// (frontend/src/lib/exercises-data.js) and as a custom exercise in the state document.
+/// What Hexplate's logic and labels read of an exercise. Same keys as the bundled catalogue
+/// and as a custom exercise in the state document.
 public struct Exercise: Decodable, Equatable, Sendable {
     public let id: String
     /// Stored lower-case; `displayName` is what a screen shows.
@@ -51,7 +51,7 @@ public struct Exercise: Decodable, Equatable, Sendable {
         needs = (try? c.decode([String].self, forKey: .needs)) ?? []
     }
 
-    /// A bench or a pull-up bar the exercise needs beside its equipment (lib/equipment.js accessoriesOf).
+    /// A bench or a pull-up bar the exercise needs beside its equipment.
     public var accessories: [String] {
         guard !name.isEmpty, !["leverage machine", "sled machine", "assisted"].contains(equipment ?? "") else { return [] }
         var need: [String] = []
@@ -61,39 +61,47 @@ public struct Exercise: Decodable, Equatable, Sendable {
         return need
     }
 
-    /// The name a screen shows: the Traditional Chinese one when the app is in Chinese and the
-    /// catalogue has it, with the English one in brackets unless switched off (openGym
-    /// i18n-core.js exerciseNameFor); custom exercises keep their own name.
+    /// The name a screen shows: the app language's one when the catalogue has it, with the
+    /// English one in brackets unless switched off; custom exercises keep their own name.
     public var displayName: String {
         let en = englishName
-        guard case .chinese(let brackets) = ExerciseNames.style, let zh = translatedName else { return en }
-        return brackets && zh.lowercased() != name.lowercased() ? "\(zh) (\(en))" : zh
+        guard case .localized(_, let brackets) = ExerciseNames.style, let tr = translatedName else { return en }
+        return brackets && tr.lowercased() != name.lowercased() ? "\(tr) (\(en))" : tr
     }
     /// The catalogue's English name, capitalised.
     public var englishName: String { Format.capWords(name) }
-    /// The Traditional Chinese name, nil for a custom exercise or one without it.
-    public var translatedName: String? { isCustom ? nil : ExerciseNames.zh[id] }
+    /// The name in the app's language, nil in English, for a custom exercise or one without it.
+    public var translatedName: String? {
+        guard !isCustom, case .localized(let lang, _) = ExerciseNames.style else { return nil }
+        return ExerciseNames.packs[lang]?[id]
+    }
+    /// Every name a search should find it by: English and each translation, folded.
+    public var searchText: String {
+        if !isCustom, let cached = ExerciseNames.builtInSearchText[id] { return cached }
+        let names = [name] + (isCustom ? [] : ExerciseNames.packs.values.compactMap { $0[id] })
+        return ExerciseNames.fold(names.joined(separator: " "))
+    }
 
     public var isCardio: Bool { bodyPart == "cardio" }
 
-    /// No load of its own: `w` on a set means added weight (lib/exercises.js isBodyweightEq).
+    /// No load of its own: `w` on a set means added weight.
     public var isBodyweightEquipment: Bool {
         ["body weight", "band", "resistance band"].contains(equipment)
     }
 
-    /// An assistance machine: more weight is easier (lib/exercises.js assistedShape).
+    /// An assistance machine: more weight is easier.
     public var isAssisted: Bool {
         assisted ?? (equipment == "leverage machine" && name.matches(#"\bassist(ed)?\b"#))
     }
 
-    /// Done one arm or leg at a time, by its catalogue name (lib/exercises.js isOneLimb).
+    /// Done one arm or leg at a time, by its catalogue name.
     public var isOneLimb: Bool {
         !isCustom && !isCardio
             && name.matches(#"\b(single|one)[\s-]+(arm|leg|hand)\b|\bunilateral\b"#)
             && !name.matches(#"stretch|\broll(er|ball)?\b|two to one|single leg (push|plank)|leg push up"#)
     }
 
-    /// One bell at a time (lib/dumbbells.js ONE_ARM).
+    /// One bell at a time.
     var isOneArm: Bool { name.matches(#"\b(one|single)[- ]?(arm|hand|handed)\b"#) }
 }
 
@@ -104,7 +112,7 @@ extension String {
     }
 }
 
-/// The catalogue plus the profile's custom exercises, by id (lib/exercises.js EXIDX).
+/// The catalogue plus the profile's custom exercises, by id.
 public struct ExerciseCatalog: Sendable {
     private var byId: [String: Exercise]
     public private(set) var meta = Meta()
@@ -136,10 +144,10 @@ public struct ExerciseCatalog: Sendable {
 
     /// Exercises whose name holds every word of `query`, in catalogue order.
     public func search(_ query: String, limit: Int = 100) -> [Exercise] {
-        let words = query.lowercased().split(separator: " ")
+        let words = ExerciseNames.fold(query).split(separator: " ")
         guard !words.isEmpty else { return Array(all.prefix(limit)) }
         var out: [Exercise] = []
-        for ex in all where words.allSatisfy({ ex.name.localizedCaseInsensitiveContains($0) || (ex.translatedName?.contains($0) ?? false) }) {
+        for ex in all where words.allSatisfy(ex.searchText.contains) {
             out.append(ex)
             if out.count == limit { break }
         }
@@ -155,7 +163,7 @@ public struct ExerciseCatalog: Sendable {
         return copy
     }
 
-    /// The 5,632 catalogue exercises (text only), generated by app/scripts/golden.sh.
+    /// The 5,632 bundled catalogue exercises (text only).
     public static let builtIn: ExerciseCatalog = {
         struct File: Decodable { let exercises: [Exercise]; let aliases: [String: String]; let meta: Meta }
         guard let url = Bundle.module.url(forResource: "exercises", withExtension: "json"),
@@ -164,7 +172,7 @@ public struct ExerciseCatalog: Sendable {
         return ExerciseCatalog(exercises: file.exercises, aliases: file.aliases, meta: file.meta)
     }()
 
-    // MARK: Muscles (lib/muscles.js)
+    // MARK: Muscles
 
     /// The drawable muscle a spelling means: "delts" is "deltoids", "hands" is nothing.
     public func muscle(_ spelling: String?) -> String? {
@@ -197,7 +205,7 @@ public struct ExerciseCatalog: Sendable {
 
     public func muscleName(_ slug: String) -> String { meta.muscleNames[slug] ?? Format.capWords(slug) }
 
-    // MARK: Equipment (lib/equipment.js)
+    // MARK: Equipment
 
     /// What a gym profile holds; profiles saved before accessories existed count as having them.
     public static func equipment(of profile: [String: JSONValue]?) -> [String] {
@@ -217,7 +225,7 @@ public struct ExerciseCatalog: Sendable {
     }
 
     /// The gym profile the equipment filter is set to, nil when the filter is off.
-    // ponytail: the "no dumbbells" pseudo-profile (lib/dumbbells.js ownsNoDumbbells) is not read.
+    // ponytail: the "no dumbbells" pseudo-profile is not read.
     public static func activeProfile(_ root: [String: JSONValue]) -> [String: JSONValue]? {
         guard root["equipFilterOn"] == .bool(true), let id = root["activeEquipId"], id != .null else { return nil }
         return (root["equipProfiles"]?.arrayValue ?? []).compactMap(\.object).first { $0["id"] == id }
@@ -238,25 +246,44 @@ public struct ExerciseCatalog: Sendable {
         return (try? JSONDecoder().decode([String: Text].self, from: data)) ?? [:]
     }()
 
-    /// The body map's outlines (frontend/src/lib/body-paths.js, from MuscleMap by Melih Colpan, MIT).
+    /// The body map's outlines (from MuscleMap by Melih Colpan, MIT).
     public static let bodyPathsURL = Bundle.module.url(forResource: "body-paths", withExtension: "json")
 }
 
 /// How exercise names are shown (Settings → Units & language). The app sets it at launch and
-/// whenever the profile's choice changes; the names themselves are openGym's zh-TW pack.
+/// whenever the profile's choice changes; the names themselves are the bundled zh-TW pack.
 public enum ExerciseNames {
-    public enum Style: Equatable, Sendable { case english, chinese(brackets: Bool) }
+    /// English, or a translated name (`lang` is the app language: "zh" or "ja") with the
+    /// English one in brackets unless switched off.
+    public enum Style: Equatable, Sendable { case english, localized(lang: String, brackets: Bool) }
     nonisolated(unsafe) public static var style = Style.english
 
-    /// The style for the app's language and the profile (`enParens` / `enOnly`, keyed by "zh-TW").
+    /// The profile key (`enParens` / `enOnly`) and name pack for each translated language.
+    public static let packKey = ["zh": "zh-TW", "ja": "ja"]
+
+    /// The style for the app's language and the profile (`enParens` / `enOnly`, keyed by pack key).
     public static func style(language: String, profile s: [String: JSONValue]) -> Style {
-        guard language == "zh", s["enOnly"]?.object?["zh-TW"] != .bool(true) else { return .english }
-        return .chinese(brackets: s["enParens"]?.object?["zh-TW"] != .bool(false))
+        guard let key = packKey[language], s["enOnly"]?.object?[key] != .bool(true) else { return .english }
+        return .localized(lang: language, brackets: s["enParens"]?.object?[key] != .bool(false))
     }
 
-    static let zh: [String: String] = {
-        guard let url = Bundle.module.url(forResource: "exercise-names-zh-TW", withExtension: "json"),
+    static let packs: [String: [String: String]] = packKey.mapValues { key in
+        guard let url = Bundle.module.url(forResource: "exercise-names-\(key)", withExtension: "json"),
               let data = try? Data(contentsOf: url) else { return [:] }
         return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
-    }()
+    }
+
+    /// The catalogue's folded search text, built once: folding 5,600 names per keystroke lags.
+    static let builtInSearchText: [String: String] = Dictionary(
+        ExerciseCatalog.builtIn.all.map { ex in
+            (ex.id, fold(([ex.name] + packs.values.compactMap { $0[ex.id] }).joined(separator: " ")))
+        },
+        uniquingKeysWith: { first, _ in first })
+
+    /// Search text folded so case, width and hiragana/katakana do not matter
+    /// (a hiragana, katakana or half-width katakana query finds the same name).
+    public static func fold(_ s: String) -> String {
+        let f = s.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+        return f.applyingTransform(.hiraganaToKatakana, reverse: false) ?? f
+    }
 }

@@ -1,4 +1,4 @@
-/* Hexplate widgets, Traditional Chinese (from the openGym widgets). */
+/* Hexplate widgets, Traditional Chinese. */
 
 "And beside it" = "旁邊再放";
 "Challenges" = "挑戰";
@@ -23,3 +23,11 @@
 "Workout" = "訓練";
 "Your plan for today, the week ahead and your streak." = "今日安排、未來一週及連續紀錄。";
 "Your streak, weight goal, week, next workout, records or volume. You pick." = "連續紀錄、體重目標、本週、下次訓練、紀錄或訓練量，由你選擇。";
+
+/* Live Activity labels (WorkoutActivity.swift is compiled into this extension too). */
+"All sets done" = "所有組數完成";
+"Hold" = "計時";
+"Next set." = "下一組。";
+"Open Hexplate for the next set" = "開啟 Hexplate 查看下一組";
+"Rest" = "休息";
+"Rest is over" = "休息結束";

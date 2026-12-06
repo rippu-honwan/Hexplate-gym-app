@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from . import analytics_api
 from . import stats as S
 from .ai import origin_of
-from .i18n import LANG
+from .i18n import LANG, lang_of
 
 _ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
 _ALL_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
@@ -89,7 +89,7 @@ def install(app, store):
                 if not same:
                     return PlainTextResponse("Refused: this request did not come from the dashboard.", status_code=403)
             # Your choice in Settings, else the browser's first language.
-            lang = store.setting("lang") or ("zh" if req.headers.get("accept-language", "").lower().startswith("zh") else "en")
+            lang = store.setting("lang") or lang_of(req.headers.get("accept-language", ""))
             LANG.set(lang)
         return await call_next(req)
 

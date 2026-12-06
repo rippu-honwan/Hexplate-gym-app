@@ -4,6 +4,7 @@
     "kind": "macro",
     "en": "Whey protein",
     "zh": "乳清蛋白",
+    "ja": "ホエイプロテイン",
     "defaultUnit": "g",
     "defaultDose": 30,
     "aliases": [
@@ -18,7 +19,11 @@
       "乳清蛋白粉",
       "浓缩乳清",
       "濃縮乳清",
-      "蛋白质"
+      "蛋白质",
+      "プロテイン",
+      "ホエイ",
+      "ホエイプロテインパウダー",
+      "WPC"
     ]
   },
   {
@@ -26,6 +31,7 @@
     "kind": "macro",
     "en": "Whey isolate",
     "zh": "分離乳清蛋白",
+    "ja": "ホエイアイソレート",
     "defaultUnit": "g",
     "defaultDose": 30,
     "aliases": [
@@ -35,7 +41,10 @@
       "分離乳清",
       "分離蛋白",
       "分离乳清",
-      "分离乳清蛋白"
+      "分离乳清蛋白",
+      "ホエイプロテインアイソレート",
+      "アイソレート",
+      "WPIプロテイン"
     ]
   },
   {
@@ -43,12 +52,14 @@
     "kind": "macro",
     "en": "Casein protein",
     "zh": "酪蛋白",
+    "ja": "カゼインプロテイン",
     "defaultUnit": "g",
     "defaultDose": 30,
     "aliases": [
       "casein",
       "micellar casein",
-      "酪蛋白粉"
+      "酪蛋白粉",
+      "カゼイン"
     ]
   },
   {
@@ -56,6 +67,7 @@
     "kind": "macro",
     "en": "Plant protein",
     "zh": "植物蛋白",
+    "ja": "植物性プロテイン",
     "defaultUnit": "g",
     "defaultDose": 30,
     "aliases": [
@@ -65,7 +77,11 @@
       "素食蛋白",
       "豌豆蛋白",
       "大豆蛋白",
-      "植物蛋白粉"
+      "植物蛋白粉",
+      "ソイプロテイン",
+      "大豆プロテイン",
+      "ピープロテイン",
+      "ヴィーガンプロテイン"
     ]
   },
   {
@@ -73,6 +89,7 @@
     "kind": "macro",
     "en": "Mass gainer",
     "zh": "增重粉",
+    "ja": "ウェイトゲイナー",
     "defaultUnit": "g",
     "defaultDose": 100,
     "aliases": [
@@ -80,7 +97,9 @@
       "gainer",
       "高熱量蛋白粉",
       "高热量蛋白粉",
-      "增肌粉"
+      "增肌粉",
+      "ゲイナー",
+      "マスゲイナー"
     ]
   },
   {
@@ -88,11 +107,13 @@
     "kind": "macro",
     "en": "EAA",
     "zh": "必需胺基酸",
+    "ja": "EAA（必須アミノ酸）",
     "defaultUnit": "g",
     "defaultDose": 10,
     "aliases": [
       "essential amino acids",
-      "必需氨基酸"
+      "必需氨基酸",
+      "必須アミノ酸"
     ]
   },
   {
@@ -100,11 +121,13 @@
     "kind": "macro",
     "en": "BCAA",
     "zh": "支鏈胺基酸",
+    "ja": "BCAA（分岐鎖アミノ酸）",
     "defaultUnit": "g",
     "defaultDose": 7,
     "aliases": [
       "branched chain amino acids",
-      "支链氨基酸"
+      "支链氨基酸",
+      "分岐鎖アミノ酸"
     ]
   },
   {
@@ -112,13 +135,15 @@
     "kind": "macro",
     "en": "Collagen",
     "zh": "膠原蛋白",
+    "ja": "コラーゲン",
     "defaultUnit": "g",
     "defaultDose": 10,
     "aliases": [
       "collagen peptides",
       "膠原蛋白粉",
       "胶原蛋白",
-      "胶原蛋白粉"
+      "胶原蛋白粉",
+      "コラーゲンペプチド"
     ]
   },
   {
@@ -126,6 +151,7 @@
     "kind": "macro",
     "en": "Carb powder",
     "zh": "碳水粉",
+    "ja": "カーボパウダー",
     "defaultUnit": "g",
     "defaultDose": 30,
     "aliases": [
@@ -135,7 +161,11 @@
       "dextrose",
       "麥芽糊精",
       "環狀糊精",
-      "环状糊精"
+      "环状糊精",
+      "粉飴",
+      "マルトデキストリン",
+      "クラスターデキストリン",
+      "カーボ"
     ]
   },
   {
@@ -143,13 +173,16 @@
     "kind": "performance",
     "en": "Creatine monohydrate",
     "zh": "肌酸",
+    "ja": "クレアチン",
     "defaultUnit": "g",
     "defaultDose": 5,
     "aliases": [
       "creatine",
       "creatine hcl",
       "一水肌酸",
-      "水合肌酸"
+      "水合肌酸",
+      "クレアチンモノハイドレート",
+      "クレアチン一水和物"
     ]
   },
   {
@@ -157,13 +190,15 @@
     "kind": "performance",
     "en": "Caffeine",
     "zh": "咖啡因",
+    "ja": "カフェイン",
     "defaultUnit": "mg",
     "defaultDose": 200,
     "aliases": [
       "caffeine pill",
       "caffeine tablet",
       "咖啡因丸",
-      "咖啡因錠"
+      "咖啡因錠",
+      "カフェイン錠"
     ]
   },
   {
@@ -171,6 +206,7 @@
     "kind": "performance",
     "en": "Pre-workout",
     "zh": "訓前氮泵",
+    "ja": "プレワークアウト",
     "defaultUnit": "scoop",
     "defaultDose": 1,
     "aliases": [
@@ -178,7 +214,8 @@
       "pre workout",
       "氮泵",
       "訓前飲",
-      "训前氮泵"
+      "训前氮泵",
+      "プレワーク"
     ]
   },
   {
@@ -186,12 +223,14 @@
     "kind": "performance",
     "en": "Beta-alanine",
     "zh": "β-丙胺酸",
+    "ja": "β-アラニン",
     "defaultUnit": "g",
     "defaultDose": 3.2,
     "aliases": [
       "beta alanine",
       "丙胺酸",
-      "丙氨酸"
+      "丙氨酸",
+      "ベータアラニン"
     ]
   },
   {
@@ -199,13 +238,15 @@
     "kind": "performance",
     "en": "L-Citrulline",
     "zh": "瓜胺酸",
+    "ja": "L-シトルリン",
     "defaultUnit": "g",
     "defaultDose": 6,
     "aliases": [
       "citrulline",
       "citrulline malate",
       "瓜氨酸",
-      "左旋瓜胺酸"
+      "左旋瓜胺酸",
+      "シトルリン"
     ]
   },
   {
@@ -213,6 +254,7 @@
     "kind": "performance",
     "en": "Electrolytes",
     "zh": "電解質",
+    "ja": "電解質",
     "defaultUnit": "scoop",
     "defaultDose": 1,
     "aliases": [
@@ -220,7 +262,9 @@
       "electrolyte powder",
       "電解質粉",
       "电解质",
-      "电解质粉"
+      "电解质粉",
+      "エレクトロライト",
+      "経口補水"
     ]
   },
   {
@@ -228,6 +272,7 @@
     "kind": "micronutrient",
     "en": "Multivitamin",
     "zh": "綜合維他命",
+    "ja": "マルチビタミン",
     "defaultUnit": "tablet",
     "defaultDose": 1,
     "aliases": [
@@ -238,7 +283,8 @@
       "維生素",
       "綜合維生素",
       "复合维生素",
-      "綜合維他命丸"
+      "綜合維他命丸",
+      "マルチビタミンミネラル"
     ]
   },
   {
@@ -246,6 +292,7 @@
     "kind": "micronutrient",
     "en": "Vitamin D",
     "zh": "維他命 D",
+    "ja": "ビタミンD",
     "defaultUnit": "IU",
     "defaultDose": 2000,
     "aliases": [
@@ -257,7 +304,8 @@
       "維生素D",
       "維生素D3",
       "维生素D",
-      "维生素D3"
+      "维生素D3",
+      "ビタミンD3"
     ]
   },
   {
@@ -265,13 +313,15 @@
     "kind": "micronutrient",
     "en": "Vitamin C",
     "zh": "維他命 C",
+    "ja": "ビタミンC",
     "defaultUnit": "mg",
     "defaultDose": 500,
     "aliases": [
       "vit c",
       "ascorbic acid",
       "維生素C",
-      "维生素C"
+      "维生素C",
+      "アスコルビン酸"
     ]
   },
   {
@@ -279,6 +329,7 @@
     "kind": "micronutrient",
     "en": "Vitamin B complex",
     "zh": "維他命 B 群",
+    "ja": "ビタミンB群",
     "defaultUnit": "tablet",
     "defaultDose": 1,
     "aliases": [
@@ -289,7 +340,8 @@
       "維生素B群",
       "維他命B",
       "维生素B群",
-      "维生素B"
+      "维生素B",
+      "ビタミンBコンプレックス"
     ]
   },
   {
@@ -297,6 +349,7 @@
     "kind": "micronutrient",
     "en": "Fish oil (Omega-3)",
     "zh": "魚油 Omega-3",
+    "ja": "フィッシュオイル（オメガ3）",
     "defaultUnit": "capsule",
     "defaultDose": 2,
     "aliases": [
@@ -307,7 +360,11 @@
       "魚油",
       "鱼油",
       "深海魚油",
-      "深海鱼油"
+      "深海鱼油",
+      "フィッシュオイル",
+      "オメガ3",
+      "オメガ3脂肪酸",
+      "DHA・EPA"
     ]
   },
   {
@@ -315,6 +372,7 @@
     "kind": "micronutrient",
     "en": "Magnesium",
     "zh": "鎂",
+    "ja": "マグネシウム",
     "defaultUnit": "mg",
     "defaultDose": 300,
     "aliases": [
@@ -330,6 +388,7 @@
     "kind": "micronutrient",
     "en": "Zinc",
     "zh": "鋅",
+    "ja": "亜鉛",
     "defaultUnit": "mg",
     "defaultDose": 15,
     "aliases": [
@@ -342,6 +401,7 @@
     "kind": "micronutrient",
     "en": "ZMA",
     "zh": "鋅鎂力",
+    "ja": "ZMA",
     "defaultUnit": "capsule",
     "defaultDose": 3,
     "aliases": [
@@ -353,6 +413,7 @@
     "kind": "micronutrient",
     "en": "Calcium",
     "zh": "鈣",
+    "ja": "カルシウム",
     "defaultUnit": "mg",
     "defaultDose": 500,
     "aliases": [
@@ -366,12 +427,14 @@
     "kind": "micronutrient",
     "en": "Iron",
     "zh": "鐵",
+    "ja": "鉄",
     "defaultUnit": "mg",
     "defaultDose": 18,
     "aliases": [
       "鐵質",
       "铁",
-      "铁质"
+      "铁质",
+      "鉄分"
     ]
   },
   {
@@ -379,10 +442,13 @@
     "kind": "micronutrient",
     "en": "Probiotics",
     "zh": "益生菌",
+    "ja": "プロバイオティクス",
     "defaultUnit": "capsule",
     "defaultDose": 1,
     "aliases": [
-      "probiotic"
+      "probiotic",
+      "乳酸菌",
+      "ビフィズス菌"
     ]
   },
   {
@@ -390,6 +456,7 @@
     "kind": "other",
     "en": "Ashwagandha",
     "zh": "南非醉茄",
+    "ja": "アシュワガンダ",
     "defaultUnit": "mg",
     "defaultDose": 600,
     "aliases": [
@@ -404,6 +471,7 @@
     "kind": "other",
     "en": "Melatonin",
     "zh": "褪黑激素",
+    "ja": "メラトニン",
     "defaultUnit": "mg",
     "defaultDose": 3,
     "aliases": [
@@ -415,11 +483,13 @@
     "kind": "other",
     "en": "L-Glutamine",
     "zh": "麩醯胺酸",
+    "ja": "L-グルタミン",
     "defaultUnit": "g",
     "defaultDose": 5,
     "aliases": [
       "glutamine",
-      "谷氨酰胺"
+      "谷氨酰胺",
+      "グルタミン"
     ]
   },
   {
@@ -427,13 +497,16 @@
     "kind": "other",
     "en": "Dietary fiber",
     "zh": "膳食纖維",
+    "ja": "食物繊維",
     "defaultUnit": "g",
     "defaultDose": 5,
     "aliases": [
       "fiber",
       "psyllium husk",
       "洋車前子",
-      "膳食纤维"
+      "膳食纤维",
+      "ファイバー",
+      "イヌリン"
     ]
   }
 ]

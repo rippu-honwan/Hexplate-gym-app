@@ -1,0 +1,4 @@
+/* Hexplate Watch permission prompts, Traditional Chinese. */
+
+"NSHealthShareUsageDescription" = "Hexplate 會在訓練期間及每組旁邊顯示你的心率。";
+"NSHealthUpdateUsageDescription" = "Hexplate 會將你的訓練儲存到 Apple「健康」。";

@@ -1,4 +1,4 @@
-/* Hexplate watch widgets, Traditional Chinese (from the openGym watch widgets). */
+/* Hexplate watch widgets, Traditional Chinese. */
 
 "%@, set %lld" = "%@，第 %lld 組";
 "%lld avg · %lld max" = "平均 %lld · 最高 %lld";

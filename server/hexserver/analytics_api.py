@@ -29,7 +29,7 @@ from . import motion as M
 from . import schedule as P
 from . import stats as S
 from .ai import AIError, read_limited_json
-from .i18n import LANG, LANG_OPTIONS, dashboard_zh_strings, tm
+from .i18n import LANG, LANG_OPTIONS, LANGS, dashboard_strings, tm
 from .webhooks import EVENT_LABELS, EVENTS
 
 _NO_STORE = {"Cache-Control": "no-store"}
@@ -655,7 +655,7 @@ def install(app, store) -> None:
             "syncedAt": float(rev_row[1]) if rev_row else None,
             "lang": lang,
             "languages": LANG_OPTIONS,
-            "strings": dashboard_zh_strings() if lang == "zh" else {},
+            "strings": dashboard_strings(lang),
             "unit": S.unit(state),
             "ai": ai_service.masked_config(),
             "aiUndo": coach_web.get_undo_status(store, store.folder, today=today_iso),
@@ -670,9 +670,9 @@ def install(app, store) -> None:
 
     @app.get("/analytics/api/i18n/{lang_code}")
     async def api_i18n(lang_code: str):
-        if lang_code not in ("en", "zh"):
+        if lang_code not in LANGS:
             return JSONResponse({"error": "Unsupported language"}, status_code=400)
-        return {"lang": lang_code, "strings": dashboard_zh_strings() if lang_code == "zh" else {}}
+        return {"lang": lang_code, "strings": dashboard_strings(lang_code)}
 
     @app.get("/analytics/api/dataset")
     async def api_dataset(today: str | None = None):
@@ -1170,11 +1170,11 @@ def install(app, store) -> None:
         except AIError as e:
             return _ai_error_response(e)
         lang = body.get("lang")
-        if lang not in ("en", "zh"):
-            return JSONResponse({"error": "lang must be 'en' or 'zh'."}, status_code=400)
+        if lang not in LANGS:
+            return JSONResponse({"error": "lang must be 'en', 'zh' or 'ja'."}, status_code=400)
         store.set_setting("lang", lang)
         LANG.set(lang)
-        return {"ok": True, "lang": lang, "strings": dashboard_zh_strings() if lang == "zh" else {}}
+        return {"ok": True, "lang": lang, "strings": dashboard_strings(lang)}
 
     @app.post("/analytics/api/settings/backup")
     async def api_settings_backup(req: Request):
@@ -1303,7 +1303,7 @@ def install(app, store) -> None:
             message = body.get("message")
             today_iso = body.get("today")
             timezone = body.get("timezone") if isinstance(body.get("timezone"), str) else "UTC"
-            lang = body.get("lang") if isinstance(body.get("lang"), str) and body.get("lang") in ("en", "zh") else LANG.get()
+            lang = body.get("lang") if body.get("lang") in LANGS else LANG.get()
             if not isinstance(message, str) or not message.strip():
                 return JSONResponse({"error": "message is required.", "code": "bad-request"}, status_code=400, headers=_NO_STORE)
             out = await coach_web.propose_coach_change(
@@ -1329,7 +1329,7 @@ def install(app, store) -> None:
             expected_digests = body.get("expectedDigests")
             today_iso = body.get("today")
             timezone = body.get("timezone") if isinstance(body.get("timezone"), str) else "UTC"
-            lang = body.get("lang") if isinstance(body.get("lang"), str) and body.get("lang") in ("en", "zh") else LANG.get()
+            lang = body.get("lang") if body.get("lang") in LANGS else LANG.get()
             if isinstance(base_rev, bool) or not isinstance(base_rev, int):
                 return JSONResponse({"error": "baseRev must be an integer.", "code": "bad-request"}, status_code=400, headers=_NO_STORE)
             if base_wid is not None and not isinstance(base_wid, str):

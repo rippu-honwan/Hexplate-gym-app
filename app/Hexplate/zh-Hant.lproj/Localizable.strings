@@ -1,4 +1,4 @@
-/* Hexplate, Traditional Chinese. Most entries are openGym's zh-TW strings (frontend/src/locales/zh-TW.js). */
+/* Hexplate, Traditional Chinese. */
 
 "%1RM per lift" = "每個動作的 %1RM";
 "%@ %@ short with your plates." = "你的槓片湊不到，差 %1$@ %2$@。";
@@ -9,7 +9,6 @@
 "%lld min" = "%lld 分鐘";
 "%lld of %lld done this round. Swipe to take one out." = "本輪已完成 %1$lld／%2$lld。滑動可移除。";
 "%lld of %lld left this week" = "本週尚餘 %1$lld／%2$lld";
-"%lld planned %@ not done and will be left out." = "%1$lld 個計劃中的%2$@未完成，將不會儲存。";
 "%lld sets" = "%lld 組";
 "%lld training days in the last 18 weeks" = "過去 18 週共訓練 %lld 天";
 "+15 s" = "+15 秒";
@@ -50,7 +49,7 @@
 "Back to weekly plan" = "返回每週計畫";
 "Balanced: at the standard. Borderline: within 5 points of it. Estimated from your best logged sets." = "平衡：達到標準。臨界：相差 5 分以內。根據你紀錄中最好的組數估算。";
 "Bar" = "空槓";
-"Body" = "自重";
+"Body" = "身體";
 "Body part" = "身體部位";
 "Body weight" = "體重";
 "Body weight over time" = "體重變化";
@@ -153,16 +152,15 @@
 "Import" = "匯入";
 "Import backup file" = "匯入備份檔";
 "Import data" = "匯入資料";
-"Import from previous app" = "從舊 App 匯入";
 "Import weights from Health" = "從「健康」匯入體重";
 "Import your backup to see your history here." = "匯入你的備份，即可在這裡查看紀錄。";
-"Importing replaces everything in Hexplate. A copy of the current data is kept first. The previous app's data is only read, never changed." = "匯入會取代 Hexplate 內的所有資料，現有資料會先備份。舊 App 的資料只會讀取，不會更改。";
+"Importing replaces everything in Hexplate. A copy of the current data is kept first." = "匯入會取代 Hexplate 內的所有資料，現有資料會先備份。";
 "It is removed from your history for good." = "它會從紀錄中永久刪除。";
 "It is running: ending it brings your plan back. Its routines stay." = "正在進行：結束後你的計畫會回來。課表會保留。";
 "Its routines stay." = "課表會保留。";
 "Its schedule takes over your plan until you end it. Then your plan comes back as it was." = "在你結束之前，它的安排會取代你的計畫。之後你的計畫恢復原樣。";
-"JSON is the Hexplate format (openGym-compatible) and holds everything. A copy is also kept automatically once a day (the last seven days)." = "JSON 是 Hexplate 格式（相容 openGym），包含所有資料。每日亦會自動備份一次（保留最近七日）。";
-"This JSON file is not a Hexplate or openGym backup." = "此 JSON 檔案並非 Hexplate 或 openGym 備份。";
+"JSON is the Hexplate format and holds everything. A copy is also kept automatically once a day (the last seven days)." = "JSON 是 Hexplate 格式，包含所有資料。每日亦會自動備份一次（保留最近七日）。";
+"This JSON file is not a Hexplate backup." = "此 JSON 檔案並非 Hexplate 備份。";
 "%lld of %lld" = "%1$lld／%2$lld";
 "Just the bar." = "只有槓。";
 "Keep" = "保留";
@@ -206,7 +204,6 @@
 "New routine" = "新增課表";
 "Next exercise" = "下一個動作";
 "Next on the watch" = "手錶下一組";
-"Next round starts %@." = "下一輪於 %@ 開始。";
 "Next set." = "下一組。";
 "No bar" = "不含槓重";
 "No exercises" = "沒有動作";
@@ -464,7 +461,7 @@
 "The server answered with an error (%lld)." = "伺服器回應錯誤（%lld）。";
 "The server could not be reached." = "無法連線到伺服器。";
 
-/* Reminders (openGym zh-TW) */
+/* Reminders */
 "Reminders" = "提醒";
 "Workout day reminder" = "訓練日提醒";
 "Reminder time" = "提醒時間";
@@ -495,20 +492,19 @@
 "Excuses don’t lift weights. Report for {0} tomorrow!" = "藉口舉不起重量。明天準時報到練 {0}！";
 "Your muscles filed a missing-person report. Show up for {0}!" = "你的肌肉已經報案協尋你了。馬上來練 {0}！";
 
-/* CSV export (openGym zh-TW) */
+/* CSV export */
 "Export as spreadsheet (CSV)" = "匯出為試算表 (CSV)";
 "One row per set, for Excel, Sheets, your coach or another app." = "每組一列，可用於 Excel、Sheets、你的教練或其他 App。";
 "Days" = "日子";
 "All" = "全部";
 "3 months" = "3 個月";
-"4 weeks" = "4 週";
 "Custom" = "自訂";
 "Workouts (CSV)" = "訓練 (CSV)";
 "Body weight & measurements (CSV)" = "體重和身體圍度 (CSV)";
 "%lld workouts · %lld sets" = "%1$lld 次訓練 · %2$lld 組";
 "%lld weigh-ins · %lld measurements" = "%1$lld 次體重紀錄 · %2$lld 次身體數據";
 
-/* Week streak and monthly challenges (openGym zh-TW) */
+/* Week streak and monthly challenges */
 "{0} workout this month" = "本月訓練 {0} 次";
 "{0} workouts this month" = "本月訓練 {0} 次";
 "Train every week this month" = "本月每週都練";
@@ -714,7 +710,7 @@
 "1 weigh-in added." = "已加入 1 筆體重。";
 "%lld weigh-ins added." = "已加入 %lld 筆體重。";
 
-/* openGym settings parity */
+/* Settings */
 "A nudge when you walk into your gym. At most once a day, and not after you trained or while a workout runs. Your gyms stay on this phone." = "走進健身房時提醒你一下。每天最多一次，已經練過或訓練進行中時不會提醒。健身房位置只存在這部手機。";
 "Allow location “Always”" = "允許「永遠」使用位置";
 "Gym reminder" = "健身房提醒";
@@ -1534,13 +1530,14 @@
 "Delete supplement?" = "刪除補給品？";
 "Stop taking instead" = "改為停用";
 "Removes it from past nutrition totals too. Use Stop if you took it." = "也會從過去的營養統計中移除。如之前有服用，建議改用「停用」。";
-"Auto-translates English / Chinese" = "中英文自動對應翻譯";
+"Translates when you switch language" = "切換語言時自動翻譯";
 "Supplement" = "補給品";
 "To switch products, stop this supplement and add a new one." = "如要更換其他補給品，請先停用此項再新增一筆。";
 "Supplement name" = "補給品名稱";
 "English name (optional)" = "英文名稱（選填）";
 "Chinese name (optional)" = "中文名稱（選填）";
-"Add the second language name if you want it to translate automatically when switching app language." = "若希望切換 App 語言時自動顯示對應名稱，可一併填寫另一種語言的名稱。";
+"Japanese name (optional)" = "日文名稱（選填）";
+"Add names in the other languages if you want them to translate automatically when switching app language." = "如想在切換 App 語言時自動翻譯，可加入其他語言的名稱。";
 "Entry mode" = "輸入方式";
 "Common" = "常見補給品";
 "Search supplements" = "搜尋補給品";
@@ -1589,3 +1586,157 @@
 /* Quiet-Luxury Phase 2: Nutrition, Analysis & Profile */
 "All time" = "累計";
 "1RM (4w)" = "1RM（4 週）";
+
+/* Widget labels (WidgetSync.localizedLabels) */
+"%lld week streak" = "連續 %lld 週";
+"Last PR" = "最近 PR";
+"Workout running" = "訓練進行中";
+"Weight goal" = "目標體重";
+"Next workout" = "下次訓練";
+"Challenges" = "挑戰";
+"Streak freezes" = "連續凍結卡";
+"Nothing planned" = "沒有安排";
+"No weigh-ins yet" = "還沒有體重紀錄";
+
+/* Text that HexplateCore and app messages build at run time. */
+"The change could not be saved. %@" = "無法儲存更改。%@";
+"The file could not be read. %@" = "無法讀取檔案。%@";
+"The server's copy could not be saved. Nothing was changed. %@" = "無法儲存伺服器的副本，未作任何更改。%@";
+"The merged copy could not be saved. Nothing was changed. %@" = "無法儲存合併後的副本，未作任何更改。%@";
+"The data could not be saved. Nothing was changed. %@" = "無法儲存資料，未作任何更改。%@";
+"The CSV could not be written. %@" = "無法寫入 CSV。%@";
+"Nothing to repeat. Its exercises no longer exist." = "無法重複：它的動作已不存在。";
+"Nothing logged yet" = "尚未記錄任何內容";
+"Workout deleted" = "訓練已刪除";
+"This workout was deleted on another device. Your edits are still here." = "此訓練已在另一部裝置上刪除，你的編輯仍保留在這裡。";
+"Change today’s weight" = "修改今天的體重";
+"Close Hexplate and open it again to see the new colour." = "關閉 Hexplate 再重新開啟即可看到新顏色。";
+"yesterday" = "昨天";
+"No goal set" = "未設定目標";
+"%@ %@ to go" = "尚差 %1$@ %2$@";
+"Goal reached" = "已達成目標";
+"1 PR this month" = "本月 1 個 PR";
+"%lld PRs this month" = "本月 %lld 個 PR";
+"%@ vs last week" = "較上週 %@";
+"Last week: %@" = "上週：%@";
+"Your legs are still recovering from {0}." = "腿部仍在恢復中（{0}練過）。";
+"Your upper body is still recovering from {0}." = "上半身仍在恢復中（{0}練過）。";
+"Your legs haven’t had any work in {0} days." = "你的腿部已經 {0} 天沒有訓練了。";
+"Your back hasn’t had any work in {0} days." = "你的背部已經 {0} 天沒有訓練了。";
+"Your chest hasn’t had any work in {0} days." = "你的胸部已經 {0} 天沒有訓練了。";
+"Your shoulders haven’t had any work in {0} days." = "你的肩膀已經 {0} 天沒有訓練了。";
+"Rest day, good timing." = "休息日，時機剛好。";
+"Go a bit lighter today, or swap the session." = "今天練輕一點，或換一個訓練。";
+"Upper body today?" = "今天練上半身？";
+"Legs today?" = "今天練腿？";
+"Today’s plan takes care of that." = "今天的計畫已包括。";
+"A few sets today would be nice." = "今天練幾組會不錯。";
+"Programme done" = "訓練週期已完成";
+"Programme, paused" = "訓練週期已暫停";
+"{0}, paused" = "{0}（已暫停）";
+"First time in this routine, so starting from its own target." = "第一次做這個課表，所以從它自己的目標開始。";
+"Plan changed, so starting from your new target." = "計畫已更改，所以從新的目標開始。";
+"Push / Pull / Legs" = "推／拉／腿";
+"Upper / Lower" = "上半身／下半身";
+"Push, pull and legs each get their own day." = "推、拉、腿各自一天。";
+"Upper body twice, lower body twice." = "上半身兩次，下半身兩次。";
+"Three sessions, the whole body each time." = "三次訓練，每次練全身。";
+"Five sets of five on the main barbell lifts." = "主要槓鈴動作做 5 組 × 5 下。";
+"Push Day" = "推日";
+"Pull Day" = "拉日";
+"Leg Day" = "練腿日";
+"Upper A" = "上半身 A";
+"Lower A" = "下半身 A";
+"Upper B" = "上半身 B";
+"Lower B" = "下半身 B";
+"Full Body A" = "全身 A";
+"Full Body B" = "全身 B";
+"Full Body C" = "全身 C";
+"tape.neck" = "頸圍";
+"tape.shoulders" = "肩圍";
+"tape.chest" = "胸圍";
+"tape.waist" = "腰圍";
+"tape.hips" = "臀圍";
+"tape.abdomen" = "腹圍";
+"tape.upperArmLeft" = "左上臂";
+"tape.upperArmRight" = "右上臂";
+"tape.forearmLeft" = "左前臂";
+"tape.forearmRight" = "右前臂";
+"tape.wristLeft" = "左手腕";
+"tape.wristRight" = "右手腕";
+"tape.thighLeft" = "左大腿";
+"tape.thighRight" = "右大腿";
+"tape.calfLeft" = "左小腿";
+"tape.calfRight" = "右小腿";
+"tape.ankleLeft" = "左腳踝";
+"tape.ankleRight" = "右腳踝";
+"%@× body weight" = "%@× 體重";
+"%@× body weight · %@ %@ for %@" = "%1$@× 體重 · 達到%4$@需 %2$@ %3$@";
+"Novice" = "初階";
+"Elite" = "菁英";
+"Weighted" = "加權平均";
+"This workout" = "此訓練";
+"1 week" = "1 週";
+"%lld weeks" = "%lld 週";
+"1 lift at a %1RM" = "1 個動作採用 %1RM";
+"%lld lifts at a %%1RM" = "%lld 個動作採用 %%1RM";
+"Nothing set, progression as usual" = "未設定，照常漸進";
+"No schedule yet" = "尚未排程";
+"No completed sets" = "沒有完成的組數";
+"Untitled" = "未命名";
+"today" = "今天";
+"trained" = "已訓練";
+"planned" = "已安排";
+"rest" = "休息";
+
+/* Phase 4C */
+"of %@" = "/ %@";
+"Macro energy split" = "三大營養素熱量比例";
+"Change since the previous scan." = "與上一次掃描比較的變化。";
+"General & Language" = "一般與語言";
+"Training & Equipment" = "訓練與器材";
+"AI Coach & Sync" = "AI 教練與同步";
+"Health & Devices" = "健康與裝置";
+"Data & Export" = "資料與匯出";
+"Not scored" = "未評分";
+"No data" = "沒有資料";
+"Weak" = "偏弱";
+"1 personal record" = "1 項個人紀錄";
+"%lld personal records" = "%lld 項個人紀錄";
+"Borderline" = "接近邊緣";
+"balance.status.balanced" = "均衡";
+
+/* Structural balance role names */
+"Bench press" = "臥推";
+"Close-grip bench press (anchor)" = "窄握臥推（基準）";
+"DB shoulder press (each hand, 8 reps)" = "啞鈴肩推（單手，8 下）";
+"Deadlift" = "硬舉";
+"Dips (10 reps, bodyweight)" = "雙槓撐體（10 下，自重）";
+"Dips (bodyweight + load)" = "雙槓撐體（自重＋負重）";
+"Front squat" = "前蹲舉";
+"High-bar back squat (anchor)" = "高槓背蹲舉（基準）";
+"Incline DB press (each hand, 8 reps)" = "上斜啞鈴臥推（單手，8 下）";
+"Incline bench press" = "上斜臥推";
+"Military press" = "軍式肩推";
+"Nordic curl (1 rep)" = "北歐腿彎舉（1 下）";
+"Poliquin step-up (15 reps)" = "Poliquin 登階（15 下）";
+"Power clean" = "爆發式上膊";
+"Pull-ups (10 reps, bodyweight)" = "引體向上（10 下，自重）";
+"Romanian deadlift (12 reps)" = "羅馬尼亞硬舉（12 下）";
+"Seated good morning (10 reps)" = "坐姿早安運動（10 下）";
+"Squat (anchor)" = "深蹲（基準）";
+"Standing barbell curl" = "站姿槓鈴彎舉";
+"Supine pull-ups (bodyweight + load)" = "反握引體向上（自重＋負重）";
+"Previous" = "上次";
+"Previous {0}" = "上次 {0}";
+"Speed" = "速度";
+"reps" = "次";
+"exercise" = "動作";
+"{0} planned set is not done and will be left out." = "計劃中的 {0} 組未完成，將不會儲存。";
+"{0} planned sets are not done and will be left out." = "計劃中的 {0} 組未完成，將不會儲存。";
+"Nothing left, went to failure" = "毫無餘力，已到力竭";
+"Maybe half a rep left" = "或許還剩半下";
+"One more rep in the tank" = "還能再做 1 下";
+"Two more reps" = "還能再做 2 下";
+"Three more reps" = "還能再做 3 下";
+"Easy, warm-up territory" = "很輕鬆，相當於熱身";

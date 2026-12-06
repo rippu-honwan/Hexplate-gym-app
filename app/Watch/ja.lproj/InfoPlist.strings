@@ -1,0 +1,4 @@
+/* Hexplate Watch permission prompts, Japanese. */
+
+"NSHealthShareUsageDescription" = "Hexplate はワークアウト中と各セットの横に心拍数を表示します。";
+"NSHealthUpdateUsageDescription" = "Hexplate はワークアウトを Apple の「ヘルスケア」に保存します。";

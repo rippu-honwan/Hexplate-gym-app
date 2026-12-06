@@ -1,0 +1,33 @@
+/* Hexplate widgets, Japanese. */
+
+"And beside it" = "その横に";
+"Challenges" = "チャレンジ";
+"Entry" = "項目";
+"Exercise" = "種目";
+"Log set" = "セットを記録";
+"Next exercise" = "次の種目";
+"Next workout" = "次のワークアウト";
+"Open Hexplate once to see your plan here." = "Hexplate を一度開くと、ここにプランが表示されます。";
+"Pick what the widget shows." = "ウィジェットに表示する内容を選んでください。";
+"Records" = "記録";
+"Set" = "セット";
+"Skip rest" = "休憩をスキップ";
+"Streak" = "ストリーク";
+"This week" = "今週";
+"Today’s workout" = "今日のワークアウト";
+"Volume" = "ボリューム";
+"Week streak" = "週間ストリーク";
+"Weeks in a row with a workout." = "ワークアウトが連続した週数。";
+"Weight goal" = "目標体重";
+"What to show" = "表示する内容";
+"Workout" = "ワークアウト";
+"Your plan for today, the week ahead and your streak." = "今日のプラン、今後 1 週間、ストリーク。";
+"Your streak, weight goal, week, next workout, records or volume. You pick." = "ストリーク、目標体重、今週、次のワークアウト、記録、ボリュームから選べます。";
+
+/* Live Activity labels (WorkoutActivity.swift is compiled into this extension too). */
+"All sets done" = "全セット完了";
+"Hold" = "ホールド";
+"Next set." = "次のセット。";
+"Open Hexplate for the next set" = "次のセットは Hexplate を開いて";
+"Rest" = "休憩";
+"Rest is over" = "休憩終了";

@@ -158,9 +158,21 @@ def test_dashboard_zh_placeholder_parity():
     ph = re.compile(r"\{[a-zA-Z0-9_]+(?::[^}]+)?\}")
     for en_key, zh_val in i18n.DASHBOARD_ZH.items():
         assert set(ph.findall(en_key)) == set(ph.findall(zh_val)), f"Placeholder mismatch for {en_key!r}: {zh_val!r}"
-    assert "Overview" in i18n.dashboard_zh_strings()
+    assert "Overview" in i18n.dashboard_strings("zh")
     # SSR ZH remains unaffected by DASHBOARD_ZH additions
     assert "AI Coach & API" not in i18n.ZH
+
+
+def test_japanese_tables_match_chinese_keys_and_placeholders():
+    ph = re.compile(r"\{[a-zA-Z0-9_]+(?::[^}]+)?\}")
+    for zh, ja in ((i18n.ZH, i18n.JA), (i18n.DASHBOARD_ZH, i18n.DASHBOARD_JA), (i18n.MEASURE, i18n.MEASURE_JA)):
+        assert set(ja) == set(zh)
+        for en_key, ja_val in ja.items():
+            assert ja_val.strip(), en_key
+            assert set(ph.findall(en_key)) == set(ph.findall(ja_val)), f"Placeholder mismatch for {en_key!r}: {ja_val!r}"
+    assert i18n.dashboard_strings("en") == {}
+    assert set(i18n.dashboard_strings("ja")) == set(i18n.dashboard_strings("zh"))
+    assert [o["code"] for o in i18n.LANG_OPTIONS] == list(i18n.LANGS)
 
 
 # MARK: - Full-Parity Data, Detail, Connect & Settings Endpoints

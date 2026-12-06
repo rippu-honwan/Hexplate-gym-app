@@ -61,7 +61,8 @@ final class SupplementsTests: XCTestCase {
             XCTAssertTrue(seenIds.insert(preset.id).inserted, "Duplicate preset id: \(preset.id)")
             XCTAssertFalse(preset.en.isEmpty)
             XCTAssertFalse(preset.zh.isEmpty)
-            let keys = [preset.id, preset.en, preset.zh] + preset.aliases
+            XCTAssertFalse(preset.ja.isEmpty)
+            let keys = [preset.id, preset.en, preset.zh, preset.ja] + preset.aliases
             for key in keys {
                 let norm = Supplements.normalizeKey(key)
                 XCTAssertFalse(norm.isEmpty)
@@ -191,6 +192,33 @@ final class SupplementsTests: XCTestCase {
         let savedObj = try XCTUnwrap(root["supplements"]?.object?["items"]?.arrayValue?.first?.object)
         XCTAssertEqual(savedObj["futureField"], .string("v2-keep"))
         XCTAssertEqual(savedObj["note"], .string("With breakfast"))
+    }
+
+    func testJapaneseNamesDisplayMatchAndDeduplicate() throws {
+        let creatine = try XCTUnwrap(Supplements.preset(for: "creatine"))
+        XCTAssertEqual(Supplements.lang("ja-JP"), "ja")
+        XCTAssertEqual(Supplements.lang("zh-Hant"), "zh")
+        XCTAssertEqual(Supplements.lang("en"), "en")
+
+        // Preset names resolve per language; the Japanese name matches its preset.
+        let presetItem = Supplements.Item(id: "sup-p", presetId: "creatine", name: creatine.en, kind: .performance, startedOn: "2026-12-01")
+        XCTAssertEqual(presetItem.displayName(language: "ja"), creatine.ja)
+        XCTAssertEqual(Supplements.matchPreset(for: creatine.ja)?.id, "creatine")
+
+        // Custom text typed in Japanese lands in nameJa and shows only in Japanese.
+        let customJa = "\u{30AF}\u{30EB}\u{30AF}\u{30DF}\u{30F3}" // curcumin, in katakana
+        var root: Object = ["unit": .string("kg")]
+        let res = try Supplements.upsertManual(&root, name: customJa, kind: .other, startedOn: "2026-12-01", today: "2026-12-01", language: "ja")
+        guard case .added(let item) = res else { return XCTFail("expected .added, got \(res)") }
+        XCTAssertEqual(item.nameJa, customJa)
+        XCTAssertNil(item.nameEn)
+        XCTAssertEqual(item.displayName(language: "ja"), customJa)
+        XCTAssertEqual(Supplements.items(root).first?.nameJa, customJa) // survives the JSON round trip
+
+        // A second entry with the same Japanese name, or the preset by its Japanese name, is a duplicate.
+        XCTAssertThrowsError(try Supplements.upsertManual(&root, name: "Curcumin", nameJa: customJa, kind: .other, startedOn: "2026-12-01", today: "2026-12-01"))
+        _ = try Supplements.upsertManual(&root, presetId: "creatine", name: creatine.en, kind: .performance, startedOn: "2026-12-01", today: "2026-12-01")
+        XCTAssertThrowsError(try Supplements.upsertManual(&root, name: creatine.ja, kind: .performance, startedOn: "2026-12-01", today: "2026-12-01", language: "ja"))
     }
 
     func testManualCRUDAddEditSplitImmutablePresetStopAndDelete() throws {

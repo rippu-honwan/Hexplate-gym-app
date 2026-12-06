@@ -9,7 +9,7 @@ import Foundation
 ///
 /// Sync notes — ponytail:
 /// 1. `supplements` is not isolated in `HexMerge`; like `nutritionGoals` and `coachProfile`, it
-///    syncs through bundled `sync.js` as a whole-key LWW value via `edited["supplements"]`.
+///    syncs through `HexSyncEngine` as a whole-key LWW value via `edited["supplements"]`.
 ///    Concurrent edits on two devices before syncing resolve whole-key to the newer `edited`
 ///    timestamp, which is acceptable for low-frequency regimen edits.
 /// 2. Unknown per-item keys are preserved via `extraFields` on this build and newer, but older
@@ -30,7 +30,7 @@ public enum Supplements {
     public static let capExceededMessage = "Supplement list cannot exceed 30 items."
 
     private static let knownItemKeys: Set<String> = [
-        "id", "presetId", "name", "nameEn", "nameZh",
+        "id", "presetId", "name", "nameEn", "nameZh", "nameJa",
         "dose", "unit", "kind", "kcal", "protein", "carbs", "fat",
         "startedOn", "addedOn", "stoppedOn", "note",
     ]
@@ -58,16 +58,21 @@ public enum Supplements {
         public let kind: Kind
         public let en: String
         public let zh: String
+        public let ja: String
         public let defaultUnit: Unit?
         public let defaultDose: Double?
         public let aliases: [String]
 
         public func name(for language: String) -> String {
-            Supplements.isZhLanguage(language) ? zh : en
+            switch Supplements.lang(language) {
+            case "zh": zh
+            case "ja": ja
+            default: en
+            }
         }
     }
 
-    /// Single-source bilingual catalog loaded from bundled `supplements-catalog.json`.
+    /// Single-source trilingual catalog loaded from bundled `supplements-catalog.json`.
     public static let catalog: [Preset] = {
         guard let url = Bundle.module.url(forResource: "supplements-catalog", withExtension: "json"),
               let data = try? Data(contentsOf: url),
@@ -84,7 +89,7 @@ public enum Supplements {
     private static let presetByNormalizedKey: [String: Preset] = {
         var map: [String: Preset] = [:]
         for preset in catalog {
-            let keys = [preset.id, preset.en, preset.zh] + preset.aliases
+            let keys = [preset.id, preset.en, preset.zh, preset.ja] + preset.aliases
             for key in keys {
                 let norm = normalizeKey(key)
                 if !norm.isEmpty, map[norm] == nil {
@@ -95,9 +100,12 @@ public enum Supplements {
         return map
     }()
 
-    public static func isZhLanguage(_ language: String) -> Bool {
-        language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("zh")
+    /// The app language as "en", "zh" or "ja" ("zh-Hant" and "ja-JP" included).
+    public static func lang(_ language: String) -> String {
+        let l = language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return l.hasPrefix("zh") ? "zh" : l.hasPrefix("ja") ? "ja" : "en"
     }
+
 
     public static func preset(for id: String) -> Preset? {
         presetById[id]
@@ -108,7 +116,7 @@ public enum Supplements {
         sanitizeText(raw.precomposedStringWithCompatibilityMapping).lowercased()
     }
 
-    /// Exact normalized match against catalog `id`, `en`, `zh`, and `aliases` (no fuzzy substrings).
+    /// Exact normalized match against catalog `id`, `en`, `zh`, `ja`, and `aliases` (no fuzzy substrings).
     public static func matchPreset(for raw: String) -> Preset? {
         let key = normalizeKey(raw)
         guard !key.isEmpty else { return nil }
@@ -121,6 +129,7 @@ public enum Supplements {
         public var name: String
         public var nameEn: String?
         public var nameZh: String?
+        public var nameJa: String?
         public var dose: Double?
         public var unit: Unit?
         public var kind: Kind
@@ -141,6 +150,7 @@ public enum Supplements {
             name: String,
             nameEn: String? = nil,
             nameZh: String? = nil,
+            nameJa: String? = nil,
             dose: Double? = nil,
             unit: Unit? = nil,
             kind: Kind,
@@ -159,6 +169,7 @@ public enum Supplements {
             self.name = name
             self.nameEn = nameEn
             self.nameZh = nameZh
+            self.nameJa = nameJa
             self.dose = dose
             self.unit = unit
             self.kind = kind
@@ -174,7 +185,7 @@ public enum Supplements {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case id, presetId, name, nameEn, nameZh
+            case id, presetId, name, nameEn, nameZh, nameJa
             case dose, unit, kind, kcal, protein, carbs, fat
             case startedOn, addedOn, stoppedOn, note
         }
@@ -186,6 +197,7 @@ public enum Supplements {
             self.name = try c.decode(String.self, forKey: .name)
             self.nameEn = try c.decodeIfPresent(String.self, forKey: .nameEn)
             self.nameZh = try c.decodeIfPresent(String.self, forKey: .nameZh)
+            self.nameJa = try c.decodeIfPresent(String.self, forKey: .nameJa)
             self.dose = try c.decodeIfPresent(Double.self, forKey: .dose)
             self.unit = try c.decodeIfPresent(Unit.self, forKey: .unit)
             self.kind = try c.decode(Kind.self, forKey: .kind)
@@ -207,6 +219,7 @@ public enum Supplements {
             try c.encode(name, forKey: .name)
             try c.encodeIfPresent(nameEn, forKey: .nameEn)
             try c.encodeIfPresent(nameZh, forKey: .nameZh)
+            try c.encodeIfPresent(nameJa, forKey: .nameJa)
             try c.encodeIfPresent(dose, forKey: .dose)
             try c.encodeIfPresent(unit, forKey: .unit)
             try c.encode(kind, forKey: .kind)
@@ -235,29 +248,31 @@ public enum Supplements {
             if let presetId, Supplements.preset(for: presetId) != nil {
                 return presetId
             }
-            if presetId == nil && nameEn == nil && nameZh == nil {
+            if presetId == nil && nameEn == nil && nameZh == nil && nameJa == nil {
                 return Supplements.matchPreset(for: name)?.id
             }
             return nil
         }
 
         /// 4-step localized display name resolution:
-        /// 1. Explicit `nameZh`/`nameEn` for the current language.
+        /// 1. Explicit `nameEn`/`nameZh`/`nameJa` for the current language.
         /// 2. Linked catalog `presetId` localized name.
-        /// 3. Legacy-only exact-alias auto-match on `name` (when no `presetId`, `nameEn`, or `nameZh`).
+        /// 3. Legacy-only exact-alias auto-match on `name` (when no `presetId` and no localized name).
         /// 4. Fallback `name`.
         public func displayName(language: String) -> String {
-            let zh = Supplements.isZhLanguage(language)
-            if zh, let nameZh, !nameZh.isEmpty {
-                return nameZh
+            let own: String?
+            switch Supplements.lang(language) {
+            case "zh": own = nameZh
+            case "ja": own = nameJa
+            default: own = nameEn
             }
-            if !zh, let nameEn, !nameEn.isEmpty {
-                return nameEn
+            if let own, !own.isEmpty {
+                return own
             }
             if let presetId, let preset = Supplements.preset(for: presetId) {
                 return preset.name(for: language)
             }
-            if presetId == nil && nameEn == nil && nameZh == nil,
+            if presetId == nil && nameEn == nil && nameZh == nil && nameJa == nil,
                let matched = Supplements.matchPreset(for: name) {
                 return matched.name(for: language)
             }
@@ -265,7 +280,7 @@ public enum Supplements {
         }
 
         public func normalizedIdentityKeys() -> Set<String> {
-            Supplements.identityKeys(presetId: effectivePresetId, name: name, nameEn: nameEn, nameZh: nameZh)
+            Supplements.identityKeys(presetId: effectivePresetId, name: name, nameEn: nameEn, nameZh: nameZh, nameJa: nameJa)
         }
 
         public func isActive(on day: String) -> Bool {
@@ -300,6 +315,7 @@ public enum Supplements {
             obj["name"] = .string(name)
             if let nameEn { obj["nameEn"] = .string(nameEn) }
             if let nameZh { obj["nameZh"] = .string(nameZh) }
+            if let nameJa { obj["nameJa"] = .string(nameJa) }
             obj["kind"] = .string(kind.rawValue)
             obj["startedOn"] = .string(startedOn)
             obj["addedOn"] = .string(addedOn)
@@ -320,8 +336,9 @@ public enum Supplements {
 
         /// Canonical digest payload with fixed known keys and explicit nulls, matching Python `coach_web`.
         /// Excludes `extraFields` so unknown forward-compat keys do not destabilize digests.
+        /// `nameJa` is present only when set, so items without it digest as before.
         func canonicalDigestValue() -> JSONValue {
-            .object([
+            var obj: Object = [
                 "addedOn": .string(addedOn),
                 "carbs": (kind == .macro ? carbs : nil).map(JSONValue.number) ?? .null,
                 "dose": (dose != nil && unit != nil ? dose : nil).map(JSONValue.number) ?? .null,
@@ -338,7 +355,9 @@ public enum Supplements {
                 "startedOn": .string(startedOn),
                 "stoppedOn": stoppedOn.map(JSONValue.string) ?? .null,
                 "unit": (dose != nil && unit != nil ? unit : nil).map { .string($0.rawValue) } ?? .null,
-            ])
+            ]
+            if let nameJa { obj["nameJa"] = .string(nameJa) }
+            return .object(obj)
         }
     }
 
@@ -398,31 +417,34 @@ public enum Supplements {
         presetId: String?,
         name: String,
         nameEn: String?,
-        nameZh: String?
+        nameZh: String?,
+        nameJa: String? = nil
     ) -> Set<String> {
         var keys = Set<String>()
-        for candidate in [name, nameEn, nameZh].compactMap({ $0 }) {
+        for candidate in [name, nameEn, nameZh, nameJa].compactMap({ $0 }) {
             let norm = normalizeKey(candidate)
             if !norm.isEmpty { keys.insert(norm) }
         }
         if let presetId, let preset = preset(for: presetId) {
             keys.insert(normalizeKey(preset.en))
             keys.insert(normalizeKey(preset.zh))
+            keys.insert(normalizeKey(preset.ja))
         }
         return keys
     }
 
     /// Cross-language active deduplication: checks shared effective `presetId` or any intersecting
-    /// NFKC-normalized value across `{name, nameEn, nameZh}` (and linked preset EN/ZH names).
+    /// NFKC-normalized value across `{name, nameEn, nameZh, nameJa}` (and linked preset names).
     public static func conflictsWithActive(
         _ items: [Item],
         excludingId: String?,
         presetId: String?,
         name: String,
         nameEn: String?,
-        nameZh: String?
+        nameZh: String?,
+        nameJa: String? = nil
     ) -> Bool {
-        let candidateKeys = identityKeys(presetId: presetId, name: name, nameEn: nameEn, nameZh: nameZh)
+        let candidateKeys = identityKeys(presetId: presetId, name: name, nameEn: nameEn, nameZh: nameZh, nameJa: nameJa)
         for existing in items where existing.stoppedOn == nil && existing.id != excludingId {
             if let presetId, let existingPreset = existing.effectivePresetId, existingPreset == presetId {
                 return true
@@ -551,6 +573,7 @@ public enum Supplements {
         name: String,
         nameEn: String? = nil,
         nameZh: String? = nil,
+        nameJa: String? = nil,
         dose: Double? = nil,
         unit: Unit? = nil,
         kind: Kind,
@@ -576,21 +599,14 @@ public enum Supplements {
             throw ManualError.invalidPreset(presetId)
         }
 
-        let cleanNameEn: String?
-        if let nameEn, !sanitizeText(nameEn).isEmpty {
-            guard let valid = sanitizeName(nameEn) else { throw ManualError.invalidName }
-            cleanNameEn = valid
-        } else {
-            cleanNameEn = nil
+        func cleanOptionalName(_ raw: String?) throws -> String? {
+            guard let raw, !sanitizeText(raw).isEmpty else { return nil }
+            guard let valid = sanitizeName(raw) else { throw ManualError.invalidName }
+            return valid
         }
-
-        let cleanNameZh: String?
-        if let nameZh, !sanitizeText(nameZh).isEmpty {
-            guard let valid = sanitizeName(nameZh) else { throw ManualError.invalidName }
-            cleanNameZh = valid
-        } else {
-            cleanNameZh = nil
-        }
+        let cleanNameEn = try cleanOptionalName(nameEn)
+        let cleanNameZh = try cleanOptionalName(nameZh)
+        let cleanNameJa = try cleanOptionalName(nameJa)
 
         let cleanNote: String?
         if let note {
@@ -661,16 +677,13 @@ public enum Supplements {
             let resolvedName: String
             var finalEn = cleanNameEn
             var finalZh = cleanNameZh
+            var finalJa = cleanNameJa
             if let presetId, let preset = preset(for: presetId) {
                 resolvedName = preset.en
             } else {
                 guard let valid = sanitizeName(name) else { throw ManualError.invalidName }
                 resolvedName = valid
-                if isZhLanguage(language) {
-                    if finalZh == nil { finalZh = valid }
-                } else {
-                    if finalEn == nil { finalEn = valid }
-                }
+                fillLanguageField(language, valid, en: &finalEn, zh: &finalZh, ja: &finalJa)
             }
 
             if conflictsWithActive(
@@ -679,7 +692,8 @@ public enum Supplements {
                 presetId: presetId,
                 name: resolvedName,
                 nameEn: finalEn,
-                nameZh: finalZh
+                nameZh: finalZh,
+                nameJa: finalJa
             ) {
                 throw ManualError.duplicateActive
             }
@@ -702,6 +716,7 @@ public enum Supplements {
                     name: resolvedName,
                     nameEn: finalEn,
                     nameZh: finalZh,
+                    nameJa: finalJa,
                     dose: dose,
                     unit: unit,
                     kind: kind,
@@ -725,6 +740,7 @@ public enum Supplements {
                     name: resolvedName,
                     nameEn: finalEn,
                     nameZh: finalZh,
+                    nameJa: finalJa,
                     dose: dose,
                     unit: unit,
                     kind: kind,
@@ -747,18 +763,13 @@ public enum Supplements {
             let resolvedName: String
             var finalEn = cleanNameEn
             var finalZh = cleanNameZh
+            var finalJa = cleanNameJa
             if let presetId, let preset = preset(for: presetId) {
                 resolvedName = preset.en
             } else {
                 guard let valid = sanitizeName(name) else { throw ManualError.invalidName }
                 resolvedName = valid
-                // Store typed custom text in the current language field so later legacy alias
-                // guesses never override an intentional Custom entry (R3).
-                if isZhLanguage(language) {
-                    if finalZh == nil { finalZh = valid }
-                } else {
-                    if finalEn == nil { finalEn = valid }
-                }
+                fillLanguageField(language, valid, en: &finalEn, zh: &finalZh, ja: &finalJa)
             }
 
             if conflictsWithActive(
@@ -767,7 +778,8 @@ public enum Supplements {
                 presetId: presetId,
                 name: resolvedName,
                 nameEn: finalEn,
-                nameZh: finalZh
+                nameZh: finalZh,
+                nameJa: finalJa
             ) {
                 throw ManualError.duplicateActive
             }
@@ -778,6 +790,7 @@ public enum Supplements {
                 name: resolvedName,
                 nameEn: finalEn,
                 nameZh: finalZh,
+                nameJa: finalJa,
                 dose: dose,
                 unit: unit,
                 kind: kind,
@@ -793,6 +806,18 @@ public enum Supplements {
             working.append(newItem)
             root["supplements"] = encoded(pruneStopped(working, relativeTo: today))
             return .added(newItem)
+        }
+    }
+
+    /// Stores typed custom text in the current language's field so later legacy alias guesses
+    /// never override an intentional Custom entry (R3).
+    private static func fillLanguageField(
+        _ language: String, _ name: String, en: inout String?, zh: inout String?, ja: inout String?
+    ) {
+        switch lang(language) {
+        case "zh": if zh == nil { zh = name }
+        case "ja": if ja == nil { ja = name }
+        default: if en == nil { en = name }
         }
     }
 
@@ -863,6 +888,7 @@ public enum Supplements {
 
         let nameEn = obj["nameEn"]?.stringValue.flatMap(sanitizeName)
         let nameZh = obj["nameZh"]?.stringValue.flatMap(sanitizeName)
+        let nameJa = obj["nameJa"]?.stringValue.flatMap(sanitizeName)
 
         let addedOn: String
         if let rawAdded = obj["addedOn"]?.stringValue, Report.valid(rawAdded) != nil {
@@ -925,6 +951,7 @@ public enum Supplements {
             name: name,
             nameEn: nameEn,
             nameZh: nameZh,
+            nameJa: nameJa,
             dose: dose,
             unit: unit,
             kind: kind,

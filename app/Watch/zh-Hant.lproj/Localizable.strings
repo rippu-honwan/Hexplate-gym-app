@@ -1,4 +1,4 @@
-/* Hexplate watch, Traditional Chinese (from the openGym watch app). */
+/* Hexplate watch, Traditional Chinese. */
 
 "%@, set %lld" = "%@，第 %lld 組";
 "%lld avg · %lld max" = "平均 %lld · 最高 %lld";
@@ -77,3 +77,7 @@
 "How hard was the set?" = "呢組有幾辛苦？";
 "Fewer reps" = "少一下";
 "More reps" = "多一下";
+
+"+15s" = "+15秒";
+"Ready" = "可以開始";
+"Slowing down" = "速度變慢";

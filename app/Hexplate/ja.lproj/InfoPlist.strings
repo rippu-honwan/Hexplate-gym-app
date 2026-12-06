@@ -1,0 +1,8 @@
+/* Hexplate permission prompts, Japanese. */
+
+"NSHealthShareUsageDescription" = "Hexplate は Apple の「ヘルスケア」から体重、栄養、睡眠、心拍変動、安静時心拍数を読み取ります。";
+"NSHealthUpdateUsageDescription" = "Hexplate は体重の記録、食事、完了したワークアウトを Apple の「ヘルスケア」に書き込みます。";
+"NSCameraUsageDescription" = "Hexplate はカメラを使って食事を撮影して栄養を推定し、体組成の QR コードを読み取ります。";
+"NSLocationWhenInUseUsageDescription" = "Hexplate は位置情報を使ってジムの場所を保存します。";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "Hexplate は、アプリを閉じていてもジムに着いたときにワークアウトの開始をお知らせします。";
+"NSLocalNetworkUsageDescription" = "自宅のネットワーク上にあるご自身の Hexplate サーバーに接続する場合に使用します。";

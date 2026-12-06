@@ -43,7 +43,8 @@ struct SupplementEditorSheet: View {
     @State private var searchQuery = ""
     @State private var selectedPresetId: String?
     @State private var customName: String
-    @State private var otherLangName: String
+    /// Optional names in the two languages other than the app's ("en" / "zh" / "ja").
+    @State private var otherNames: [String: String]
     @State private var kind: Supplements.Kind
     @State private var doseText: String
     @State private var unit: Supplements.Unit
@@ -58,8 +59,22 @@ struct SupplementEditorSheet: View {
     @State private var autoFilledDoseText: String?
     @State private var autoFilledUnit: Supplements.Unit?
 
-    private var isZh: Bool {
-        Supplements.isZhLanguage(Theme.language)
+    private static let appLang = Supplements.lang(Theme.language)
+    private static let otherLangs = ["en", "zh", "ja"].filter { $0 != appLang }
+
+    private static func nameLabel(_ lang: String) -> LocalizedStringKey {
+        switch lang {
+        case "zh": "Chinese name (optional)"
+        case "ja": "Japanese name (optional)"
+        default: "English name (optional)"
+        }
+    }
+
+    @ViewBuilder private var otherNameFields: some View {
+        ForEach(Self.otherLangs, id: \.self) { lang in
+            TextField(Self.nameLabel(lang), text: Binding(get: { otherNames[lang] ?? "" }, set: { otherNames[lang] = $0 }))
+                .textInputAutocapitalization(.sentences)
+        }
     }
 
     private var isEditing: Bool {
@@ -125,13 +140,12 @@ struct SupplementEditorSheet: View {
 
     init(existing: Supplements.Item?) {
         self.existing = existing
-        let zh = Supplements.isZhLanguage(Theme.language)
         if let existing {
             let effPid = existing.effectivePresetId
             _entryMode = State(initialValue: effPid != nil ? .preset : .custom)
             _selectedPresetId = State(initialValue: effPid)
             _customName = State(initialValue: existing.displayName(language: Theme.language))
-            _otherLangName = State(initialValue: (zh ? existing.nameEn : existing.nameZh) ?? "")
+            _otherNames = State(initialValue: ["en": existing.nameEn ?? "", "zh": existing.nameZh ?? "", "ja": existing.nameJa ?? ""])
             _kind = State(initialValue: existing.kind)
             _doseText = State(initialValue: existing.dose.map(Self.formatDecimal) ?? "")
             _unit = State(initialValue: existing.unit ?? .g)
@@ -145,7 +159,7 @@ struct SupplementEditorSheet: View {
             _entryMode = State(initialValue: .preset)
             _selectedPresetId = State(initialValue: nil)
             _customName = State(initialValue: "")
-            _otherLangName = State(initialValue: "")
+            _otherNames = State(initialValue: [:])
             _kind = State(initialValue: .performance)
             _doseText = State(initialValue: "")
             _unit = State(initialValue: .g)
@@ -225,7 +239,7 @@ struct SupplementEditorSheet: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: preset.name(for: Theme.language))
                             .font(.headline)
-                        Label("Auto-translates English / Chinese", systemImage: "globe")
+                        Label("Translates when you switch language", systemImage: "globe")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -239,15 +253,11 @@ struct SupplementEditorSheet: View {
                 Section {
                     TextField("Supplement name", text: $customName)
                         .textInputAutocapitalization(.sentences)
-                    TextField(
-                        isZh ? "English name (optional)" : "Chinese name (optional)",
-                        text: $otherLangName
-                    )
-                    .textInputAutocapitalization(.sentences)
+                    otherNameFields
                 } header: {
                     Text("Supplement")
                 } footer: {
-                    Text("Add the second language name if you want it to translate automatically when switching app language.")
+                    Text("Add names in the other languages if you want them to translate automatically when switching app language.")
                 }
             }
         } else {
@@ -287,7 +297,7 @@ struct SupplementEditorSheet: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: preset.name(for: Theme.language))
                                     .font(.subheadline.weight(.semibold))
-                                Label("Auto-translates English / Chinese", systemImage: "globe")
+                                Label("Translates when you switch language", systemImage: "globe")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -321,7 +331,7 @@ struct SupplementEditorSheet: View {
                                     Text("Use preset: \(suggestion.name(for: Theme.language))")
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(.primary)
-                                    Text("Auto-translates English / Chinese")
+                                    Text("Translates when you switch language")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -333,15 +343,11 @@ struct SupplementEditorSheet: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    TextField(
-                        isZh ? "English name (optional)" : "Chinese name (optional)",
-                        text: $otherLangName
-                    )
-                    .textInputAutocapitalization(.sentences)
+                    otherNameFields
                 } header: {
                     Text("Supplement")
                 } footer: {
-                    Text("Add the second language name if you want it to translate automatically when switching app language.")
+                    Text("Add names in the other languages if you want them to translate automatically when switching app language.")
                 }
             }
         }
@@ -603,29 +609,32 @@ struct SupplementEditorSheet: View {
         let submitName: String
         let submitNameEn: String?
         let submitNameZh: String?
+        let submitNameJa: String?
 
         if let preset = lockedPreset {
             effectivePresetId = preset.id
             submitName = preset.en
             submitNameEn = existing?.nameEn
             submitNameZh = existing?.nameZh
+            submitNameJa = existing?.nameJa
         } else if !isEditing, entryMode == .preset, let preset = selectedPreset {
             effectivePresetId = preset.id
             submitName = preset.en
             submitNameEn = nil
             submitNameZh = nil
+            submitNameJa = nil
         } else {
             effectivePresetId = nil
             let cleanPrimary = Supplements.sanitizeText(customName)
-            let cleanOther = Supplements.sanitizeText(otherLangName)
             submitName = cleanPrimary
-            if isZh {
-                submitNameZh = cleanPrimary.isEmpty ? nil : cleanPrimary
-                submitNameEn = cleanOther.isEmpty ? nil : cleanOther
-            } else {
-                submitNameEn = cleanPrimary.isEmpty ? nil : cleanPrimary
-                submitNameZh = cleanOther.isEmpty ? nil : cleanOther
+            // The app language's field is the primary name; the others come from their own fields.
+            func clean(_ lang: String) -> String? {
+                let c = lang == Self.appLang ? cleanPrimary : Supplements.sanitizeText(otherNames[lang] ?? "")
+                return c.isEmpty ? nil : c
             }
+            submitNameEn = clean("en")
+            submitNameZh = clean("zh")
+            submitNameJa = clean("ja")
         }
 
         let startedIso = Self.isoString(from: startedDate)
@@ -638,6 +647,7 @@ struct SupplementEditorSheet: View {
                 name: submitName,
                 nameEn: submitNameEn,
                 nameZh: submitNameZh,
+                nameJa: submitNameJa,
                 dose: parsedDose,
                 unit: resolvedUnit,
                 kind: kind,
