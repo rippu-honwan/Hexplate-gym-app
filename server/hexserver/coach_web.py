@@ -90,17 +90,25 @@ def _is_num(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
+# JavaScript's number grammar and the blanks it trims (float() also takes "nan", "inf" and "1_0").
+_JS_DECIMAL = re.compile(r"[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?")
+_JS_RADIX = re.compile(r"0([xX][0-9a-fA-F]+|[oO][0-7]+|[bB][01]+)")
+_JS_BLANKS = "\t\n\v\f\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+
+
 def _num(v: Any) -> float:
-    """JavaScript's `Number(v) || 0` (JSONValue.num)."""
+    """JavaScript's `Number(v) || 0` (JSONValue.num). An infinity written as text reads as 0:
+    a stamp has to stay writable as JSON."""
     if isinstance(v, bool):
         return 1.0 if v else 0.0
     if _is_num(v):
         return 0.0 if v != v else float(v)
-    if isinstance(v, str) and "_" not in v:
-        try:
-            return float(v.strip(" "))
-        except ValueError:
-            return 0.0
+    if isinstance(v, str):
+        s = v.strip(_JS_BLANKS)
+        if _JS_DECIMAL.fullmatch(s):
+            x = float(s)
+            return x if math.isfinite(x) else 0.0
+        return float(int(s, 0)) if _JS_RADIX.fullmatch(s) else 0.0
     return 0.0
 
 
@@ -616,12 +624,11 @@ def _display_name(ex_id: str, state: Object | None, lang: str) -> str:
     e = _ex(ex_id)
     if e is None:
         return queries.name_of(ex_id, state)
-    if lang.lower().startswith("zh"):
-        from . import i18n  # the zh names live in the app's JSON, never in this module
+    from . import i18n  # the translated names live in the app's JSON, never in this module
 
-        zh = i18n.exercise_names().get(ex_id)
-        if zh:
-            return zh
+    translated = i18n.exercise_names(i18n.lang_of(lang)).get(ex_id)
+    if translated:
+        return translated
     return _cap_words(_ex_name(e))
 
 
@@ -1186,7 +1193,7 @@ def nutrition_goals_digest(root: Object) -> str:
 # MARK: - Supplements (exact port of Supplements.swift)
 
 _KNOWN_SUPPLEMENT_KEYS = frozenset({
-    "id", "presetId", "name", "nameEn", "nameZh",
+    "id", "presetId", "name", "nameEn", "nameZh", "nameJa",
     "dose", "unit", "kind", "kcal", "protein", "carbs", "fat",
     "startedOn", "addedOn", "stoppedOn", "note",
 })
@@ -1244,12 +1251,14 @@ def parse_supplements(state: Object) -> list[Object]:
             if 1 <= len(cleaned_en) <= ai.SUPPLEMENT_MAX_NAME_CHARS:
                 name_en = cleaned_en
 
-        name_zh: str | None = None
-        raw_zh = raw.get("nameZh")
-        if isinstance(raw_zh, str):
-            cleaned_zh = ai.sanitize_supplement_text(raw_zh)
-            if 1 <= len(cleaned_zh) <= ai.SUPPLEMENT_MAX_NAME_CHARS:
-                name_zh = cleaned_zh
+        localized: dict[str, str | None] = {}
+        for key in ("nameZh", "nameJa"):
+            localized[key] = None
+            raw_name = raw.get(key)
+            if isinstance(raw_name, str):
+                cleaned = ai.sanitize_supplement_text(raw_name)
+                if 1 <= len(cleaned) <= ai.SUPPLEMENT_MAX_NAME_CHARS:
+                    localized[key] = cleaned
 
         raw_dose = raw.get("dose")
         raw_unit = raw.get("unit")
@@ -1291,7 +1300,8 @@ def parse_supplements(state: Object) -> list[Object]:
             "presetId": preset_id,
             "name": name,
             "nameEn": name_en,
-            "nameZh": name_zh,
+            "nameZh": localized["nameZh"],
+            "nameJa": localized["nameJa"],
             "dose": dose,
             "unit": unit,
             "kind": kind,
@@ -1323,6 +1333,8 @@ def _encode_supplement_item(item: Object) -> Object:
         obj["nameEn"] = item["nameEn"]
     if item.get("nameZh") is not None:
         obj["nameZh"] = item["nameZh"]
+    if item.get("nameJa") is not None:
+        obj["nameJa"] = item["nameJa"]
     obj["kind"] = item["kind"]
     obj["startedOn"] = item["startedOn"]
     obj["addedOn"] = item["addedOn"]
@@ -1357,7 +1369,9 @@ def supplements_digest(root: Object) -> str:
     for it in items:
         is_macro = it["kind"] == "macro"
         has_du = it.get("dose") is not None and it.get("unit") is not None
+        # nameJa only when set, so items without it digest as before (Swift canonicalDigestValue).
         canon.append({
+            **({"nameJa": it["nameJa"]} if it.get("nameJa") is not None else {}),
             "addedOn": it["addedOn"],
             "carbs": it.get("carbs") if is_macro else None,
             "dose": it.get("dose") if has_du else None,
@@ -1907,6 +1921,7 @@ def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms:
                 "name": it["name"],
                 "nameEn": it.get("nameEn"),
                 "nameZh": it.get("nameZh"),
+                "nameJa": it.get("nameJa"),
                 "dose": it.get("dose"),
                 "unit": it.get("unit"),
                 "kind": it["kind"],
@@ -1923,6 +1938,7 @@ def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms:
                 "name": it["name"],
                 "nameEn": it.get("nameEn"),
                 "nameZh": it.get("nameZh"),
+                "nameJa": it.get("nameJa"),
                 "dose": it.get("dose"),
                 "unit": it.get("unit"),
                 "kind": it["kind"],
@@ -2214,12 +2230,17 @@ def preview_coach_ops(
                 cleaned_en = ai.sanitize_supplement_text(raw_name_en)
                 if 1 <= len(cleaned_en) <= ai.SUPPLEMENT_MAX_NAME_CHARS:
                     supplied_name_en = cleaned_en
-            raw_name_zh = op.get("nameZh")
             supplied_name_zh: str | None = None
-            if isinstance(raw_name_zh, str):
-                cleaned_zh = ai.sanitize_supplement_text(raw_name_zh)
-                if 1 <= len(cleaned_zh) <= ai.SUPPLEMENT_MAX_NAME_CHARS:
-                    supplied_name_zh = cleaned_zh
+            supplied_name_ja: str | None = None
+            for key in ("nameZh", "nameJa"):
+                raw_name = op.get(key)
+                if isinstance(raw_name, str):
+                    cleaned = ai.sanitize_supplement_text(raw_name)
+                    if 1 <= len(cleaned) <= ai.SUPPLEMENT_MAX_NAME_CHARS:
+                        if key == "nameZh":
+                            supplied_name_zh = cleaned
+                        else:
+                            supplied_name_ja = cleaned
 
             has_note_key = "note" in op and op["note"] is not None
             raw_note = op.get("note")
@@ -2258,6 +2279,7 @@ def preview_coach_ops(
                     eff_preset_id = None
                 eff_name_en = supplied_name_en if supplied_name_en is not None else existing.get("nameEn")
                 eff_name_zh = supplied_name_zh if supplied_name_zh is not None else existing.get("nameZh")
+                eff_name_ja = supplied_name_ja if supplied_name_ja is not None else existing.get("nameJa")
                 preset_obj = ai.supplement_preset(eff_preset_id)
                 eff_name = preset_obj["en"] if preset_obj is not None else name
 
@@ -2268,6 +2290,7 @@ def preview_coach_ops(
                     name=eff_name,
                     name_en=eff_name_en,
                     name_zh=eff_name_zh,
+                    name_ja=eff_name_ja,
                 ):
                     raise AIBadRequestError(f"An active supplement named '{eff_name}' already exists.", code="invalid_supplement")
                 # Omitted optional fields preserve existing values on update by id.
@@ -2313,6 +2336,7 @@ def preview_coach_ops(
                         "name": eff_name,
                         "nameEn": eff_name_en,
                         "nameZh": eff_name_zh,
+                        "nameJa": eff_name_ja,
                         "dose": dose,
                         "unit": unit,
                         "kind": sup_kind,
@@ -2345,6 +2369,7 @@ def preview_coach_ops(
                         "name": eff_name,
                         "nameEn": eff_name_en,
                         "nameZh": eff_name_zh,
+                        "nameJa": eff_name_ja,
                         "dose": dose,
                         "unit": unit,
                         "kind": sup_kind,
@@ -2377,7 +2402,7 @@ def preview_coach_ops(
                 unit = raw_unit if dose is not None else None
                 kcal, protein, carbs, fat = raw_kcal, raw_protein, raw_carbs, raw_fat
                 eff_preset_id = supplied_preset_id or ai.infer_supplement_preset_id(
-                    name, supplied_name_en, supplied_name_zh
+                    name, supplied_name_en, supplied_name_zh, supplied_name_ja
                 )
                 preset_obj = ai.supplement_preset(eff_preset_id)
                 eff_name = preset_obj["en"] if preset_obj is not None else name
@@ -2388,6 +2413,7 @@ def preview_coach_ops(
                     name=eff_name,
                     name_en=supplied_name_en,
                     name_zh=supplied_name_zh,
+                    name_ja=supplied_name_ja,
                 ):
                     raise AIBadRequestError(
                         f"An active supplement named '{eff_name}' already exists; pass its id to update it.",
@@ -2402,6 +2428,7 @@ def preview_coach_ops(
                     "name": eff_name,
                     "nameEn": supplied_name_en,
                     "nameZh": supplied_name_zh,
+                    "nameJa": supplied_name_ja,
                     "dose": dose,
                     "unit": unit,
                     "kind": sup_kind,

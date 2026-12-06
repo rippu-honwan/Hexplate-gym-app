@@ -87,7 +87,7 @@ export function CoachQuestionnaireDialog({
   onSaveAndAsk: (patch: CoachProfilePatch) => Promise<void>
   onReset: () => Promise<void>
 }) {
-  const { lang, t } = useI18n()
+  const { lang, locale, t } = useI18n()
   const [step, setStep] = useState(0)
   const [personality, setPersonality] = useState<CoachPersonality | null>(
     () => initialProfile?.personality ?? null,
@@ -164,7 +164,7 @@ export function CoachQuestionnaireDialog({
   const codePointCount = Array.from(constraints).length
   const hasSavedProfile = Boolean(initialProfile && (initialProfile.personality || hasGoalAnswers(initialProfile)))
   const formatList = (items: string[]) =>
-    new Intl.ListFormat(lang === 'zh' ? 'zh-Hant' : 'en', { style: 'short', type: 'conjunction' }).format(items)
+    new Intl.ListFormat(locale, { style: 'short', type: 'conjunction' }).format(items)
   const goToStep = (next: number) => {
     setConfirmingReset(false)
     setStep(next)
@@ -199,7 +199,7 @@ export function CoachQuestionnaireDialog({
         if (e.target === e.currentTarget && !saving) onClose()
       }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
+      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
         {/* Modal Header */}
         <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
           <div>

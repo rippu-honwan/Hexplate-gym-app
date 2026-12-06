@@ -458,7 +458,12 @@ struct CoachSheet: View {
     @State private var showProfileSheet = false
     @FocusState private var composerFocused: Bool
 
-    private var quickPrompts: [String] {
+    /// `initialDraft` only fills the composer: sending stays a tap inside the sheet, after consent.
+    init(initialDraft: String = "") {
+        _draft = State(initialValue: initialDraft)
+    }
+
+    static func quickPrompts(_ model: AppModel) -> [String] {
         var prompts: [String] = []
         if model.coachProfile.hasGoalQuestionnaire {
             prompts.append(String(localized: "Review my plan and nutrition against my fitness goals"))
@@ -750,7 +755,7 @@ struct CoachSheet: View {
                     .foregroundStyle(.secondary)
                     .padding(.leading, 4)
 
-                ForEach(quickPrompts, id: \.self) { suggestion in
+                ForEach(Self.quickPrompts(model), id: \.self) { suggestion in
                     Button {
                         sendMessage(suggestion)
                     } label: {

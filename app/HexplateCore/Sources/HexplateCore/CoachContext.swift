@@ -207,6 +207,7 @@ public enum CoachContext {
         public let name: String
         public let nameEn: String?
         public let nameZh: String?
+        public let nameJa: String?
         public let dose: Double?
         public let unit: String?
         public let kind: String
@@ -222,6 +223,7 @@ public enum CoachContext {
             name: String,
             nameEn: String? = nil,
             nameZh: String? = nil,
+            nameJa: String? = nil,
             dose: Double?,
             unit: String?,
             kind: String,
@@ -236,6 +238,7 @@ public enum CoachContext {
             self.name = name
             self.nameEn = nameEn
             self.nameZh = nameZh
+            self.nameJa = nameJa
             self.dose = dose
             self.unit = unit
             self.kind = kind
@@ -478,6 +481,7 @@ public enum CoachContext {
                             name: s.name,
                             nameEn: s.nameEn,
                             nameZh: s.nameZh,
+                            nameJa: s.nameJa,
                             active: s.active,
                             startedOn: Day.adding(-s.startedDaysAgo, to: today) ?? today,
                             addedOn: nil,
@@ -1126,6 +1130,7 @@ public enum CoachContext {
                         name: item.name,
                         nameEn: item.nameEn,
                         nameZh: item.nameZh,
+                        nameJa: item.nameJa,
                         dose: item.dose,
                         unit: item.unit?.rawValue,
                         kind: item.kind.rawValue,
@@ -1142,6 +1147,7 @@ public enum CoachContext {
                         name: item.name,
                         nameEn: item.nameEn,
                         nameZh: item.nameZh,
+                        nameJa: item.nameJa,
                         dose: item.dose,
                         unit: item.unit?.rawValue,
                         kind: item.kind.rawValue,

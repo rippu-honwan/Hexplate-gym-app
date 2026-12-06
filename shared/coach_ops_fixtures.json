@@ -1303,6 +1303,42 @@
       "expect": { "ok": true }
     },
     {
+      "name": "supplement_duplicate_japanese_name_rejected",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": [
+          { "id": "sup-00000002", "name": "\u30af\u30eb\u30af\u30df\u30f3", "nameJa": "\u30af\u30eb\u30af\u30df\u30f3", "active": true, "startedOn": "2026-11-10", "addedOn": "2026-11-10", "kind": "other" }
+        ]
+      },
+      "ops": [
+        { "type": "set_supplement", "name": "Turmeric extract", "nameEn": "Turmeric extract", "nameJa": "\u30af\u30eb\u30af\u30df\u30f3", "kind": "other" }
+      ],
+      "expect": { "error": "invalid_supplement" }
+    },
+    {
+      "name": "supplement_japanese_preset_name_matches_active_preset",
+      "context": {
+        "today": "2026-11-26",
+        "mode": "week",
+        "rotationOnDate": null,
+        "days": [],
+        "routineAliases": [],
+        "exerciseAliases": [],
+        "supplements": [
+          { "id": "sup-00000003", "presetId": "creatine", "name": "Creatine monohydrate", "active": true, "startedOn": "2026-11-10", "addedOn": "2026-11-10", "dose": 5, "unit": "g", "kind": "performance" }
+        ]
+      },
+      "ops": [
+        { "type": "set_supplement", "name": "\u30af\u30ec\u30a2\u30c1\u30f3", "kind": "performance" }
+      ],
+      "expect": { "error": "invalid_supplement" }
+    },
+    {
       "name": "supplement_unknown_preset_id_rejected",
       "context": {
         "today": "2026-11-26",

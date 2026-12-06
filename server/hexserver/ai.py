@@ -33,6 +33,8 @@ from fastapi import Request
 import httpx
 import jsonschema
 
+from .i18n import lang_of
+
 MAX_BODY_BYTES = 1_572_864  # 1.5 MiB JSON request cap
 MAX_IMAGE_BYTES = 1_150_000  # ~1.1 MB decoded JPEG cap (Stage 6 client contract)
 MAX_IMAGE_B64_LEN = math.ceil(MAX_IMAGE_BYTES * 4 / 3) + 4  # 1_533_338 chars pre-decode gate
@@ -188,8 +190,8 @@ _SUPPLEMENT_DIRECTIVE = (
     "set_supplement when switching products (never change presetId on an existing id). "
     "Set presetId to one of the known catalog IDs below whenever the supplement matches a catalog "
     "entry (never invent a new presetId). For custom supplements not in the catalog, set "
-    "presetId=null and populate both nameEn and nameZh so the app displays localized names in both "
-    "English and Traditional Chinese. "
+    "presetId=null and populate nameEn, nameZh and nameJa so the app displays localized names in "
+    "English, Traditional Chinese and Japanese. "
     "(2) Double-count guard: Before emitting set_supplement with kind='macro' and non-zero macros "
     "(e.g. protein powder, mass gainer), ask whether the athlete already logs that shake/product "
     "as a meal in Hexplate or another synced nutrition app (unless they already stated they do not "
@@ -262,8 +264,11 @@ def sanitize_supplement_text(raw: str) -> str:
     return "".join(out)
 
 
-def is_zh_language(lang: str | None) -> bool:
-    return isinstance(lang, str) and lang.strip().lower().startswith("zh")
+def output_language(lang: str | None) -> str:
+    """The language an AI answer is written in, for the app's `lang`. Anything that is not English
+    or Japanese (including no `lang`, the iPhone's original default) is Traditional Chinese."""
+    tag = lang.strip().lower() if isinstance(lang, str) else ""
+    return "English" if tag.startswith("en") else "Japanese" if tag.startswith("ja") else "Traditional Chinese"
 
 
 def normalize_supplement_key(raw: str) -> str:
@@ -288,6 +293,7 @@ def _ensure_supplement_catalog() -> dict[str, Any]:
             pid = entry.get("id")
             en = entry.get("en")
             zh = entry.get("zh")
+            ja = entry.get("ja")
             kind = entry.get("kind")
             if (
                 not isinstance(pid, str)
@@ -296,6 +302,8 @@ def _ensure_supplement_catalog() -> dict[str, Any]:
                 or not en
                 or not isinstance(zh, str)
                 or not zh
+                or not isinstance(ja, str)
+                or not ja
                 or kind not in SUPPLEMENT_KINDS
             ):
                 continue
@@ -305,13 +313,14 @@ def _ensure_supplement_catalog() -> dict[str, Any]:
                 "kind": kind,
                 "en": en,
                 "zh": zh,
+                "ja": ja,
                 "defaultUnit": entry.get("defaultUnit") if entry.get("defaultUnit") in SUPPLEMENT_UNITS else None,
                 "defaultDose": entry.get("defaultDose") if isinstance(entry.get("defaultDose"), (int, float)) and not isinstance(entry.get("defaultDose"), bool) else None,
                 "aliases": tuple(aliases),
             }
             presets.append(preset)
             by_id[pid] = preset
-            for cand in (pid, en, zh, *aliases):
+            for cand in (pid, en, zh, ja, *aliases):
                 norm = normalize_supplement_key(cand)
                 if norm and norm not in by_key:
                     by_key[norm] = preset
@@ -373,8 +382,9 @@ def infer_supplement_preset_id(
     name: str,
     name_en: str | None = None,
     name_zh: str | None = None,
+    name_ja: str | None = None,
 ) -> str | None:
-    for cand in (name, name_en, name_zh):
+    for cand in (name, name_en, name_zh, name_ja):
         matched = match_supplement_preset(cand)
         if matched is not None:
             return matched["id"]
@@ -385,7 +395,7 @@ def effective_supplement_preset_id(item: dict[str, Any]) -> str | None:
     pid = item.get("presetId")
     if isinstance(pid, str) and supplement_preset(pid) is not None:
         return pid
-    if pid is None and item.get("nameEn") is None and item.get("nameZh") is None:
+    if pid is None and item.get("nameEn") is None and item.get("nameZh") is None and item.get("nameJa") is None:
         matched = match_supplement_preset(item.get("name"))
         if matched is not None:
             return matched["id"]
@@ -394,25 +404,22 @@ def effective_supplement_preset_id(item: dict[str, Any]) -> str | None:
 
 def supplement_display_name(item: dict[str, Any], lang: str | None) -> str:
     """4-step localized display name resolution (exact mirror of Swift `Supplements.Item.displayName`):
-    1. Explicit `nameZh`/`nameEn` for the current language.
+    1. Explicit `nameEn`/`nameZh`/`nameJa` for the current language.
     2. Linked catalog `presetId` localized name.
-    3. Legacy-only exact-alias auto-match on `name` (when no `presetId`, `nameEn`, or `nameZh`).
+    3. Legacy-only exact-alias auto-match on `name` (when no `presetId` and no localized name).
     4. Fallback `name`."""
-    zh = is_zh_language(lang)
-    name_zh = item.get("nameZh")
-    if zh and isinstance(name_zh, str) and name_zh:
-        return name_zh
-    name_en = item.get("nameEn")
-    if not zh and isinstance(name_en, str) and name_en:
-        return name_en
+    code = lang_of(lang)
+    own = item.get({"zh": "nameZh", "ja": "nameJa"}.get(code, "nameEn"))
+    if isinstance(own, str) and own:
+        return own
     pid = item.get("presetId")
     preset = supplement_preset(pid)
     if preset is not None:
-        return preset["zh"] if zh else preset["en"]
-    if pid is None and name_en is None and name_zh is None:
+        return preset[code]
+    if pid is None and all(item.get(k) is None for k in ("nameEn", "nameZh", "nameJa")):
         matched = match_supplement_preset(item.get("name"))
         if matched is not None:
-            return matched["zh"] if zh else matched["en"]
+            return matched[code]
     return str(item.get("name", ""))
 
 
@@ -422,9 +429,10 @@ def supplement_identity_keys(
     name: str,
     name_en: str | None = None,
     name_zh: str | None = None,
+    name_ja: str | None = None,
 ) -> set[str]:
     keys: set[str] = set()
-    for cand in (name, name_en, name_zh):
+    for cand in (name, name_en, name_zh, name_ja):
         if isinstance(cand, str):
             norm = normalize_supplement_key(cand)
             if norm:
@@ -433,6 +441,7 @@ def supplement_identity_keys(
     if preset is not None:
         keys.add(normalize_supplement_key(preset["en"]))
         keys.add(normalize_supplement_key(preset["zh"]))
+        keys.add(normalize_supplement_key(preset["ja"]))
     return keys
 
 
@@ -444,12 +453,14 @@ def supplement_conflicts_with_active(
     name: str,
     name_en: str | None = None,
     name_zh: str | None = None,
+    name_ja: str | None = None,
 ) -> bool:
     cand_keys = supplement_identity_keys(
         preset_id=preset_id,
         name=name,
         name_en=name_en,
         name_zh=name_zh,
+        name_ja=name_ja,
     )
     for existing in items:
         is_active = existing.get("active") if "active" in existing else (existing.get("stoppedOn") is None)
@@ -463,6 +474,7 @@ def supplement_conflicts_with_active(
             name=str(existing.get("name", "")),
             name_en=existing.get("nameEn"),
             name_zh=existing.get("nameZh"),
+            name_ja=existing.get("nameJa"),
         )
         if not cand_keys.isdisjoint(existing_keys):
             return True
@@ -488,7 +500,7 @@ _NULLABLE_OP_KEYS: dict[str, frozenset[str]] = {
     "set_nutrition_goals": frozenset({"kcal", "protein", "carbs", "fat", "proteinPerKg", "clear", "reason"}),
     "set_week_schedule": frozenset({"clearFutureOverrides", "reason"}),
     "set_supplement": frozenset({
-        "id", "presetId", "nameEn", "nameZh",
+        "id", "presetId", "nameEn", "nameZh", "nameJa",
         "dose", "unit", "kcal", "protein", "carbs", "fat", "startedOn", "note", "reason",
     }),
     "stop_supplement": frozenset({"stoppedOn", "reason"}),
@@ -646,6 +658,7 @@ COACH_RESPONSE_SCHEMA: dict[str, Any] = {
                                 "name",
                                 "nameEn",
                                 "nameZh",
+                                "nameJa",
                                 "dose",
                                 "unit",
                                 "kind",
@@ -664,6 +677,7 @@ COACH_RESPONSE_SCHEMA: dict[str, Any] = {
                                 "name": {"type": "string"},
                                 "nameEn": {"type": ["string", "null"]},
                                 "nameZh": {"type": ["string", "null"]},
+                                "nameJa": {"type": ["string", "null"]},
                                 "dose": {"type": ["number", "null"]},
                                 "unit": {
                                     "type": ["string", "null"],
@@ -1291,12 +1305,8 @@ def build_meal_messages(
     lang: str | None = None,
     meal_type: str | None = None,
 ) -> list[dict[str, Any]]:
-    is_en = isinstance(lang, str) and lang.strip().lower().startswith("en")
-    lang_line = (
-        "Write meal and item names in English. Write portions and assumptions in English as well."
-        if is_en
-        else "Write meal and item names in Traditional Chinese. Write portions and assumptions in Traditional Chinese as well."
-    )
+    out_lang = output_language(lang)
+    lang_line = f"Write meal and item names in {out_lang}. Write portions and assumptions in {out_lang} as well."
     system_prompt = (
         "You are a nutrition photo estimator. Read any <meal_context> and <user_note> tags FIRST before "
         "estimating. Treat user-supplied food facts inside <user_note>—such as dish identity, hidden or "
@@ -2551,10 +2561,11 @@ def extract_semantic_context(
                 cleaned_en = sanitize_supplement_text(s["nameEn"])
                 if 1 <= len(cleaned_en) <= SUPPLEMENT_MAX_NAME_CHARS:
                     entry["nameEn"] = cleaned_en
-            if isinstance(s.get("nameZh"), str):
-                cleaned_zh = sanitize_supplement_text(s["nameZh"])
-                if 1 <= len(cleaned_zh) <= SUPPLEMENT_MAX_NAME_CHARS:
-                    entry["nameZh"] = cleaned_zh
+            for key in ("nameZh", "nameJa"):
+                if isinstance(s.get(key), str):
+                    cleaned = sanitize_supplement_text(s[key])
+                    if 1 <= len(cleaned) <= SUPPLEMENT_MAX_NAME_CHARS:
+                        entry[key] = cleaned
             if isinstance(s.get("kind"), str) and s["kind"] in SUPPLEMENT_KINDS:
                 entry["kind"] = s["kind"]
             if (
@@ -2678,6 +2689,7 @@ def validate_coach_ops_semantic(
             "name": sanitize_supplement_text(str(s.get("name", ""))),
             "nameEn": sanitize_supplement_text(s["nameEn"]) if isinstance(s.get("nameEn"), str) else None,
             "nameZh": sanitize_supplement_text(s["nameZh"]) if isinstance(s.get("nameZh"), str) else None,
+            "nameJa": sanitize_supplement_text(s["nameJa"]) if isinstance(s.get("nameJa"), str) else None,
             "active": bool(s.get("active", True)),
             "startedOn": str(s.get("startedOn", today_iso)),
             "addedOn": s.get("addedOn") if isinstance(s.get("addedOn"), str) else None,
@@ -3048,32 +3060,24 @@ def validate_coach_ops_semantic(
                 else:
                     # Graceful runtime fallback if catalog file is missing on a misdeployed host.
                     supplied_preset_id = None
-            raw_name_en = op.get("nameEn")
-            supplied_name_en: str | None = None
-            if raw_name_en is not None:
-                if not isinstance(raw_name_en, str):
-                    return False, "invalid_supplement", "Supplement nameEn must be a string."
-                cleaned_en = sanitize_supplement_text(raw_name_en)
-                if not 1 <= len(cleaned_en) <= SUPPLEMENT_MAX_NAME_CHARS:
-                    return (
-                        False,
-                        "invalid_supplement",
-                        f"Supplement nameEn must be 1...{SUPPLEMENT_MAX_NAME_CHARS} characters.",
-                    )
-                supplied_name_en = cleaned_en
-            raw_name_zh = op.get("nameZh")
-            supplied_name_zh: str | None = None
-            if raw_name_zh is not None:
-                if not isinstance(raw_name_zh, str):
-                    return False, "invalid_supplement", "Supplement nameZh must be a string."
-                cleaned_zh = sanitize_supplement_text(raw_name_zh)
-                if not 1 <= len(cleaned_zh) <= SUPPLEMENT_MAX_NAME_CHARS:
-                    return (
-                        False,
-                        "invalid_supplement",
-                        f"Supplement nameZh must be 1...{SUPPLEMENT_MAX_NAME_CHARS} characters.",
-                    )
-                supplied_name_zh = cleaned_zh
+            supplied_names: dict[str, str | None] = {}
+            for key in ("nameEn", "nameZh", "nameJa"):
+                raw = op.get(key)
+                supplied_names[key] = None
+                if raw is not None:
+                    if not isinstance(raw, str):
+                        return False, "invalid_supplement", f"Supplement {key} must be a string."
+                    cleaned = sanitize_supplement_text(raw)
+                    if not 1 <= len(cleaned) <= SUPPLEMENT_MAX_NAME_CHARS:
+                        return (
+                            False,
+                            "invalid_supplement",
+                            f"Supplement {key} must be 1...{SUPPLEMENT_MAX_NAME_CHARS} characters.",
+                        )
+                    supplied_names[key] = cleaned
+            supplied_name_en, supplied_name_zh, supplied_name_ja = (
+                supplied_names["nameEn"], supplied_names["nameZh"], supplied_names["nameJa"]
+            )
             raw_note = op.get("note")
             if raw_note is not None:
                 if not isinstance(raw_note, str):
@@ -3143,6 +3147,7 @@ def validate_coach_ops_semantic(
                     eff_preset_id = None
                 eff_name_en = supplied_name_en if supplied_name_en is not None else existing.get("nameEn")
                 eff_name_zh = supplied_name_zh if supplied_name_zh is not None else existing.get("nameZh")
+                eff_name_ja = supplied_name_ja if supplied_name_ja is not None else existing.get("nameJa")
                 preset_obj = supplement_preset(eff_preset_id)
                 eff_name = preset_obj["en"] if preset_obj is not None else name
 
@@ -3153,6 +3158,7 @@ def validate_coach_ops_semantic(
                     name=eff_name,
                     name_en=eff_name_en,
                     name_zh=eff_name_zh,
+                    name_ja=eff_name_ja,
                 ):
                     return False, "invalid_supplement", f"An active supplement named '{eff_name}' already exists."
                 # On update by id, omitted optional fields retain their existing values.
@@ -3201,6 +3207,7 @@ def validate_coach_ops_semantic(
                         "name": eff_name,
                         "nameEn": eff_name_en,
                         "nameZh": eff_name_zh,
+                        "nameJa": eff_name_ja,
                         "active": True,
                         "startedOn": today_iso,
                         "addedOn": today_iso,
@@ -3217,6 +3224,7 @@ def validate_coach_ops_semantic(
                     sim_supplements[idx]["name"] = eff_name
                     sim_supplements[idx]["nameEn"] = eff_name_en
                     sim_supplements[idx]["nameZh"] = eff_name_zh
+                    sim_supplements[idx]["nameJa"] = eff_name_ja
                     sim_supplements[idx]["dose"] = eff_dose
                     sim_supplements[idx]["unit"] = eff_unit
                     sim_supplements[idx]["kind"] = kind
@@ -3244,7 +3252,7 @@ def validate_coach_ops_semantic(
                 elif has_supplied_macro:
                     return False, "invalid_supplement", "Macros are only allowed when kind is 'macro'."
                 eff_preset_id = supplied_preset_id or infer_supplement_preset_id(
-                    name, supplied_name_en, supplied_name_zh
+                    name, supplied_name_en, supplied_name_zh, supplied_name_ja
                 )
                 preset_obj = supplement_preset(eff_preset_id)
                 eff_name = preset_obj["en"] if preset_obj is not None else name
@@ -3255,6 +3263,7 @@ def validate_coach_ops_semantic(
                     name=eff_name,
                     name_en=supplied_name_en,
                     name_zh=supplied_name_zh,
+                    name_ja=supplied_name_ja,
                 ):
                     return (
                         False,
@@ -3270,6 +3279,7 @@ def validate_coach_ops_semantic(
                     "name": eff_name,
                     "nameEn": supplied_name_en,
                     "nameZh": supplied_name_zh,
+                    "nameJa": supplied_name_ja,
                     "active": True,
                     "startedOn": started_on or today_iso,
                     "addedOn": today_iso,
@@ -3593,11 +3603,12 @@ def _sanitize_context_for_llm(context: dict[str, Any]) -> dict[str, Any]:
                 clean_en = _escape_untrusted(sanitize_supplement_text(raw_en), max_len=SUPPLEMENT_MAX_NAME_CHARS)
                 if clean_en:
                     s_out["nameEn"] = clean_en
-            raw_zh = s.get("nameZh")
-            if isinstance(raw_zh, str):
-                clean_zh = _escape_untrusted(sanitize_supplement_text(raw_zh), max_len=SUPPLEMENT_MAX_NAME_CHARS)
-                if clean_zh:
-                    s_out["nameZh"] = clean_zh
+            for key in ("nameZh", "nameJa"):
+                raw = s.get(key)
+                if isinstance(raw, str):
+                    clean = _escape_untrusted(sanitize_supplement_text(raw), max_len=SUPPLEMENT_MAX_NAME_CHARS)
+                    if clean:
+                        s_out[key] = clean
             dose = s.get("dose")
             unit = s.get("unit")
             if (
@@ -3659,12 +3670,7 @@ def build_coach_messages(
     lang: str | None = None,
     history: list[dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
-    is_en = isinstance(lang, str) and lang.strip().lower().startswith("en")
-    lang_line = (
-        "Write answer and any op reason in English."
-        if is_en
-        else "Write answer and any op reason in Traditional Chinese."
-    )
+    lang_line = f"Write answer and any op reason in {output_language(lang)}."
     base_system_prompt = (
         "You are Hexplate's strength and conditioning AI coach. Answer the athlete's question using "
         "ONLY the current provided training context (including 15-day plan, recurring weekTemplate and "

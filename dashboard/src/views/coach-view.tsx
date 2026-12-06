@@ -395,7 +395,7 @@ export function CoachView({
   return (
     <div className="flex flex-col gap-5">
       {!readOnly && !ai?.configured && (
-        <Card className="flex flex-col gap-3 rounded-2xl border-primary/30 bg-primary/[0.04] px-5 py-4 shadow-none sm:flex-row sm:items-center sm:justify-between">
+        <Card className="flex flex-col gap-3 rounded-xl border-primary/30 bg-primary/[0.04] px-5 py-4 shadow-none sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
             <Bot className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
             <div>
@@ -413,7 +413,7 @@ export function CoachView({
       )}
 
       {undo && (
-        <Card className="flex flex-col gap-3 rounded-2xl px-5 py-3.5 shadow-none sm:flex-row sm:items-center sm:justify-between">
+        <Card className="flex flex-col gap-3 rounded-xl px-5 py-3.5 shadow-none sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-[13.5px] font-medium">{t('Last AI Coach Change')}</p>
             <p className="text-[12.5px] text-muted-foreground">
@@ -475,7 +475,7 @@ export function CoachView({
       >
         <div className="flex flex-col gap-4">
           {/* Coach Personality & Fitness Goals Strip */}
-          <div className="flex flex-col gap-3 rounded-2xl border border-border bg-muted/30 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 rounded-xl border border-border bg-muted/30 p-3.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 text-[12px] font-medium text-muted-foreground">
@@ -562,10 +562,10 @@ export function CoachView({
           </p>
 
           {/* Chatbox Message Thread */}
-          <div className="flex min-h-[340px] max-h-[58vh] flex-col gap-3.5 overflow-y-auto rounded-2xl border border-border bg-muted/20 p-4">
+          <div className="flex min-h-[340px] max-h-[58vh] flex-col gap-3.5 overflow-y-auto rounded-xl border border-border bg-muted/20 p-4">
             {messages.length === 0 && !asking && (
               <div className="flex flex-col gap-3">
-                <div className="max-w-[85%] self-start rounded-2xl border border-border bg-card px-4 py-3 text-[13.5px] leading-relaxed">
+                <div className="max-w-[85%] self-start rounded-xl border border-border bg-card px-4 py-3 text-[13.5px] leading-relaxed">
                   <div className="mb-1 flex items-center gap-1.5 text-[11.5px] font-semibold text-primary">
                     <Sparkles className="size-3.5" aria-hidden />
                     <span>{t('AI Coach')}</span>
@@ -595,7 +595,7 @@ export function CoachView({
               if (msg.role === 'user') {
                 return (
                   <div key={msg.id} className="flex justify-end">
-                    <div className="max-w-[85%] rounded-2xl bg-primary px-4 py-2.5 text-[14px] leading-relaxed text-primary-foreground whitespace-pre-wrap break-words">
+                    <div className="max-w-[85%] rounded-xl bg-primary px-4 py-2.5 text-[14px] leading-relaxed text-primary-foreground whitespace-pre-wrap break-words">
                       {msg.content}
                     </div>
                   </div>
@@ -605,7 +605,7 @@ export function CoachView({
               if (msg.kind === 'error') {
                 return (
                   <div key={msg.id} className="flex justify-start">
-                    <div className="flex max-w-[85%] flex-col gap-2 rounded-2xl border border-destructive/35 bg-destructive/10 px-4 py-3 text-[13px] text-destructive">
+                    <div className="flex max-w-[85%] flex-col gap-2 rounded-xl border border-destructive/35 bg-destructive/10 px-4 py-3 text-[13px] text-destructive">
                       <div className="flex items-start gap-2">
                         <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
                         <span className="whitespace-pre-wrap break-words">{msg.content}</span>
@@ -639,7 +639,7 @@ export function CoachView({
               return (
                 <div key={msg.id} className="flex justify-start">
                   <div className="flex w-full max-w-[90%] flex-col gap-2.5">
-                    <div className="rounded-2xl border border-border bg-card px-4 py-3 text-[14px] leading-relaxed">
+                    <div className="rounded-xl border border-border bg-card px-4 py-3 text-[14px] leading-relaxed">
                       <div className="mb-1 flex items-center gap-1.5 text-[11.5px] font-semibold text-primary">
                         <Sparkles className="size-3.5" aria-hidden />
                         <span>{t('AI Coach')}</span>
@@ -659,7 +659,7 @@ export function CoachView({
                     {propState && effectiveStatus && (
                       <div
                         className={cn(
-                          'flex flex-col gap-3 rounded-2xl border bg-card p-4',
+                          'flex flex-col gap-3 rounded-xl border bg-card p-4',
                           effectiveStatus === 'pending'
                             ? 'border-primary/40'
                             : 'border-border',
@@ -1045,7 +1045,7 @@ export function CoachView({
 
             {asking && (
               <div className="flex justify-start">
-                <div className="inline-flex items-center gap-2 rounded-2xl border border-border bg-card px-4 py-2.5 text-[13px] text-muted-foreground">
+                <div className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-[13px] text-muted-foreground">
                   <Sparkles className="size-4 animate-pulse text-primary" aria-hidden />
                   <span>{t('AI Coach is thinking…')}</span>
                 </div>

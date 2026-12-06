@@ -70,7 +70,7 @@ def _mock_client(handler):
 def test_shared_coach_ops_fixtures_match_swift_parity():
     fixtures = json.loads(SHARED_FIXTURES_PATH.read_text(encoding="utf-8"))
     assert len(fixtures["schema"]) == 47
-    assert len(fixtures["semantic"]) == 49
+    assert len(fixtures["semantic"]) == 51
 
     for case in fixtures["schema"]:
         errs = ai.validate_coach_ops_schema(case["ops"])

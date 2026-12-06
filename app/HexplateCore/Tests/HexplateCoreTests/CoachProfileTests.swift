@@ -12,7 +12,7 @@ final class CoachProfileTests: XCTestCase {
 
         var root: Object = [:]
         CoachProfile.write(&root, .empty)
-        // Must write concrete empty object `{}` for whole-key LWW reset propagation in sync.js.
+        // Must write concrete empty object `{}` for whole-key LWW reset propagation in HexSyncEngine.
         XCTAssertEqual(root["coachProfile"], .object([:]))
         XCTAssertEqual(CoachProfile.read(root), .empty)
     }

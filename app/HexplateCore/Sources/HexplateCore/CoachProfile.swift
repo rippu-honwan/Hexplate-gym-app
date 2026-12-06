@@ -4,7 +4,7 @@ import Foundation
 ///
 /// Sync semantics:
 /// - Stored as a single top-level JSON object outside `SyncStamps.ownMerge` and `SyncStamps.perKey`,
-///   so `StateDocument.change` stamps `edited["coachProfile"]` and bundled `sync.js` merges it via
+///   so `StateDocument.change` stamps `edited["coachProfile"]` and `HexSyncEngine` merges it via
 ///   whole-key LWW (identical to `nutritionGoals`).
 /// - Resetting writes a concrete empty object `{}` rather than deleting the key so the cleared
 ///   state propagates across devices through whole-key LWW.
@@ -249,7 +249,7 @@ public enum CoachProfile {
     }
 
     /// Writes `profile` to `root["coachProfile"]` as a concrete JSON object (writing `{}` when empty
-    /// so `edited["coachProfile"]` propagates resets cleanly through whole-key LWW in `sync.js`).
+    /// so `edited["coachProfile"]` propagates resets cleanly through whole-key LWW in `HexSyncEngine`).
     public nonisolated static func write(_ root: inout Object, _ profile: Profile) {
         var obj: Object = [:]
         if let personality = profile.personality {
