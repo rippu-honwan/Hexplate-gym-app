@@ -147,6 +147,10 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     private var workoutSeenAt: Date?
     /// The rest running after a set, for that rest's heart rate once it is over.
     private var restAfter: (exId: String, entryIdx: Int, setIdx: Int, wid: String, from: Date)?
+    /// A phone rest timer intentionally ignored because an exercise just finished.
+    private var ignoredRestEndsAt: Date?
+    /// Set when an exercise (or superset) finishes without resting, so a delayed phone rest snapshot does not open RestView.
+    private var suppressPhoneRest = false
     private var restTimer: Timer?
     private var holdTimer: Timer?
     /// The rest-over taps again once if nobody reacts to the first ones within a few seconds.
@@ -344,6 +348,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
 
     func startSet() {
         guard recordingSince == nil, let e = entry, let si = setIndex, countsSet(e, si) else { return }
+        suppressPhoneRest = false
         recordingSet = (entryIndex, si)
         if let wid = workout?.id {
             send(event: ["id": UUID().uuidString, "type": "recording", "wid": wid, "entryIdx": entryIndex,
@@ -637,12 +642,16 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             self.dropClips()
             self.stopHold()
             self.skipRest(tell: false)
+            self.ignoredRestEndsAt = nil
+            self.suppressPhoneRest = false
         } else if next.workout != nil && next.workout?.id != before.workout?.id {
             // A workout this watch picks up (the app opened mid-workout, or the phone started one).
             self.setStartedAt = Date()
             self.workoutSeenAt = Date()
             self.picked = [:]
             self.summary = nil
+            self.ignoredRestEndsAt = nil
+            self.suppressPhoneRest = false
             self.health.start(workoutId: next.workout?.id, type: next.workout?.healthType, opened: opened)
         }
         if next.workout != nil && next.workout != before.workout { self.noteActivity(opened: opened) }
@@ -693,17 +702,40 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
                 self.completeSet(auto: true)
             }
         }
+        var suppressRestThisSnapshot = false
+        if let lastTick = ticks.last {
+            let (to, wantsRest) = SessionCore.next(after: self.state, entry: lastTick.entryIdx, set: lastTick.setIdx)
+            if wantsRest {
+                self.suppressPhoneRest = false
+                self.ignoredRestEndsAt = nil
+            } else if to != lastTick.entryIdx {
+                suppressRestThisSnapshot = true
+                self.suppressPhoneRest = true
+                if lastTick.entryIdx == self.state.entryIndex {
+                    self.state.entryIndex = to
+                }
+            }
+        }
         if let rest = snap.active?.rest, next.workout?.id == snap.active?.id {
             let end = Date(timeIntervalSince1970: rest.endsAt / 1000)
-            if end != self.restEndsAt { self.restAfterTick = nil; self.startRest(until: end, notify: true) }
-        } else if let a = snap.active, next.workout?.id == a.id, self.restEndsAt != nil {
-            // The phone's rest is gone (skipped there): the watch's ends too. Not a rest
-            // after a set this watch ticked that the phone has not taken in yet (its snapshot
-            // shows that set not done): then the phone simply has not started its rest.
-            let heard = self.restAfterTick.map { t in
-                a.entries.indices.contains(t.0) && a.entries[t.0].sets.indices.contains(t.1) && a.entries[t.0].sets[t.1].done
-            } ?? true
-            if heard { self.skipRest(tell: false) }
+            if suppressRestThisSnapshot || self.suppressPhoneRest {
+                self.ignoredRestEndsAt = end
+                if self.restEndsAt != nil { self.skipRest(tell: false) }
+            } else if end != self.restEndsAt && end != self.ignoredRestEndsAt {
+                self.restAfterTick = nil
+                self.startRest(until: end, notify: true)
+            }
+        } else if let a = snap.active, next.workout?.id == a.id {
+            self.ignoredRestEndsAt = nil
+            if self.restEndsAt != nil {
+                // The phone's rest is gone (skipped there): the watch's ends too. Not a rest
+                // after a set this watch ticked that the phone has not taken in yet (its snapshot
+                // shows that set not done): then the phone simply has not started its rest.
+                let heard = self.restAfterTick.map { t in
+                    a.entries.indices.contains(t.0) && a.entries[t.0].sets.indices.contains(t.1) && a.entries[t.0].sets[t.1].done
+                } ?? true
+                if heard { self.skipRest(tell: false) }
+            }
         }
         self.health.syncSetting(next.settings.health)
         self.removeDeletedFromHealth(snap.healthGone)
@@ -841,6 +873,12 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         picked[ei] = nil
         noteActivity()
         let (to, rest) = SessionCore.next(after: state, entry: ei, set: si)
+        if rest {
+            suppressPhoneRest = false
+            ignoredRestEndsAt = nil
+        } else if to != ei {
+            suppressPhoneRest = true
+        }
         if side != nil && !rest {
             Haptics.side()          // the other side now
         } else {

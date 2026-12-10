@@ -116,4 +116,18 @@ final class WatchEventTests: XCTestCase {
         XCTAssertFalse(pending.shouldFire(now: 1005, activeWorkoutId: nil))
         XCTAssertFalse(pending.shouldFire(now: 1005, activeWorkoutId: "w-456"))
     }
+
+    func testHasRemainingSetsForSingleAndSupersetEntries() throws {
+        let singleOpen = try object(#"{"id":"e1","sets":[{"done":true},{"done":false}]}"#)
+        let singleDone = try object(#"{"id":"e2","sets":[{"done":true},{"done":true}]}"#)
+        let ssAOpen = try object(#"{"id":"e3","sg":"g1","sets":[{"done":true},{"done":false}]}"#)
+        let ssBDone = try object(#"{"id":"e4","sg":"g1","sets":[{"done":true},{"done":true}]}"#)
+        let ssADone = try object(#"{"id":"e3","sg":"g1","sets":[{"done":true},{"done":true}]}"#)
+
+        XCTAssertTrue(WatchLink.hasRemainingSets(in: [singleOpen, singleDone], entryIndex: 0))
+        XCTAssertFalse(WatchLink.hasRemainingSets(in: [singleOpen, singleDone], entryIndex: 1))
+        XCTAssertTrue(WatchLink.hasRemainingSets(in: [ssAOpen, ssBDone], entryIndex: 1))
+        XCTAssertFalse(WatchLink.hasRemainingSets(in: [ssADone, ssBDone], entryIndex: 1))
+        XCTAssertFalse(WatchLink.hasRemainingSets(in: [singleOpen], entryIndex: 5))
+    }
 }

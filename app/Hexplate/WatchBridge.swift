@@ -409,8 +409,8 @@ extension AppModel {
                 timer.stop()
             }
         case .tick(let i, let at):
-            // The rest runs from when the set was done on the watch.
-            guard let timer, let rest = restSeconds(after: i) else { return }
+            // The rest runs from when the set was done on the watch, only while the exercise (or superset) has sets left.
+            guard let timer, WatchLink.hasRemainingSets(in: activeEntries, entryIndex: i), let rest = restSeconds(after: i) else { return }
             let left = rest - max(0, (now - (at ?? now)) / 1000)
             let alerts = RestTimer.Alerts(root)
             if left > 0 { timer.start(left, alerts: alerts) }
