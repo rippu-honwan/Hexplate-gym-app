@@ -70,9 +70,9 @@ struct WorkoutMedia: View {
 
     var body: some View {
         let still = ExerciseMedia.stillURL(id).flatMap { UIImage(contentsOfFile: $0.path) }
+        let clip = ExerciseMedia.clipURL(id)
         // A screenshot build draws a grey stand-in of the same size, so the layout still shows.
-        if still != nil || ExerciseMedia.hidden {
-            let clip = ExerciseMedia.clipURL(id)
+        if still != nil || clip != nil || ExerciseMedia.hidden {
             ZStack(alignment: .bottom) {
                 Group {
                     if let clip { LoopingPlayer(url: clip, playing: playing) }
