@@ -6,7 +6,6 @@ import SwiftUI
 struct GymView: View {
     @Environment(AppModel.self) private var model
     @State private var path = NavigationPath()
-    @State private var editMode: EditMode = .inactive
     @State private var period: Stats.SummaryPeriod = .month
     @State private var filter = ExerciseFilter()
     @State private var favouritesOnly = false
@@ -50,11 +49,6 @@ struct GymView: View {
             }
             .navigationTitle("Gym")
             .toolbar {
-                if model.gymSegment == .plan && model.routines.count > 1 {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        EditButton()
-                    }
-                }
                 if model.gymSegment == .exercises {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu("Filter", systemImage: isExercisesFiltered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease") {
@@ -77,8 +71,6 @@ struct GymView: View {
                     }
                 }
             }
-            // Applied outside .toolbar so EditButton toggles GymView's owned editMode binding.
-            .environment(\.editMode, $editMode)
             .sheet(isPresented: $creating) { CustomExerciseEditor() }
             .navigationDestination(for: RoutineLink.self) { RoutineEditorView(routineId: $0.id) }
             .navigationDestination(for: ProgrammeLink.self) { ProgrammeEditor(id: $0.id) }
@@ -86,11 +78,9 @@ struct GymView: View {
             .workoutDestination()
         }
         .onChange(of: model.gymSegment) {
-            editMode = .inactive
             path = NavigationPath()
         }
         .onChange(of: model.gymResetToken) {
-            editMode = .inactive
             path = NavigationPath()
         }
     }

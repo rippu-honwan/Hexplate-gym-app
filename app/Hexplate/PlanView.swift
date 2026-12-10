@@ -37,7 +37,8 @@ struct PlanContent: View {
             if mode == "week" { weekSection } else { loopSection }
 
             Section {
-                ForEach(model.routines) { routine in
+                let routines = model.routines
+                ForEach(Array(routines.enumerated()), id: \.element.id) { index, routine in
                     NavigationLink(value: RoutineLink(id: routine.id)) {
                         HStack(spacing: 12) {
                             Image(systemName: routine.symbol)
@@ -57,25 +58,25 @@ struct PlanContent: View {
                         }
                         .padding(.vertical, 1)
                     }
-                    .swipeActions {
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button("Delete", systemImage: "trash", role: .destructive) { deleting = routine }
                             .tint(Theme.destructive)
+                        if index < routines.count - 1 {
+                            Button("Move down", systemImage: "chevron.down") {
+                                moveRoutines(from: IndexSet(integer: index), to: index + 2)
+                            }
+                            .tint(.secondary)
+                        }
+                        if index > 0 {
+                            Button("Move up", systemImage: "chevron.up") {
+                                moveRoutines(from: IndexSet(integer: index), to: index - 1)
+                            }
+                            .tint(.secondary)
+                        }
                     }
                 }
                 .onMove { from, to in
-                    model.change { s in
-                        guard var list = s["routines"]?.arrayValue else { return }
-                        // Write reordered user routines back into their original slot indices so
-                        // any server-interleaved aiClone entries keep their positions.
-                        let slots = list.indices.filter {
-                            guard let r = list[$0].object, r["id"]?.stringValue != nil else { return false }
-                            return !RoutineOps.isAIClone(r)
-                        }
-                        var visible = slots.map { list[$0] }
-                        visible.move(fromOffsets: from, toOffset: to)
-                        for (slot, item) in zip(slots, visible) { list[slot] = item }
-                        s["routines"] = .array(list)
-                    }
+                    moveRoutines(from: from, to: to)
                 }
                 Button("New routine", systemImage: "plus") { addRoutine() }
             } header: {
@@ -106,6 +107,22 @@ struct PlanContent: View {
             confirmWeek = true     // leaving a running loop loses its progress: ask first
         } else {
             model.change { Schedule.chooseFixedWeek(&$0, today: model.today) }
+        }
+    }
+
+    private func moveRoutines(from: IndexSet, to: Int) {
+        model.change { s in
+            guard var list = s["routines"]?.arrayValue else { return }
+            // Write reordered user routines back into their original slot indices so
+            // any server-interleaved aiClone entries keep their positions.
+            let slots = list.indices.filter {
+                guard let r = list[$0].object, r["id"]?.stringValue != nil else { return false }
+                return !RoutineOps.isAIClone(r)
+            }
+            var visible = slots.map { list[$0] }
+            visible.move(fromOffsets: from, toOffset: to)
+            for (slot, item) in zip(slots, visible) { list[slot] = item }
+            s["routines"] = .array(list)
         }
     }
 
@@ -172,21 +189,42 @@ struct PlanContent: View {
                 Text("This rotation couldn’t be read. Another device may have written it.")
                     .foregroundStyle(.secondary)
             }
-            ForEach(Array(sequence.enumerated()), id: \.offset) { _, id in
-                if id == Schedule.rest {
-                    Label("Rest day", systemImage: "moon.fill").foregroundStyle(.secondary)
-                } else if let routine = model.routine(id) {
-                    Label { Text(routine.name) } icon: { Image(systemName: routine.symbol).foregroundStyle(.tint) }
+            ForEach(Array(sequence.enumerated()), id: \.offset) { index, id in
+                Group {
+                    if id == Schedule.rest {
+                        Label("Rest day", systemImage: "moon.fill").foregroundStyle(.secondary)
+                    } else if let routine = model.routine(id) {
+                        Label { Text(routine.name) } icon: { Image(systemName: routine.symbol).foregroundStyle(.tint) }
+                    }
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button("Delete", systemImage: "trash", role: .destructive) {
+                        var next = sequence
+                        next.remove(at: index)
+                        saveLoop(next)
+                    }
+                    .tint(Theme.destructive)
+                    if index < sequence.count - 1 {
+                        Button("Move down", systemImage: "chevron.down") {
+                            var next = sequence
+                            next.move(fromOffsets: IndexSet(integer: index), toOffset: index + 2)
+                            saveLoop(next)
+                        }
+                        .tint(.secondary)
+                    }
+                    if index > 0 {
+                        Button("Move up", systemImage: "chevron.up") {
+                            var next = sequence
+                            next.move(fromOffsets: IndexSet(integer: index), toOffset: index - 1)
+                            saveLoop(next)
+                        }
+                        .tint(.secondary)
+                    }
                 }
             }
             .onMove { from, to in
                 var next = sequence
                 next.move(fromOffsets: from, toOffset: to)
-                saveLoop(next)
-            }
-            .onDelete { offsets in
-                var next = sequence
-                next.remove(atOffsets: offsets)
                 saveLoop(next)
             }
             Menu("Add to the rotation", systemImage: "plus") {
