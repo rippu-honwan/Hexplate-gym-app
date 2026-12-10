@@ -63,7 +63,7 @@ struct DF870ScannerSheet: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .background(.regularMaterial, in: .capsule)
+                    .glassEffect(.regular, in: .capsule)
                     .padding(.bottom, 32)
             }
         } else {

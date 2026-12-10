@@ -205,7 +205,7 @@ struct CoachProfileSheet: View {
                 .padding(.vertical, 14)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color(.systemGroupedBackground))
+            .background(Theme.Surface.canvas)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 bottomBar
             }
@@ -548,8 +548,6 @@ struct CoachProfileSheet: View {
 
     private var bottomBar: some View {
         VStack(spacing: 8) {
-            Divider()
-
             VStack(spacing: 8) {
                 if step == totalSteps - 1 {
                     if canSaveAndAsk && onSaveAndAsk != nil {
@@ -641,9 +639,13 @@ struct CoachProfileSheet: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.bottom, 10)
         }
-        .background(.bar)
+        .padding(.top, 10)
+        // A floating panel of glass over the chat, not a full-width bar.
+        .glassEffect(.regular, in: .rect(cornerRadius: DesignTokens.panelRadius))
+        .padding(.horizontal, 10)
+        .padding(.bottom, 4)
     }
 
     // MARK: - Reusable Controls

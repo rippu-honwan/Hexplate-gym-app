@@ -164,6 +164,20 @@ struct GlassDisc: ViewModifier {
     }
 }
 
+/// The summary's one closing action: prominent glass from watchOS 26, the default button before
+/// it and with the wrist down (Always On).
+struct GlassProminentButton: ViewModifier {
+    @Environment(\.isLuminanceReduced) private var dimmed
+
+    func body(content: Content) -> some View {
+        if #available(watchOS 26.0, *), !dimmed {
+            content.buttonStyle(.glassProminent)
+        } else {
+            content
+        }
+    }
+}
+
 func formatNumber(_ v: Double) -> String {
     v.rounded() == v ? String(Int(v)) : String(format: (v * 10).rounded() == v * 10 ? "%.1f" : "%.2f", v)
 }
@@ -1622,6 +1636,7 @@ struct SummaryView: View {
                             .font(.system(.body).weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: Theme.tap)
                     }
+                    .modifier(GlassProminentButton())
                     .tint(Theme.accent)
                     .padding(.top, 4)
                     .id("done")
@@ -1766,7 +1781,7 @@ struct EffortRatingView: View {
                 Spacer()
                 Button { store.rateSession(n) } label: {
                     Image(systemName: "checkmark").font(.headline).foregroundStyle(Theme.ink)
-                        .frame(width: 36, height: 36).background(Circle().fill(Theme.accent))
+                        .frame(width: 36, height: 36).modifier(GlassDisc(tint: Theme.accent, fallback: Theme.accent))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("Save"))
@@ -1839,7 +1854,7 @@ struct RirView: View {
                 Spacer()
                 Button { store.answerRir(notches[i]) } label: {
                     Image(systemName: "checkmark").font(.headline).foregroundStyle(Theme.ink)
-                        .frame(width: 36, height: 36).background(Circle().fill(Theme.accent))
+                        .frame(width: 36, height: 36).modifier(GlassDisc(tint: Theme.accent, fallback: Theme.accent))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("Save"))

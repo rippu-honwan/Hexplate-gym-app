@@ -13,6 +13,9 @@ struct WatchStartBar: View {
     @Environment(AppModel.self) private var model
     /// The entry of the card on screen.
     let card: Int
+    /// Shared with the rest bar so the two morph into each other.
+    var glassSpace: Namespace.ID? = nil
+    @Namespace private var own
 
     static var watchReady: Bool {
         // ponytail: -HexplateFakeWatch YES shows the bar in the simulator for screenshots.
@@ -63,8 +66,7 @@ struct WatchStartBar: View {
                         model.watchDone = .init(entryIdx: e, setIdx: i, at: model.now)
                         WatchBridge.shared.send()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.glassProminent)
                     .foregroundStyle(Theme.ink)
                     .disabled(ending)
                 } else {
@@ -72,8 +74,7 @@ struct WatchStartBar: View {
                         model.watchStart = .init(entryIdx: e, setIdx: i, at: model.now)
                         WatchBridge.shared.send()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.glassProminent)
                     .foregroundStyle(Theme.ink)
                 }
             }
@@ -81,6 +82,7 @@ struct WatchStartBar: View {
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .padding(.horizontal, 16).padding(.vertical, 10)
             .glassEffect(.regular, in: .rect(cornerRadius: 22))
+            .glassEffectID("bottomBar", in: glassSpace ?? own)
             .padding(.horizontal, 12).padding(.bottom, 4)
             }
         }

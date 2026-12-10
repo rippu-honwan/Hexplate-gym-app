@@ -674,7 +674,7 @@ struct CoachSheet: View {
                     .padding(.vertical, 12)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .background(Color(.systemGroupedBackground))
+                .background(Theme.Surface.canvas)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     composerBar
                 }
@@ -1054,8 +1054,6 @@ struct CoachSheet: View {
         let canSend = !cleaned.isEmpty && ai.isAvailableForCoach && !store.isSending
 
         return VStack(spacing: 8) {
-            Divider()
-
             if !ai.isAvailableForCoach {
                 Label {
                     Text("Connect to your server in Profile → Settings → Server to ask AI Coach.")
@@ -1103,7 +1101,11 @@ struct CoachSheet: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
         }
-        .background(.bar)
+        .padding(.top, 10)
+        // A floating panel of glass over the chat, not a full-width bar.
+        .glassEffect(.regular, in: .rect(cornerRadius: DesignTokens.panelRadius))
+        .padding(.horizontal, 10)
+        .padding(.bottom, 4)
     }
 
     private func sendMessage(_ raw: String) {
