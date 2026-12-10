@@ -2751,16 +2751,7 @@ public enum CoachOps {
     }
 
     private static func resolvedExerciseUnit(_ root: Object, exerciseId: String) -> String {
-        if let raw = root["exUnit"]?.object?[exerciseId] {
-            let candidate = raw.stringValue
-                ?? raw.object?["v"]?.stringValue
-                ?? raw.object?["u"]?.stringValue
-                ?? raw.object?["unit"]?.stringValue
-            if candidate == "lb" || candidate == "kg" {
-                return candidate!
-            }
-        }
-        return root["unit"] == .string("lb") ? "lb" : "kg"
+        Session.exerciseUnit(root, exerciseId)
     }
 
     private static func programmeChangedBetween(
