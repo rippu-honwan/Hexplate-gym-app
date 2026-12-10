@@ -7,8 +7,8 @@ merges on the phone exactly like one made on the phone:
   `stamp-cases.json` -> `stamp-golden.json`).
 - `compute_recovery` / `fatigue_map`: Recovery.loadSummary / Recovery.fatigue (golden-tested
   against the `fatigue` cases of `recovery-cases.json`).
-- `build_web_coach_context`: CoachContext.build, with today always locked as `active` (R3): the
-  server never sees a live iPhone session because `Store.put` strips `active`.
+- `build_web_coach_context`: CoachContext.build, matching iPhone lock rules (`active`, `logged`,
+  `multi`, `orphan`) so today is editable unless already active or logged.
 - `preview_coach_ops` / `apply_coach_preview` / `undo_coach_batch`: CoachOps.preview / apply and
   AIUndo.apply, server-authoritative and optimistic-locked through `Store.put` (R5, R6).
 
@@ -1436,9 +1436,8 @@ def _nutrition_goals_summary(state: Object) -> Object:
 
 
 def _lock_reason(root: Object, date: str, today: str) -> str | None:
-    """CoachContext.lockReason (active > logged > multi > orphan), plus R3: today is always
-    `active` on the web, since the server cannot see a live iPhone session."""
-    if date == today or _active_day(root) == date:
+    """CoachContext.lockReason (active > logged > multi > orphan)."""
+    if _active_day(root) == date:
         return "active"
     if _is_logged(root, date):
         return "logged"
@@ -1707,7 +1706,7 @@ def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms:
             })
         plan.append(_drop_none(entry))
 
-    # 5. Rotation on-date (only when that day is unlocked, so never today on the web).
+    # 5. Rotation on-date (only when that day is unlocked).
     rotation_on_date = rotation_note = None
     if mode == "rotation":
         rotation_note = _ROTATION_NOTE
@@ -2004,7 +2003,7 @@ def build_web_coach_context(state: Object | None, *, today: str, timezone: str, 
             "topFatigued": snapshot["recovery"]["recoveringMuscles"][:5],
             "todayNutrition": snapshot["todayNutrition"],
             "plannedNext7d": next7,
-            "todayLockedReason": "active",
+            "todayLockedReason": snapshot["plan"][0].get("locked") if snapshot["plan"] else None,
             "weekStart": snapshot["weekStart"],
             "coachProfile": read_coach_profile(state),
         },
@@ -3263,11 +3262,11 @@ def _load_undo(folder: Path) -> Object | None:
 
 
 def _undo_status(rec: Object, state: Object | None, today: str) -> str:
-    """AIUndo.status, plus R3: today is treated as active on the web."""
+    """AIUndo.status (expired > blockedByActive > blockedByLoggedWorkout > available)."""
     if today > rec["acceptedDay"]:
         return "expired"
     touched = set(rec["dayPlanDiffs"])
-    if today in touched or (state is not None and _active_day(state) in touched):
+    if state is not None and _active_day(state) in touched:
         return "blockedByActive"
     if state is not None and any(isinstance(w, dict) and w.get("d") in touched for w in _arr(state.get("workouts")) or []):
         return "blockedByLoggedWorkout"
@@ -3340,7 +3339,7 @@ def undo_coach_batch(store, backup, folder: Path, *, token_id: str, today: str, 
         raise AIBadRequestError("This AI change can only be undone on the day it was applied.", code="undo-expired")
     if status != "available":
         raise CoachConflictError(
-            "Today's plan or a logged workout is part of this change; edit it on the phone instead.",
+            "An active or logged workout is on a day in this change; edit it on the phone instead.",
             code="undo-blocked-active" if status == "blockedByActive" else "undo-blocked-logged",
         )
 

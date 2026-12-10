@@ -424,7 +424,7 @@ export function CoachView({
                     ...(undo.touchedNutritionGoals ? [t('Daily nutrition goals')] : []),
                     ...(undo.touchedSupplements ? [t('Daily supplements')] : []),
                   ].join(' · ')
-                : t('Undo unavailable because a touched day is today or already has a logged workout.')}
+                : t('Undo unavailable because a touched day has an active or logged workout.')}
             </p>
           </div>
           <Button
@@ -555,9 +555,9 @@ export function CoachView({
           </div>
 
           <p className="flex items-start gap-2 rounded-xl bg-muted/60 px-3.5 py-2.5 text-[12.5px] text-muted-foreground">
-            <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
             <span>
-              {t("Today's plan is locked on the web to protect active iPhone sessions. The AI Coach can review all history and edit upcoming days (tomorrow through +14 days).")}
+              {t("The AI Coach can review all history and edit today through +14 days. Avoid editing today's plan while a live workout is running on your iPhone; logged days remain locked.")}
             </span>
           </p>
 
@@ -1127,7 +1127,7 @@ export function CoachView({
                       {d.locked && (
                         <span className="inline-flex items-center gap-1 text-[10.5px] text-muted-foreground">
                           <Lock className="size-3" aria-hidden />
-                          {d.date === summary.today ? t('Locked (iPhone)') : t('Locked')}
+                          {d.locked === 'logged' ? t('Logged') : t('Locked')}
                         </span>
                       )}
                     </div>

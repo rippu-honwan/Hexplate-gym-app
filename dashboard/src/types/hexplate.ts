@@ -435,7 +435,7 @@ export interface CoachContextSummary {
     }
   }
   plannedNext7d: { date: string; weekday: string; routineName?: string; isRest: boolean; isAIClone?: boolean; locked?: string }[]
-  todayLockedReason: string
+  todayLockedReason: string | null
   weekStart?: number
   coachProfile?: CoachProfile | null
 }

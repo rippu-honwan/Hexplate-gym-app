@@ -307,29 +307,51 @@ def _svc(tmp_path, reply) -> tuple[ai.AIService, Recorder]:
     return svc, rec
 
 
-# MARK: - R3 / C6: today is locked and must be the server's today
+# MARK: - C6: today is unlocked unless active/logged and must be the server's today
 
 
-def test_context_locks_today_and_rejects_a_skewed_today(live):
-    store, _, today = live
-    _, state = store.current()
+def test_context_allows_unlocked_today_locks_logged_today_and_rejects_skewed_today(live, tmp_path):
+    store, backup, today = live
+    rev, state = store.current()
     built = cw.build_web_coach_context(state, today=today, timezone="UTC")
     ctx, summary = built["context"], built["summary"]
-    assert ctx["plan"][0]["date"] == today and ctx["plan"][0]["locked"] == "active"
-    assert all(p.get("locked") != "active" for p in ctx["plan"][1:])
+    assert ctx["plan"][0]["date"] == today and "locked" not in ctx["plan"][0]
+    assert all("locked" not in p for p in ctx["plan"])
     assert len(ctx["plan"]) == ai.COACH_WINDOW_DAYS + 1
-    assert summary["todayLockedReason"] == "active" and summary["recentWorkoutsCount"] == 1
+    assert summary["todayLockedReason"] is None and summary["recentWorkoutsCount"] == 1
     assert summary["todayNutrition"]["hexplate"]["kcal"] == 600 and summary["todayNutrition"]["goals"]["protein"] == 160
     assert ctx["routineAliases"][0] == {"alias": "R1", "id": "rA", "name": "Upper"}
     assert {"0025", "0043"} <= {e["id"] for e in ctx["exerciseAliases"]}
     assert 2 < len(ctx["exerciseAliases"]) <= 2 + cw.MAX_CANDIDATE_EXERCISES
     ai.extract_semantic_context(ctx)  # the snapshot is a valid phone-shaped context
 
-    # The phone's semantic validator refuses an op on today.
-    ralias, ealias = _aliases(ctx)
+    # Editing today is allowed when today is unlocked, and can be applied and undone.
     op = {"type": "set_sets", "date": today, "routineId": "rA", "slotIndex": 0, "exerciseId": "0025", "sets": 4}
+    preview = cw.preview_coach_ops(state, [op], snapshot=ctx, today=today)
+    assert preview["touchedDates"] == [today]
+    applied = cw.apply_coach_preview(
+        store, backup, tmp_path,
+        ops=[op], base_rev=rev, base_wid=state["_wid"],
+        expected_digests=preview["expectedDigests"], today=today, timezone="UTC",
+    )
+    assert applied["ok"] is True
+    assert applied["undo"]["status"] == "available"
+    assert applied["undo"]["touchedDates"] == [today]
+    undone = cw.undo_coach_batch(
+        store, backup, tmp_path,
+        token_id=applied["undo"]["tokenId"], today=today, timezone="UTC",
+    )
+    assert undone["ok"] is True
+
+    # Once a workout is logged today, today becomes locked as "logged" and ops on today are refused.
+    rev2, state2 = store.current()
+    logged_state = {**state2, "workouts": state2["workouts"] + [{"id": "w-today", "d": today, "entries": []}]}
+    built_logged = cw.build_web_coach_context(logged_state, today=today, timezone="UTC")
+    ctx_logged, summary_logged = built_logged["context"], built_logged["summary"]
+    assert ctx_logged["plan"][0]["locked"] == "logged"
+    assert summary_logged["todayLockedReason"] == "logged"
     with pytest.raises(ai.AIBadRequestError) as exc:
-        cw.preview_coach_ops(state, [op], snapshot=ctx, today=today)
+        cw.preview_coach_ops(logged_state, [op], snapshot=ctx_logged, today=today)
     assert exc.value.code == "locked_date"
 
     far = (dt.date.fromisoformat(today) + dt.timedelta(days=2)).isoformat()
