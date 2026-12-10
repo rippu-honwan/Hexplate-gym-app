@@ -749,6 +749,7 @@ public enum Session {
     public static func begin(_ s: Object, routineIds: [String], bodyweight: Double?, id: String, now: Double, day: String, catalog: ExerciseCatalog, today: String? = nil) -> Object {
         let routines = (s["routines"]?.arrayValue ?? []).compactMap(\.object)
         var seen = Set<String>()
+        var clonedSources: [String] = []
         let picked: [Object] = routineIds.compactMap { rid in
             guard var r = routines.first(where: { $0["id"]?.stringValue == rid }) else { return nil }
             // Clone-and-Pin 1a: rewrite an aiClone's ID to its live parent before Session.entries
@@ -757,15 +758,20 @@ public enum Session {
             let canonicalId = Schedule.canonical(s, rid)
             if canonicalId != rid {
                 r["id"] = .string(canonicalId)
+                clonedSources.append(rid)
             }
             guard seen.insert(canonicalId).inserted else { return nil }
             return r
         }
         let names = picked.compactMap { $0["name"]?.stringValue }
         let name = names.isEmpty ? "Freestyle" : names.count <= 3 ? names.joined(separator: " + ") : "\(names[0]) + \(names[1]) + \(names.count - 2) more"
-        return ["id": .string(id), "d": .string(day), "start": .number(now), "routineIds": .array(picked.compactMap { $0["id"] }),
-                "name": .string(name), "bw": bodyweight.map(JSONValue.number) ?? .null, "cur": .number(0),
-                "entries": .array(picked.flatMap { entries(s, routine: $0, catalog: catalog, today: today) })]
+        var out: Object = ["id": .string(id), "d": .string(day), "start": .number(now), "routineIds": .array(picked.compactMap { $0["id"] }),
+                           "name": .string(name), "bw": bodyweight.map(JSONValue.number) ?? .null, "cur": .number(0),
+                           "entries": .array(picked.flatMap { entries(s, routine: $0, catalog: catalog, today: today) })]
+        if let firstClone = clonedSources.first {
+            out["clonedFrom"] = .string(firstClone)
+        }
+        return out
     }
 
     // MARK: Finishing
