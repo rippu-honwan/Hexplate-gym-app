@@ -238,8 +238,29 @@ def workouts_left(s, today):
 
 # MARK: streak
 
+def _protected_weeks(s, ws):
+    raw = s.get("restWeeks")
+    if not isinstance(raw, dict):
+        return set()
+    out = set()
+    for raw_key, val in raw.items():
+        if not isinstance(raw_key, str) or not isinstance(val, str) or not val.strip():
+            continue
+        try:
+            ok = dt.date.fromisoformat(raw_key).isoformat() == raw_key
+        except ValueError:
+            ok = False
+        if not ok:
+            continue
+        k = week_key(raw_key, ws)
+        if k:
+            out.add(k)
+    return out
+
+
 def streak(s, today):
-    """Weeks in a row with a workout; every fourth week earns a freeze (at most two) that covers a missed one."""
+    """Weeks in a row with a workout; every fourth week earns a freeze (at most two) that covers a missed one.
+    Weeks marked in `restWeeks` keep the streak intact without consuming a freeze or incrementing the count."""
     ws = week_start(s)
     cur = week_key(today, ws)
     empty = {"current": 0, "best": 0, "freezes": 0, "weekDone": False, "next": BADGES[0]}
@@ -257,6 +278,7 @@ def streak(s, today):
             trained.add(k)
     if not trained:
         return empty
+    protected = _protected_weeks(s, ws)
     wk = max(min(trained), adding(-7 * 1500, cur))
     run = best = freezes = earned = 0
     while wk <= cur:
@@ -266,7 +288,9 @@ def streak(s, today):
             if earned % FREEZE_EVERY == 0 and freezes < FREEZE_MAX:
                 freezes += 1
         elif wk != cur:
-            if freezes > 0:
+            if wk in protected:
+                pass
+            elif freezes > 0:
                 freezes -= 1
             else:
                 run = earned = freezes = 0

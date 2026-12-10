@@ -4,12 +4,72 @@ import Foundation
 /// and the saved workout a
 /// live session finishes as. Everything stays state-document JSON.
 ///
-/// ponytail: not ported, because no routine of the imported data uses them: triple progression
-/// (treated as no progression), owned dumbbells and weight stacks as the progression grid,
-/// programmes, back-off sets, pyramids, planned or automatic warm-up rows, dumbbell load
-/// meanings and per-exercise units. Port each with its golden case when a routine needs it.
+/// ponytail: not ported, because no routine of the imported data uses them: owned dumbbells and
+/// weight stacks as the progression grid, back-off sets, pyramids, slot-owned warm-up rows, and
+/// dumbbell load meanings in progression. Port each with its golden case when a routine needs it.
 public enum Session {
     public typealias Object = [String: JSONValue]
+
+    // MARK: Per-exercise weight units
+
+    public static let lbToKg = 0.45359237
+    private static let unitStepPairs: [(kg: Double, lb: Double)] = [(0.5, 1), (1, 2), (1.25, 2.5), (2.5, 5), (5, 10), (10, 20)]
+
+    /// Explicit per-exercise unit pin (`"kg"` or `"lb"`), or `nil` when following the profile default.
+    /// Accepts bare string, `{"u": ...}`, `{"unit": ...}`, and `{"v": ...}` shapes.
+    public static func pinnedExerciseUnit(_ s: Object, _ exId: String) -> String? {
+        guard !exId.isEmpty, let raw = s["exUnit"]?.object?[exId] else { return nil }
+        let candidate = raw.stringValue
+            ?? raw.object?["u"]?.stringValue
+            ?? raw.object?["unit"]?.stringValue
+            ?? raw.object?["v"]?.stringValue
+        return candidate == "lb" || candidate == "kg" ? candidate : nil
+    }
+
+    /// Effective display/grid unit for an exercise: its explicit pin if set, else the profile global unit.
+    public static func exerciseUnit(_ s: Object, _ exId: String) -> String {
+        pinnedExerciseUnit(s, exId) ?? (s["unit"] == .string("lb") ? "lb" : "kg")
+    }
+
+    /// Sets or clears (`unit == nil`) an exercise's unit override using the canonical stamped-map
+    /// shape `{"u": ..., "_ts": ...}` so `SyncStamps` and `HexSyncEngine.mergeStampedMap` preserve LWW
+    /// without resurrecting cleared pins (never deletes the key from `exUnit`).
+    public static func setExerciseUnit(_ s: inout Object, _ exId: String, unit: String?, now: Double) {
+        guard !exId.isEmpty else { return }
+        let clean: String = (unit == "lb" || unit == "kg") ? unit! : ""
+        var map = s["exUnit"]?.object ?? [:]
+        let oldTs = map[exId]?.object?["_ts"]?.num ?? 0
+        let ts = max(now, oldTs + 1)
+        map[exId] = .object(["u": .string(clean), "_ts": .number(ts)])
+        s["exUnit"] = .object(map)
+    }
+
+    /// Converts a weight stored in `storedUnit` to `displayUnit` for display or editing.
+    public static func weightToDisplay(_ stored: Double, storedUnit: String, displayUnit: String) -> Double {
+        guard stored.isFinite, storedUnit != displayUnit else { return stored }
+        let raw = displayUnit == "lb" ? stored / lbToKg : stored * lbToKg
+        return (raw * 100).rounded() / 100
+    }
+
+    /// Converts a weight entered or calculated in `displayUnit` back into `storedUnit` (4 decimals,
+    /// matching `HexSyncParts.exact(..., places: 4)` for clean round-tripping).
+    public static func weightToStored(_ display: Double, displayUnit: String, storedUnit: String) -> Double {
+        guard display.isFinite, displayUnit != storedUnit else { return display }
+        let raw = storedUnit == "lb" ? display / lbToKg : display * lbToKg
+        return (raw * 10_000).rounded() / 10_000
+    }
+
+    /// Converts an exercise's stored weight increment (`cfg["inc"]`) from `from` into `to`, mapping
+    /// standard plate increments via `unitStepPairs` and snapping other values to the target grid.
+    static func convertIncrement(_ inc: Double, from: String, to: String) -> Double {
+        guard inc > 0, from != to else { return inc }
+        if let pair = unitStepPairs.first(where: { abs((to == "lb" ? $0.kg : $0.lb) - inc) < 1e-6 }) {
+            return to == "lb" ? pair.lb : pair.kg
+        }
+        let raw = weightToDisplay(inc, storedUnit: from, displayUnit: to)
+        let grid = to == "lb" ? 0.5 : 0.25
+        return max(grid, (raw / grid).rounded() * grid)
+    }
 
     // MARK: Small JavaScript-shaped helpers
 
@@ -245,6 +305,13 @@ public enum Session {
         return out
     }
 
+    public static func normalizeSetRange(_ sets: JSONValue?, _ setsMax: JSONValue?) -> (min: Int, max: Int) {
+        let base = max(1, Int(or(sets, 3)))
+        let explicit = Int(n(setsMax))
+        let top = explicit > base ? min(10, explicit) : min(6, base + 2)
+        return (base, max(base, top))
+    }
+
     static func stallCount(_ list: [Logged], _ policy: String) -> Int {
         var count = 0
         for i in list.indices.reversed() {
@@ -259,6 +326,21 @@ public enum Session {
                 var j = i - 1
                 while j >= 0 && list[j].weight == s.weight { run.append(list[j].low); j -= 1 }
                 if let best = run.max(), s.low > best { break }
+            } else if policy == "triple" {
+                var prevBestSets = 0
+                var prevBestLow = 0.0
+                var j = i - 1
+                while j >= 0 && list[j].weight == s.weight {
+                    let setsCount = list[j].reps.count
+                    if setsCount > prevBestSets {
+                        prevBestSets = setsCount
+                        prevBestLow = list[j].low
+                    } else if setsCount == prevBestSets {
+                        prevBestLow = max(prevBestLow, list[j].low)
+                    }
+                    j -= 1
+                }
+                if prevBestSets > 0 && (s.reps.count > prevBestSets || (s.reps.count == prevBestSets && s.low > prevBestLow)) { break }
             }
             count += 1
         }
@@ -270,7 +352,7 @@ public enum Session {
     static func policyFor(_ cfg: Object, _ routine: Object?, _ m: String, fallback: String) -> String {
         // ponytail: pyramids are not ported; a pyramid slot stays off, as in the original.
         if cfg["pyramid"] != nil && cfg["pyramid"] != .null { return "off" }
-        let allowed: [String: [String]] = ["reps": ["off", "linear", "greyskull", "double"], "time": ["off", "time"]]
+        let allowed: [String: [String]] = ["reps": ["off", "linear", "greyskull", "double", "triple"], "time": ["off", "time"]]
         let pick = [cfg["prog"], routine?["prog"]].compactMap { $0?.stringValue }.first { !$0.isEmpty }
             ?? (m == "reps" ? fallback : "off")
         return (allowed[m] ?? ["off"]).contains(pick) ? pick : "off"
@@ -283,8 +365,20 @@ public enum Session {
         let m = mode(cfg, c)
         let progDefault = s["progDefault"]?.stringValue.flatMap { ["off", "linear", "greyskull", "double", "triple"].contains($0) ? $0 : nil } ?? "linear"
         let policy = policyFor(cfg, routine, m, fallback: progDefault)
-        let unit = s["unit"]?.stringValue ?? "kg"
-        let inc = m == "time" ? (n(cfg["inc"]) > 0 ? n(cfg["inc"]) : 5) : weightIncrement(cfg, unit: unit, c)
+        let globalUnit = s["unit"] == .string("lb") ? "lb" : "kg"
+        let exId = cfg["id"]?.stringValue ?? ""
+        let unit = m == "reps" ? exerciseUnit(s, exId) : globalUnit
+        let convertUnit = m == "reps" && unit != globalUnit
+        let toEx: (Double) -> Double = { convertUnit ? weightToDisplay($0, storedUnit: globalUnit, displayUnit: unit) : $0 }
+        let toGlobal: (Double) -> Double = { convertUnit ? weightToStored($0, displayUnit: unit, storedUnit: globalUnit) : $0 }
+        let inc: Double
+        if m == "time" {
+            inc = n(cfg["inc"]) > 0 ? n(cfg["inc"]) : 5
+        } else if n(cfg["inc"]) > 0 {
+            inc = convertUnit ? convertIncrement(n(cfg["inc"]), from: globalUnit, to: unit) : n(cfg["inc"])
+        } else {
+            inc = defaultIncrement(exId.isEmpty ? nil : exId, unit: unit, c)
+        }
         var p: Object = ["policy": .string(policy)]
         if policy == "off" { p["kind"] = .string("off"); return p }
         let assisted = isAssisted(cfg, c)
@@ -292,14 +386,25 @@ public enum Session {
         func easier(_ w: Double) -> Double { assisted ? addStep(w, inc, inc) : deloadTo(w, inc) }
         func out(_ kind: String, _ fields: Object, _ why: JSONValue) -> Object {
             p["kind"] = .string(kind)
-            p.merge(fields) { $1 }
+            var mapped = fields
+            if convertUnit, let w = mapped["weight"]?.numberValue, w.isFinite {
+                mapped["weight"] = .number(toGlobal(w))
+            }
+            if convertUnit, let rm = mapped["target1RM"]?.numberValue, rm.isFinite {
+                mapped["target1RM"] = .number(toGlobal(rm))
+            }
+            p.merge(mapped) { $1 }
             p["why"] = why
             return p
         }
         let num = { (v: Double) in JSONValue.number(v) }
-        let exId = cfg["id"]?.stringValue ?? ""
         let rid = routine?["id"]?.stringValue
-        let list = sessions(s, exId, cfg, rid, c).filter { $0.mode == m }
+        let rawList = sessions(s, exId, cfg, rid, c).filter { $0.mode == m }
+        let list: [Logged] = convertUnit ? rawList.map { item in
+            var copy = item
+            copy.weight = toEx(item.weight)
+            return copy
+        } : rawList
         guard let last = list.last else { return out("first", [:], why("Nothing logged yet, so this session sets the baseline.")) }
 
         let all = across(s)
@@ -308,7 +413,7 @@ public enum Session {
         let changed = (last.planned != nil && ownPlan) ? !samePlan(last.planned!, plannedOf(cfg, c)) : borrowed
         if changed {
             let w = why(borrowed ? "First time in this routine, so starting from its own target." : "Plan changed, so starting from your new target.")
-            let cw = n(cfg["weight"])
+            let cw = toEx(n(cfg["weight"]))
             let set: Object? = cw > 0 && last.planned != nil && (last.planned!["weight"] ?? .null) != cfg["weight"] ? ["weight": num(cw)] : nil
             if m == "time" {
                 let sec = or(cfg["sec"], last.goal)
@@ -322,6 +427,12 @@ public enum Session {
                 let range = normalizeRepRange(.number(or(cfg["reps"], or(.number(last.goal), 10))), cfg["repsMin"], repStep(cfg))
                 let aim = set != nil ? range.repsMin : min(range.reps, max(range.repsMin, last.low + repStep(cfg)))
                 return out("hold", held.merging(["reps": num(aim)]) { $1 }, w)
+            }
+            if policy == "triple" {
+                let range = normalizeRepRange(.number(or(cfg["reps"], or(.number(last.goal), 10))), cfg["repsMin"], repStep(cfg))
+                let setRange = normalizeSetRange(cfg["sets"], cfg["setsMax"])
+                let aim = set != nil ? range.repsMin : min(range.reps, max(range.repsMin, last.low + repStep(cfg)))
+                return out("hold", held.merging(["reps": num(aim), "sets": num(Double(setRange.min))]) { $1 }, w)
             }
             return out("hold", held.merging(n(cfg["reps"]) != 0 ? ["reps": cfg["reps"]!] : [:]) { $1 }, w)
         }
@@ -359,11 +470,12 @@ public enum Session {
             return out("up", ["weight": .number(0), "reps": num(next)].merging(keep) { $1 }, why("Bodyweight: every rep last time, so go for {0} this time.", num(next)))
         }
         if w <= 0 {
-            return out("hold", n(cfg["weight"]) > 0 ? ["weight": cfg["weight"]!] : [:], why("No weight logged last time. Enter what you lift and progression takes it from there."))
+            let cw = toEx(n(cfg["weight"]))
+            return out("hold", cw > 0 ? ["weight": num(cw)] : [:], why("No weight logged last time. Enter what you lift and progression takes it from there."))
         }
 
         func epleyDeload() -> Object? {
-            guard !assisted, policy == "linear" || policy == "double" else { return nil }
+            guard !assisted, policy == "linear" || policy == "double" || policy == "triple" else { return nil }
             var target = cfg.merging(last.target) { $1 }
             let prev = last.target
             target["weight"] = coalesce(prev["weight"], cfg["weight"])
@@ -374,11 +486,16 @@ public enum Session {
             target["side"] = coalesce(prev["side"], cfg["side"])
             target["intensifier"] = coalesce(prev["intensifier"], cfg["intensifier"])
             if RoutineOps.isBodyweight(target, catalog: c) || target["intensifier"]?.object?["type"] == .string("restpause") { return nil }
-            guard let pick = selectDeloadCandidate(current: w, targetWeight: number(target["weight"]), targetReps: number(target["reps"]), step: inc,
-                                                   factor: deloadFactorOf(cfg), reps: target["reps"], repsMin: policy == "double" ? target["repsMin"] : nil,
+            let rawTargetWeight = number(target["weight"]).map(toEx)
+            guard let pick = selectDeloadCandidate(current: w, targetWeight: rawTargetWeight, targetReps: number(target["reps"]), step: inc,
+                                                   factor: deloadFactorOf(cfg), reps: target["reps"], repsMin: (policy == "double" || policy == "triple") ? target["repsMin"] : nil,
                                                    perSide: isPerSide(target)) else { return nil }
             var f: Object = ["weight": num(pick.weight), "reps": num(pick.reps), "target1RM": num(pick.target1RM), "deloadFactor": num(deloadFactorOf(cfg))]
-            if let sets = target["sets"] { f["sets"] = sets }
+            if policy == "triple" {
+                f["sets"] = num(Double(normalizeSetRange(cfg["sets"], cfg["setsMax"]).min))
+            } else if let sets = target["sets"] {
+                f["sets"] = sets
+            }
             return out("deload", f, pick.weight >= w
                 ? why("Stuck for {0} sessions. Hold {1} {2} and use {3} reps.", num(Double(stalls)), num(pick.weight), .string(unit), num(pick.reps))
                 : why("Stuck for {0} sessions. Epley deload to {1} {2} for {3} reps.", num(Double(stalls)), num(pick.weight), .string(unit), num(pick.reps)))
@@ -401,6 +518,33 @@ public enum Session {
             }
             let aim = min(range.reps, max(range.repsMin, last.low + repStep(cfg)))
             return out("hold", ["weight": num(w), "reps": num(aim)], why("Same weight, aim for {0} reps this time.", num(aim)))
+        }
+
+        if policy == "triple" {
+            let range = normalizeRepRange(.number(or(cfg["reps"], or(.number(last.goal), 10))), cfg["repsMin"], repStep(cfg))
+            let setRange = normalizeSetRange(cfg["sets"], cfg["setsMax"])
+            let curSets = max(setRange.min, min(setRange.max, Int(or(last.target["sets"], Double(setRange.min)))))
+            if last.ok && last.low >= range.reps {
+                if curSets < setRange.max {
+                    let nextSets = curSets + 1
+                    return out("up", ["weight": num(w), "sets": num(Double(nextSets)), "reps": num(range.repsMin)],
+                               why("Top of the rep range in every set. Add a set ({0} sets) and drop back to {1} reps.", num(Double(nextSets)), num(range.repsMin)))
+                }
+                let up = harder(w, inc)
+                return out("up", ["weight": num(up), "sets": num(Double(setRange.min)), "reps": num(range.repsMin)], assisted
+                    ? why("Max sets and reps hit! {0} {1} less help, back to {2} sets of {3}.", num(inc), .string(unit), num(Double(setRange.min)), num(range.repsMin))
+                    : why("Max sets and reps hit! {0} {1} more, back to {2} sets of {3}.", num(inc), .string(unit), num(Double(setRange.min)), num(range.repsMin)))
+            }
+            if stalls >= deloadAt {
+                if let d = epleyDeload() { return d }
+                let dw = easier(w)
+                return out("deload", ["weight": num(dw), "sets": num(Double(setRange.min)), "reps": num(range.repsMin)], assisted
+                    ? why("Stuck for {0} sessions. Back to {1} {2} of help, then build up again.", num(Double(stalls)), num(dw), .string(unit))
+                    : why("Stuck for {0} sessions. Deload to {1} {2}.", num(Double(stalls)), num(dw), .string(unit)))
+            }
+            let aim = min(range.reps, max(range.repsMin, last.low + repStep(cfg)))
+            return out("hold", ["weight": num(w), "sets": num(Double(curSets)), "reps": num(aim)],
+                       why("Same weight and sets, aim for {0} reps this time.", num(aim)))
         }
 
         if last.ok {
@@ -546,6 +690,18 @@ public enum Session {
                     out.append(makeSideSet(row))
                 } else { out.append(.object(plain)) }
             }
+        } else if target > 0 && target < work().count && p["policy"] == .string("triple") && p["kind"] != .string("programme") {
+            // Triple progression resets set count back to base sets after a weight increase
+            // (including when startFrom == "last" seeded more rows from the previous session).
+            var excess = work().count - target
+            var idx = out.count - 1
+            while excess > 0 && idx >= 0 {
+                if !isWarmup(out[idx]) && !done(out[idx]) {
+                    out.remove(at: idx)
+                    excess -= 1
+                }
+                idx -= 1
+            }
         }
         return out
     }
@@ -676,6 +832,7 @@ public enum Session {
             if e["noProg"] == .bool(true) { out["noProg"] = .bool(true) }
             if truthy(e["planned"]) { out["planned"] = e["planned"] }
             if truthy(e["sg"]) { out["sg"] = e["sg"] }
+            if let was = e["was"], was != .null { out["was"] = was }
             let note = (e["note"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if !note.isEmpty {
                 out["note"] = .string(note)
@@ -743,15 +900,19 @@ public enum Session {
     }
 
     /// Adds a drop to a set: 20 % lighter on the exercise's weight steps.
-    public static func addingDrop(_ row: JSONValue, step: Double) -> JSONValue {
+    public static func addingDrop(_ row: JSONValue, step: Double, storedUnit: String = "kg", displayUnit: String? = nil) -> JSONValue {
         guard case .object(var o) = row else { return row }
         let drops = o["drops"]?.arrayValue ?? []
         let prev = drops.last?.object ?? o
-        let raw = max(0, n(prev["w"])) * 0.8
+        let exUnit = displayUnit ?? storedUnit
+        let convert = exUnit != storedUnit
+        let prevW = convert ? weightToDisplay(max(0, n(prev["w"])), storedUnit: storedUnit, displayUnit: exUnit) : max(0, n(prev["w"]))
+        let raw = prevW * 0.8
         var w = step > 0 ? jsRound(raw / step) * step : jsRound(raw * 2) / 2
-        if step > 0, n(prev["w"]) > 0, w >= n(prev["w"]) { w = n(prev["w"]) - step }
+        if step > 0, prevW > 0, w >= prevW { w = prevW - step }
+        let storedW = convert ? weightToStored(max(0, w), displayUnit: exUnit, storedUnit: storedUnit) : (max(0, w) * 1000).rounded() / 1000
         o["type"] = .string("dropset")
-        o["drops"] = .array(drops + [.object(["w": .number((max(0, w) * 1000).rounded() / 1000), "r": .number(n(prev["r"]))])])
+        o["drops"] = .array(drops + [.object(["w": .number(storedW), "r": .number(n(prev["r"]))])])
         return .object(o)
     }
 
@@ -769,9 +930,13 @@ public enum Session {
     /// never under the bar.
     // ponytail: one fixed 50 % row per tap; history.js insertWarmupRow's halving ramp waits for
     // automatic warm-ups.
-    public static func addingWarmup(_ sets: [JSONValue], step: Double, floor: Double = 0) -> [JSONValue] {
+    public static func addingWarmup(_ sets: [JSONValue], step: Double, floor: Double = 0, storedUnit: String = "kg", displayUnit: String? = nil) -> [JSONValue] {
         guard let first = sets.first(where: { !isWarmup($0) })?.object else { return sets }
-        let w = max(floor, snapWeight(n(first["w"]) * 0.5, step))
+        let exUnit = displayUnit ?? storedUnit
+        let convert = exUnit != storedUnit
+        let baseW = convert ? weightToDisplay(n(first["w"]), storedUnit: storedUnit, displayUnit: exUnit) : n(first["w"])
+        let snapped = max(floor, snapWeight(baseW * 0.5, step))
+        let w = convert ? weightToStored(snapped, displayUnit: exUnit, storedUnit: storedUnit) : snapped
         var row: Object = ["w": .number(w), "done": .bool(false), "phase": .string("warmup")]
         if let r = first["r"] { row["r"] = r }
         if let sec = first["sec"] { row["sec"] = sec; row["w"] = first["w"] }
@@ -779,8 +944,13 @@ public enum Session {
         return Array(sets[..<at]) + [.object(row)] + Array(sets[at...])
     }
 
-    public static func increment(_ cfg: Object, unit: String, catalog c: ExerciseCatalog) -> Double {
-        mode(cfg, c) == "reps" ? weightIncrement(cfg, unit: unit, c) : defaultIncrement(cfg["id"]?.stringValue, unit: unit, c)
+    public static func increment(_ cfg: Object, unit: String, catalog c: ExerciseCatalog, storedUnit: String? = nil) -> Double {
+        let from = storedUnit ?? unit
+        if mode(cfg, c) == "reps" {
+            if n(cfg["inc"]) > 0 { return convertIncrement(n(cfg["inc"]), from: from, to: unit) }
+            return defaultIncrement(cfg["id"]?.stringValue, unit: unit, c)
+        }
+        return defaultIncrement(cfg["id"]?.stringValue, unit: unit, c)
     }
 
     /// The best weight ever logged for an exercise.
@@ -825,20 +995,87 @@ public enum Session {
     }
 
     /// Your own weight for a bar type: `barDefaults = {kg: {eq: w}, lb: {…}}`.
-    static func barDefault(_ s: Object, _ eq: String) -> Double? {
-        guard barEquipment[eq] != nil, let v = s["barDefaults"]?.object?[s["unit"] == .string("lb") ? "lb" : "kg"]?.object?[eq]?.numberValue,
+    static func barDefault(_ s: Object, _ eq: String, unit: String? = nil) -> Double? {
+        let u = unit ?? (s["unit"] == .string("lb") ? "lb" : "kg")
+        guard barEquipment[eq] != nil, let v = s["barDefaults"]?.object?[u]?.object?[eq]?.numberValue,
               v.isFinite, v > 0 else { return nil }
         return v
     }
 
     static let barEquipment: [String: (kg: Double, lb: Double)] = ["barbell": (20, 45), "olympic barbell": (20, 45), "ez barbell": (10, 25), "smith machine": (9, 20), "trap bar": (25, 55)]
 
-    /// The bar a lift is loaded on: the exercise's own setting, else the usual bar for its equipment.
-    public static func barFloor(_ s: Object, _ id: String?, _ c: ExerciseCatalog) -> Double {
+    /// The bar a lift is loaded on: the exercise's own setting (converted from global unit when
+    /// `inUnit` differs), else the usual bar for its equipment in `inUnit`.
+    public static func barFloor(_ s: Object, _ id: String?, _ c: ExerciseCatalog, inUnit: String? = nil) -> Double {
+        let globalUnit = s["unit"] == .string("lb") ? "lb" : "kg"
+        let targetUnit = inUnit ?? globalUnit
         guard let id, let eq = c[id]?.equipment, let bar = barEquipment[eq] else { return 0 }
-        if let own = s["barWeights"]?.object?[id]?.numberValue, own >= 0 { return own }
-        if let own = barDefault(s, eq) { return own }
-        return s["unit"] == .string("lb") ? bar.lb : bar.kg
+        if let own = s["barWeights"]?.object?[id]?.numberValue, own >= 0 {
+            return targetUnit == globalUnit ? own : weightToDisplay(own, storedUnit: globalUnit, displayUnit: targetUnit)
+        }
+        if let own = barDefault(s, eq, unit: targetUnit) { return own }
+        return targetUnit == "lb" ? bar.lb : bar.kg
+    }
+
+    // MARK: Custom warm-up ramp
+
+    public struct WarmupStep: Codable, Equatable, Sendable {
+        public var bar: Bool
+        public var pct: Int
+        public var reps: Int
+
+        public init(bar: Bool, pct: Int, reps: Int) {
+            self.bar = bar
+            self.pct = pct
+            self.reps = reps
+        }
+    }
+
+    public static let warmupRampMinSteps = 1
+    public static let warmupRampMaxSteps = 6
+    public static let warmupPctRange = 20...95
+    public static let warmupRepsRange = 1...20
+    public static let defaultWarmupRamp: [WarmupStep] = [
+        WarmupStep(bar: true, pct: 0, reps: 10),
+        WarmupStep(bar: false, pct: 50, reps: 5),
+        WarmupStep(bar: false, pct: 75, reps: 3),
+    ]
+
+    /// Reads and validates the user's custom compound warm-up ramp (`warmupRamp`). Returns `nil`
+    /// when unset or invalid so `withWarmupBlock` falls back to its adaptive defaults.
+    public static func warmupRamp(_ s: Object) -> [WarmupStep]? {
+        guard let raw = s["warmupRamp"]?.arrayValue, !raw.isEmpty else { return nil }
+        var steps: [WarmupStep] = []
+        for item in raw.prefix(warmupRampMaxSteps) {
+            guard let o = item.object else { continue }
+            let bar = o["bar"] == .bool(true)
+            let rawReps = Int(n(o["reps"]).rounded())
+            guard rawReps > 0 else { continue }
+            let reps = min(warmupRepsRange.upperBound, max(warmupRepsRange.lowerBound, rawReps))
+            if bar {
+                steps.append(WarmupStep(bar: true, pct: 0, reps: reps))
+            } else {
+                let rawPct = Int(n(o["pct"]).rounded())
+                guard rawPct > 0 else { continue }
+                let pct = min(warmupPctRange.upperBound, max(warmupPctRange.lowerBound, rawPct))
+                steps.append(WarmupStep(bar: false, pct: pct, reps: reps))
+            }
+        }
+        return steps.count >= warmupRampMinSteps ? steps : nil
+    }
+
+    /// Saves a validated custom warm-up ramp, or clears `warmupRamp` when `steps` is `nil`/empty.
+    public static func setWarmupRamp(_ s: inout Object, _ steps: [WarmupStep]?) {
+        guard let steps, !steps.isEmpty else { s["warmupRamp"] = nil; return }
+        let cleaned = steps.prefix(warmupRampMaxSteps).map { step -> JSONValue in
+            let reps = min(warmupRepsRange.upperBound, max(warmupRepsRange.lowerBound, step.reps))
+            if step.bar {
+                return .object(["bar": .bool(true), "reps": .number(Double(reps))])
+            }
+            let pct = min(warmupPctRange.upperBound, max(warmupPctRange.lowerBound, step.pct))
+            return .object(["bar": .bool(false), "pct": .number(Double(pct)), "reps": .number(Double(reps))])
+        }
+        s["warmupRamp"] = .array(cleaned)
     }
 
     /// Whether this slot gets automatic warm-ups (warmupSource "auto").
@@ -861,13 +1098,16 @@ public enum Session {
     /// Warm-up rows in front of the work (warmupBlock + rungRows), the old ones replaced.
     static func withWarmupBlock(_ s: Object, _ cfg: Object, _ rows: [JSONValue], _ c: ExerciseCatalog) -> [JSONValue] {
         guard autoWarmups(s, cfg, c) else { return rows }
-        let work = rows.first { !isWarmup($0) }.map { n($0.object?["w"]) } ?? 0
+        let storedWork = rows.first { !isWarmup($0) }.map { n($0.object?["w"]) } ?? 0
         let workRows = rows.filter { !isWarmup($0) }
-        guard work > 0 else { return workRows }
-        let unit = s["unit"]?.stringValue ?? "kg"
-        let kg = unit == "lb" ? work * 0.45359237 : work
-        let floor = barFloor(s, cfg["id"]?.stringValue, c)
+        guard storedWork > 0 else { return workRows }
+        let globalUnit = s["unit"] == .string("lb") ? "lb" : "kg"
         let id = cfg["id"]?.stringValue
+        let exUnit = exerciseUnit(s, id ?? "")
+        let convertUnit = exUnit != globalUnit
+        let work = convertUnit ? weightToDisplay(storedWork, storedUnit: globalUnit, displayUnit: exUnit) : storedWork
+        let kg = globalUnit == "lb" ? storedWork * lbToKg : storedWork
+        let floor = barFloor(s, id, c, inUnit: exUnit)
         let bw = RoutineOps.isBodyweight(cfg, catalog: c) || id.flatMap { c[$0] }?.equipment == "weighted"
         typealias Rung = (wp: Double?, bar: Bool, r: Double)
         var rungs: [Rung] = []
@@ -876,13 +1116,22 @@ public enum Session {
                 rungs = kg >= 10 ? [(0, false, 5), (60, false, 3)] : [(0, false, 5)]
             } else if isCompound(id, c) {
                 let hasBar = floor > 0 && floor < work
-                if kg >= 60 { rungs = hasBar ? [(nil, true, 10), (40, false, 5), (60, false, 3), (80, false, 1)] : [(40, false, 8), (60, false, 4), (80, false, 1)] }
-                else if kg >= 30 { rungs = hasBar ? [(nil, true, 10), (70, false, 3)] : [(50, false, 8), (75, false, 3)] }
-                else { rungs = hasBar ? [(nil, true, 10)] : [(50, false, 8)] }
+                if kg >= 30, let custom = warmupRamp(s) {
+                    rungs = custom.compactMap { step in
+                        if step.bar { return hasBar ? (nil, true, Double(step.reps)) : nil }
+                        return (Double(step.pct), false, Double(step.reps))
+                    }
+                } else if kg >= 60 {
+                    rungs = hasBar ? [(nil, true, 10), (40, false, 5), (60, false, 3), (80, false, 1)] : [(40, false, 8), (60, false, 4), (80, false, 1)]
+                } else if kg >= 30 {
+                    rungs = hasBar ? [(nil, true, 10), (70, false, 3)] : [(50, false, 8), (75, false, 3)]
+                } else {
+                    rungs = hasBar ? [(nil, true, 10)] : [(50, false, 8)]
+                }
             } else if kg >= 40 { rungs = [(50, false, 10), (75, false, 4)] }
             else if kg >= 10 { rungs = [(50, false, 10)] }
         }
-        let grid = weightIncrement(cfg, unit: unit, c)
+        let grid = increment(cfg, unit: exUnit, catalog: c, storedUnit: globalUnit)
         let tidy = { (x: Double) in (x * 1000).rounded() / 1000 }
         var block: [JSONValue] = [], last = -1.0
         for rung in rungs {
@@ -894,7 +1143,8 @@ public enum Session {
             if !body && (!(w > 0) || w >= work) { continue }
             if w <= last { continue }
             last = w
-            var row: Object = ["w": .number(w), "r": .number(rung.r), "done": .bool(false), "phase": .string("warmup"), "warmup": .bool(true)]
+            let storedW = convertUnit ? weightToStored(w, displayUnit: exUnit, storedUnit: globalUnit) : w
+            var row: Object = ["w": .number(storedW), "r": .number(rung.r), "done": .bool(false), "phase": .string("warmup"), "warmup": .bool(true)]
             if rung.bar { row["wb"] = .bool(true) } else { row["wp"] = .number(rung.wp!) }
             if isPerSide(cfg) { row["r"] = .number(rung.r * 2); block.append(makeSideSet(row)) } else { block.append(.object(row)) }
         }

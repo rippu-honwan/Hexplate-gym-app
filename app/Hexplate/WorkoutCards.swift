@@ -195,11 +195,15 @@ struct WorkoutEntryRow: View {
     /// "3 sets · 60 kg × 8", "3 sets · 45 s", from the next set still to do (else the last).
     private func plan(_ work: [JSONValue]) -> String {
         guard let row = (work.first { !Session.hasCompletedWork($0) } ?? work.last)?.object else { return "" }
+        let id = entry["id"]?.stringValue ?? ""
+        let storedUnit = model.settings.unit
+        let displayUnit = Session.exerciseUnit(model.root, id)
         let sets = tr(work.count == 1 ? "{0} set" : "{0} sets", work.count)
-        let w = row["w"]?.numberValue ?? 0, r = row["r"]?.numberValue ?? 0
+        let w = Session.weightToDisplay(row["w"]?.numberValue ?? 0, storedUnit: storedUnit, displayUnit: displayUnit)
+        let r = row["r"]?.numberValue ?? 0
         if let sec = row["sec"]?.numberValue, sec > 0 { return "\(sets) · \(Int(sec)) s" }
         if let min = row["min"]?.numberValue, min > 0 { return "\(sets) · \(Format.number(min)) min" }
-        return w > 0 ? "\(sets) · \(Format.number(w)) \(model.settings.unit) × \(Int(r))" : r > 0 ? "\(sets) · × \(Int(r))" : sets
+        return w > 0 ? "\(sets) · \(Format.number(w)) \(displayUnit) × \(Int(r))" : r > 0 ? "\(sets) · × \(Int(r))" : sets
     }
 }
 
@@ -210,6 +214,7 @@ struct WorkoutEntryRow: View {
 struct ExerciseCards: View {
     @Environment(AppModel.self) private var model
     @Environment(RestTimer.self) private var timer
+    @Namespace private var bottomBar
     @State private var index: Int
     let onAction: (EntryAction) -> Void
 
@@ -247,7 +252,13 @@ struct ExerciseCards: View {
                 ToolbarItem(placement: .topBarTrailing) { EntryMenu(index: index, entry: entries[index], onAction: onAction) }
             }
         }
-        .safeAreaInset(edge: .bottom) { if timer.end != nil { RestBar() } else { WatchStartBar(card: index) } }
+        // One body of glass: the rest bar and the watch bar morph into each other.
+        .safeAreaInset(edge: .bottom) {
+            GlassEffectContainer {
+                if timer.end != nil { RestBar(glassSpace: bottomBar) } else { WatchStartBar(card: index, glassSpace: bottomBar) }
+            }
+            .animation(.smooth, value: timer.end != nil)
+        }
         .onAppear { follow(index) }
         .onChange(of: index) { _, i in follow(i) }
     }
@@ -342,7 +353,9 @@ private struct ExerciseRecordSections: View {
 
     var body: some View {
         let formula = Stats.formula(model.root)
-        let unit = model.settings.unit
+        let storedUnit = model.settings.unit
+        let unit = Session.exerciseUnit(model.root, id)
+        let show: (Double) -> Double = { Session.weightToDisplay($0, storedUnit: storedUnit, displayUnit: unit) }
         let now = ExerciseRecords.metrics([entry], formula: formula)
         let past = ExerciseRecords.history(model.root, exerciseId: id, formula: formula)
         let best = { (m: Metric) in past.map { m.value($0.metrics) }.max() ?? 0 }
@@ -350,12 +363,12 @@ private struct ExerciseRecordSections: View {
         Section {
             VStack(spacing: DesignTokens.kpiGap) {
                 TelemetryStrip {
-                    cell(.heaviest, now, best(.heaviest), unit)
-                    cell(.oneRM, now, best(.oneRM), unit)
+                    cell(.heaviest, now, best(.heaviest), unit, convert: show)
+                    cell(.oneRM, now, best(.oneRM), unit, convert: show)
                 }
                 TelemetryStrip {
-                    cell(.bestSet, now, best(.bestSet), unit)
-                    cell(.session, now, best(.session), unit)
+                    cell(.bestSet, now, best(.bestSet), unit, convert: show)
+                    cell(.session, now, best(.session), unit, convert: show)
                 }
             }
             .bentoFlushSection()
@@ -364,7 +377,7 @@ private struct ExerciseRecordSections: View {
         }
 
         Section {
-            let points = chartPoints(past, now)
+            let points = chartPoints(past, now, convert: show)
             VStack(alignment: .leading, spacing: 10) {
                 QuietInlineTabs(
                     label: "Number",
@@ -400,18 +413,18 @@ private struct ExerciseRecordSections: View {
                         Text(Day.date(s.day)?.formatted(.dateTime.weekday(.abbreviated).day().month().locale(Theme.locale)) ?? s.day)
                             .font(.subheadline)
                             .foregroundStyle(Theme.Ink.primary)
-                        Text(verbatim: s.metrics.top.map { "\(Format.number($0.w)) \(unit) × \(Int($0.r))" } ?? "–")
+                        Text(verbatim: s.metrics.top.map { "\(Format.number(show($0.w))) \(unit) × \(Int($0.r))" } ?? "–")
                             .font(.caption)
                             .foregroundStyle(Theme.Ink.secondary)
                             .monospacedDigit()
                     }
                     Spacer()
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text(verbatim: s.metrics.best1RM > 0 ? "1RM \(Format.number(s.metrics.best1RM))" : "–")
+                        Text(verbatim: s.metrics.best1RM > 0 ? "1RM \(Format.number(show(s.metrics.best1RM)))" : "–")
                             .font(.system(.subheadline, design: .rounded).weight(.medium))
                             .foregroundStyle(Theme.Ink.primary)
                             .monospacedDigit()
-                        Text(verbatim: "\(Format.number(s.metrics.session)) \(unit)")
+                        Text(verbatim: "\(Format.number(show(s.metrics.session))) \(unit)")
                             .font(.caption)
                             .foregroundStyle(Theme.Ink.secondary)
                             .monospacedDigit()
@@ -426,24 +439,25 @@ private struct ExerciseRecordSections: View {
     }
 
     /// A number today against the best before: a record shows as a purple PR pill.
-    private func cell(_ m: Metric, _ now: ExerciseRecords.Metrics, _ best: Double, _ unit: String) -> LedgerMetricCell {
+    private func cell(_ m: Metric, _ now: ExerciseRecords.Metrics, _ best: Double, _ unit: String, convert: (Double) -> Double) -> LedgerMetricCell {
         let v = m.value(now)
+        let shownV = convert(v), shownBest = convert(best)
         return LedgerMetricCell(
             title: m.title,
-            value: v > 0 ? "\(Format.number(v)) \(unit)" : "–",
+            value: shownV > 0 ? "\(Format.number(shownV)) \(unit)" : "–",
             delta: v > 0 && v > best ? "PR" : nil,
             deltaColor: Theme.record,
-            note: best > 0 ? tr("Best before {0}", "\(Format.number(best)) \(unit)") : String(localized: "First time")
+            note: shownBest > 0 ? tr("Best before {0}", "\(Format.number(shownBest)) \(unit)") : String(localized: "First time")
         )
     }
 
-    private func chartPoints(_ past: [ExerciseRecords.Session], _ now: ExerciseRecords.Metrics) -> [Point] {
+    private func chartPoints(_ past: [ExerciseRecords.Session], _ now: ExerciseRecords.Metrics, convert: (Double) -> Double) -> [Point] {
         let cutoff = span.days.flatMap { Calendar.current.date(byAdding: .day, value: -$0, to: .now) }
         var out = past.compactMap { s -> Point? in
             guard let d = Day.date(s.day), cutoff.map({ d >= $0 }) ?? true, metric.value(s.metrics) > 0 else { return nil }
-            return Point(id: s.workoutId, date: d, value: metric.value(s.metrics), today: false)
+            return Point(id: s.workoutId, date: d, value: convert(metric.value(s.metrics)), today: false)
         }
-        if metric.value(now) > 0 { out.append(Point(id: "today", date: .now, value: metric.value(now), today: true)) }
+        if metric.value(now) > 0 { out.append(Point(id: "today", date: .now, value: convert(metric.value(now)), today: true)) }
         return out
     }
 

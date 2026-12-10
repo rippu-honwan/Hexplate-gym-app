@@ -242,13 +242,71 @@ struct StreakSection: View {
                     Text(verbatim: "\(st.current) / \(next)")
                 }
             }
+            let lastWeek = Day.adding(-7, to: st.weekKey)
+            let thisReason = st.weekKey.isEmpty ? nil : WidgetData.restWeekReason(model.root, for: st.weekKey)
+            let lastReason = lastWeek.flatMap { WidgetData.restWeekReason(model.root, for: $0) }
+            if !st.weekKey.isEmpty {
+                Menu {
+                    Section("This week") {
+                        Button("Mark as recovery week", systemImage: "leaf") {
+                            model.change { WidgetData.setRestWeek(&$0, for: st.weekKey, reason: "recovery") }
+                        }
+                        Button("Mark as sick or injured", systemImage: "cross.case") {
+                            model.change { WidgetData.setRestWeek(&$0, for: st.weekKey, reason: "sick") }
+                        }
+                        if thisReason != nil {
+                            Button("Remove protection", systemImage: "xmark.circle", role: .destructive) {
+                                model.change { WidgetData.setRestWeek(&$0, for: st.weekKey, reason: nil) }
+                            }
+                        }
+                    }
+                    if let lastWeek {
+                        Section("Last week") {
+                            Button("Mark as recovery week", systemImage: "leaf") {
+                                model.change { WidgetData.setRestWeek(&$0, for: lastWeek, reason: "recovery") }
+                            }
+                            Button("Mark as sick or injured", systemImage: "cross.case") {
+                                model.change { WidgetData.setRestWeek(&$0, for: lastWeek, reason: "sick") }
+                            }
+                            if lastReason != nil {
+                                Button("Remove protection", systemImage: "xmark.circle", role: .destructive) {
+                                    model.change { WidgetData.setRestWeek(&$0, for: lastWeek, reason: nil) }
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Label("Rest week protection", systemImage: "shield.lefthalf.filled")
+                            .foregroundStyle(Theme.Ink.primary)
+                        Spacer()
+                        if let label = protectionBadge(thisReason: thisReason, lastReason: lastReason) {
+                            Text(label)
+                                .font(.caption)
+                                .foregroundStyle(Theme.accent)
+                        }
+                    }
+                }
+            }
         } header: {
             Text("Week streak").editorialHeader()
         } footer: {
+            let protectedNote = st.protected.isEmpty ? "" : " " + tr("Protected rest weeks keep your streak without using a freeze.")
             Text((st.next == nil ? tr("Every badge collected. Legend.") + " " : "")
                  + (st.freezes >= WidgetData.freezeMax ? tr("Freezes full. A missed week uses one, no harm done.")
-                    : st.toNextFreeze == 1 ? tr("One more week with a workout earns a freeze.") : tr("{0} more weeks with a workout earn a freeze.", st.toNextFreeze)))
+                    : st.toNextFreeze == 1 ? tr("One more week with a workout earns a freeze.") : tr("{0} more weeks with a workout earn a freeze.", st.toNextFreeze))
+                 + protectedNote)
         }
+    }
+
+    private func protectionBadge(thisReason: String?, lastReason: String?) -> String? {
+        if let r = thisReason {
+            return r == "sick" ? String(localized: "This week: sick") : String(localized: "This week: recovery")
+        }
+        if let r = lastReason {
+            return r == "sick" ? String(localized: "Last week: sick") : String(localized: "Last week: recovery")
+        }
+        return nil
     }
 }
 

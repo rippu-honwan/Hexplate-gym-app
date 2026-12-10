@@ -33,3 +33,24 @@ def test_clone_schedule_parity(case):
 @pytest.mark.parametrize("case,gold", WIDGET, ids=[c["name"] for c, _ in WIDGET])
 def test_streak(case, gold):
     assert S.streak(case["state"], case["today"]) == gold["result"]["streakInfo"]
+
+
+def test_streak_rest_week_parity_and_week_start_normalization():
+    """Mirrors Phase1FeaturesTests.testRestWeekPreservesStreakWithoutConsumingFreezeAndNormalizesWeekStart."""
+    state = {
+        "weekStart": 1,
+        "workouts": [
+            {"id": "w1", "d": "2026-11-02"},
+            {"id": "w2", "d": "2026-11-09"},
+            {"id": "w3", "d": "2026-11-16"},
+            {"id": "w4", "d": "2026-11-23"},
+            {"id": "w5", "d": "2026-12-07"},
+        ],
+        "restWeeks": {"2026-12-02": "sick"},
+    }
+    st_mon = S.streak(state, "2026-12-10")
+    assert st_mon == {"current": 5, "best": 5, "freezes": 1, "weekDone": True, "next": 12}
+
+    state_sun = {**state, "weekStart": 0}
+    st_sun = S.streak(state_sun, "2026-12-10")
+    assert st_sun == {"current": 5, "best": 5, "freezes": 1, "weekDone": True, "next": 12}

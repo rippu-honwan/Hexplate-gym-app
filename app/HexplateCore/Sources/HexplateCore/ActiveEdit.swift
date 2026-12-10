@@ -86,15 +86,107 @@ public enum ActiveEdit {
 
     public static func hasLoggedSet(_ e: Object) -> Bool { (e["sets"]?.arrayValue ?? []).contains { $0.object?["done"] == .bool(true) } }
 
-    /// Puts `replacement` in place of entry `i`. With sets logged the original stays and the
-    /// replacement goes after it: next to it inside its superset (`keepGroup`), else after the
-    /// superset (swapActiveExercise).
-    public static func swap(_ a: inout Object, _ i: Int, with replacement: Object, keepGroup: Bool = false) {
+    public enum SwapMoveCompatibility: Equatable, Sendable {
+        case compatible
+        case incompatibleMode
+        case incompatibleSide
+        case incompatibleLoadKind
+    }
+
+    private static func resolvedDbLoad(entry: Object, state: Object, catalog: ExerciseCatalog) -> String? {
+        let exId = entry["id"]?.stringValue ?? ""
+        let target = entry["target"]?.object
+        let raw = target?["dbLoad"] ?? state["dbLoad"]?.object?[exId]
+        let candidate = raw?.stringValue
+            ?? raw?.object?["mode"]?.stringValue
+            ?? raw?.object?["v"]?.stringValue
+            ?? raw?.object?["u"]?.stringValue
+        if let candidate, ["each", "total", "as"].contains(candidate) { return candidate }
+        return nil
+    }
+
+    private static func resolvedLoadKind(entry: Object, state: Object) -> String? {
+        let exId = entry["id"]?.stringValue ?? ""
+        let raw = state["loadKind"]?.object?[exId]
+        let candidate = raw?.stringValue
+            ?? raw?.object?["kind"]?.stringValue
+            ?? raw?.object?["mode"]?.stringValue
+            ?? raw?.object?["v"]?.stringValue
+        return candidate?.isEmpty == false ? candidate : nil
+    }
+
+    /// Checks whether logged sets from `current` can be safely moved onto `replacement` without
+    /// silently corrupting load semantics (mode, per-side layout, assisted/bodyweight/dbLoad/loadKind).
+    public static func moveSwapCompatibility(current: Object, replacement: Object, state: Object, catalog: ExerciseCatalog) -> SwapMoveCompatibility {
+        func cfgOf(_ e: Object) -> Object {
+            var cfg = e["target"]?.object ?? [:]
+            if cfg["id"] == nil, let id = e["id"] { cfg["id"] = id }
+            return cfg
+        }
+        let curCfg = cfgOf(current), repCfg = cfgOf(replacement)
+        let curMode = RoutineOps.mode(curCfg, catalog: catalog)
+        let repMode = RoutineOps.mode(repCfg, catalog: catalog)
+        guard curMode == repMode else { return .incompatibleMode }
+        guard Session.isPerSide(curCfg) == Session.isPerSide(repCfg) else { return .incompatibleSide }
+        if curMode == "reps" {
+            let curAssisted = Session.isAssisted(curCfg, catalog)
+            let repAssisted = Session.isAssisted(repCfg, catalog)
+            if curAssisted != repAssisted { return .incompatibleLoadKind }
+            let curBw = RoutineOps.isBodyweight(curCfg, catalog: catalog)
+            let repBw = RoutineOps.isBodyweight(repCfg, catalog: catalog)
+            if curBw != repBw { return .incompatibleLoadKind }
+            let curEach = resolvedDbLoad(entry: current, state: state, catalog: catalog) == "each"
+            let repEach = resolvedDbLoad(entry: replacement, state: state, catalog: catalog) == "each"
+            if curEach != repEach { return .incompatibleLoadKind }
+            let curKind = resolvedLoadKind(entry: current, state: state)
+            let repKind = resolvedLoadKind(entry: replacement, state: state)
+            if curKind != repKind { return .incompatibleLoadKind }
+            let curExId = current["id"]?.stringValue ?? ""
+            let repExId = replacement["id"]?.stringValue ?? ""
+            let curHasStack = state["stackWeights"]?.object?[curExId] != nil
+            let repHasStack = state["stackWeights"]?.object?[repExId] != nil
+            if curHasStack != repHasStack { return .incompatibleLoadKind }
+        }
+        return .compatible
+    }
+
+    private static func mergedWas(from current: Object) -> JSONValue? {
+        var prior: [String] = []
+        if let existing = current["was"]?.arrayValue {
+            prior.append(contentsOf: existing.compactMap(\.stringValue))
+        } else if let single = current["was"]?.stringValue, !single.isEmpty {
+            prior.append(single)
+        }
+        if let oldId = current["id"]?.stringValue, !oldId.isEmpty, !prior.contains(oldId) {
+            prior.append(oldId)
+        }
+        return prior.isEmpty ? nil : .array(prior.map(JSONValue.string))
+    }
+
+    /// Puts `replacement` in place of entry `i`. With sets logged and `moveLoggedSets == false`,
+    /// the original stays and the replacement goes after it: next to it inside its superset
+    /// (`keepGroup`), else after the superset (swapActiveExercise). When `moveLoggedSets == true`,
+    /// logged sets stay on entry `i` under the new exercise id and prior ids are recorded in `was`.
+    public static func swap(_ a: inout Object, _ i: Int, with replacement: Object, keepGroup: Bool = false, moveLoggedSets: Bool = false) {
         var list = entries(a)
         guard list.indices.contains(i), let current = list[i].object else { return }
         if !hasLoggedSet(current) {
             var next = current.filter { !["id", "target", "plan", "planned", "carried", "sets", "sg"].contains($0.key) }
             next.merge(replacement) { _, b in b }
+            if let tag = sg(list[i]) { next["sg"] = .string(tag) }
+            list[i] = .object(next)
+            a["entries"] = .array(list)
+            a["cur"] = .number(Double(i))
+            return
+        }
+        if moveLoggedSets {
+            var next = current
+            if let was = mergedWas(from: current) { next["was"] = was }
+            next["id"] = replacement["id"]
+            next["target"] = replacement["target"]
+            next["plan"] = replacement["plan"]
+            next["planned"] = replacement["planned"]
+            next["carried"] = nil
             if let tag = sg(list[i]) { next["sg"] = .string(tag) }
             list[i] = .object(next)
             a["entries"] = .array(list)

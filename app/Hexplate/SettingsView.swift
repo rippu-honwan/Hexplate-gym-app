@@ -106,6 +106,11 @@ struct SettingsView: View {
         return String(localized: "Connected")
     }
 
+    private var warmupRampSummary: String {
+        guard let steps = Session.warmupRamp(model.root) else { return String(localized: "Default") }
+        return tr(steps.count == 1 ? "{0} set" : "{0} sets", steps.count)
+    }
+
     // MARK: Pages
 
     @ViewBuilder private var workout: some View {
@@ -120,6 +125,11 @@ struct SettingsView: View {
         if Modules.isOn(model.root, "plates") {
             Section("Warm-ups") {
                 picker("Automatic warm-ups", "warmupAuto", [("off", "Off"), ("compounds", "Compound lifts"), ("all", "All lifts")], fallback: "off")
+                if let mode = model.root["warmupAuto"]?.stringValue, mode != "off" {
+                    NavigationLink { WarmupRampEditor() } label: {
+                        LabeledContent("Warm-up ramp", value: warmupRampSummary)
+                    }
+                }
             }
         }
         Section {
@@ -148,7 +158,7 @@ struct SettingsView: View {
             picker("Exercise animations", "gifSize", [("full", "Full"), ("mini", "Small"), ("off", "Off")], fallback: "full")
         }
         Section("Fine-tuning") {
-            picker("Default progression", "progDefault", [("linear", "Linear"), ("double", "Double"), ("greyskull", "Greyskull LP"), ("off", "Off")], fallback: "linear")
+            picker("Default progression", "progDefault", [("linear", "Linear"), ("double", "Double"), ("triple", "Triple"), ("greyskull", "Greyskull LP"), ("off", "Off")], fallback: "linear")
             ProfileToggle(title: "Keep timing after target", key: "timedSetOvertime",
                           subtitle: "Timed sets continue up to 15 extra minutes. Tap Done to log the actual duration.")
         }

@@ -367,9 +367,7 @@ extension HexSyncEngine {
         let from = unit(s)
         if from == to { return s }
         let pin = { (id: JSONValue?) -> String? in
-            let v = s["exUnit"]?.object?[template(id)]
-            let u = v?.object != nil ? v?.object?["unit"] : v
-            return u == .string("kg") || u == .string("lb") ? u?.stringValue : nil
+            Session.pinnedExerciseUnit(s, template(id))
         }
         let convert = { (id: JSONValue?) -> Convert in
             if let p = pin(id) { return { exact($0, to: to, places: p == to ? 3 : 4) } }

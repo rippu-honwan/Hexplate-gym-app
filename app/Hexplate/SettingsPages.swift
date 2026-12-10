@@ -555,6 +555,114 @@ struct WatchSettingsPage: View {
     }
 }
 
+/// Settings → Workout → Warm-up ramp: custom compound warm-up ladder (empty bar or % of work weight).
+struct WarmupRampEditor: View {
+    @Environment(AppModel.self) private var model
+    @State private var steps: [Session.WarmupStep] = []
+    @State private var isCustom = false
+    @State private var loaded = false
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(steps.indices, id: \.self) { i in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(tr("Warm-up {0}", i + 1))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.Ink.primary)
+                            Spacer()
+                            Toggle("Empty bar", isOn: Binding(
+                                get: { steps[i].bar },
+                                set: { on in
+                                    steps[i].bar = on
+                                    if !on && !Session.warmupPctRange.contains(steps[i].pct) {
+                                        steps[i].pct = 50
+                                    }
+                                    save()
+                                }
+                            ))
+                            .labelsHidden()
+                            Text("Empty bar")
+                                .font(.caption)
+                                .foregroundStyle(Theme.Ink.secondary)
+                        }
+                        if !steps[i].bar {
+                            Stepper(
+                                value: Binding(
+                                    get: { steps[i].pct },
+                                    set: { steps[i].pct = $0; save() }
+                                ),
+                                in: Session.warmupPctRange,
+                                step: 5
+                            ) {
+                                LabeledContent("Load", value: "\(steps[i].pct)%")
+                                    .monospacedDigit()
+                            }
+                        }
+                        Stepper(
+                            value: Binding(
+                                get: { steps[i].reps },
+                                set: { steps[i].reps = $0; save() }
+                            ),
+                            in: Session.warmupRepsRange
+                        ) {
+                            LabeledContent("Reps", value: "\(steps[i].reps)")
+                                .monospacedDigit()
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .onDelete { offsets in
+                    guard steps.count > Session.warmupRampMinSteps else { return }
+                    steps.remove(atOffsets: offsets)
+                    save()
+                }
+                if steps.count < Session.warmupRampMaxSteps {
+                    Button("Add warm-up step", systemImage: "plus") {
+                        let nextPct = min(Session.warmupPctRange.upperBound, max(Session.warmupPctRange.lowerBound, (steps.last.map { $0.bar ? 50 : $0.pct + 15 } ?? 50)))
+                        steps.append(Session.WarmupStep(bar: false, pct: nextPct, reps: max(1, (steps.last?.reps ?? 5) - 2)))
+                        save()
+                    }
+                }
+            } header: {
+                Text("Warm-up steps")
+            } footer: {
+                Text("Applies to compound lifts at 30 kg (66 lb) or above. Empty-bar steps are skipped on dumbbells and machines; lighter and isolation lifts stay adaptive.")
+            }
+
+            if isCustom {
+                Section {
+                    Button("Reset to default", systemImage: "arrow.counterclockwise") {
+                        model.change { Session.setWarmupRamp(&$0, nil) }
+                        steps = Session.defaultWarmupRamp
+                        isCustom = false
+                    }
+                }
+            }
+        }
+        .navigationTitle("Warm-up ramp")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            if let custom = Session.warmupRamp(model.root) {
+                steps = custom
+                isCustom = true
+            } else {
+                steps = Session.defaultWarmupRamp
+                isCustom = false
+            }
+        }
+    }
+
+    private func save() {
+        isCustom = true
+        let updated = steps
+        model.change { Session.setWarmupRamp(&$0, updated) }
+    }
+}
+
 /// Settings → Reminders → Send test notification: one in five seconds, the app closed or not.
 func sendTestNotification() {
     Task {

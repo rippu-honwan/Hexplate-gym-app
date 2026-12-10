@@ -18,6 +18,8 @@ public enum WidgetData {
         public let next: Int?
         /// The weeks (their first day) a freeze covered in the running streak.
         public var frozen: [String] = []
+        /// The weeks (their first day) protected as planned rest/sick weeks in the running streak.
+        public var protected: [String] = []
         /// Trained weeks still needed for the next freeze, 0 with the bank full.
         public var toNextFreeze = WidgetData.freezeEvery
         public var weekKey = ""
@@ -25,7 +27,53 @@ public enum WidgetData {
         public var badges: [Int] { WidgetData.badges.filter { best >= $0 } }
     }
 
+    /// Normalized set of protected week keys (`restWeeks` keys mapped through `Schedule.weekKey`
+    /// so changing `weekStart` Mon <-> Sun never orphans a marked rest week).
+    public static func protectedWeeks(_ s: Object, weekStart ws: Int) -> Set<String> {
+        guard let map = s["restWeeks"]?.object else { return [] }
+        var out = Set<String>()
+        for (rawKey, val) in map {
+            let reason = (val.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !reason.isEmpty, Programmes.isISO(.string(rawKey)),
+                  let wk = Schedule.weekKey(rawKey, weekStart: ws) else { continue }
+            out.insert(wk)
+        }
+        return out
+    }
+
+    /// Returns the stored protection reason (`"recovery"`, `"sick"`, etc.) for the week containing
+    /// `isoDate`, normalized to the profile's `weekStart`.
+    public static func restWeekReason(_ s: Object, for isoDate: String) -> String? {
+        let ws = Schedule.weekStart(s)
+        guard let target = Schedule.weekKey(isoDate, weekStart: ws),
+              let map = s["restWeeks"]?.object else { return nil }
+        for (rawKey, val) in map {
+            let reason = (val.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !reason.isEmpty, Programmes.isISO(.string(rawKey)),
+                  Schedule.weekKey(rawKey, weekStart: ws) == target else { continue }
+            return reason
+        }
+        return nil
+    }
+
+    /// Marks or clears a rest/sick protection entry for the week containing `isoDate`. Removes any
+    /// prior keys that normalize to the same week before writing the canonical `weekKey`.
+    public static func setRestWeek(_ s: inout Object, for isoDate: String, reason: String?) {
+        let ws = Schedule.weekStart(s)
+        guard let target = Schedule.weekKey(isoDate, weekStart: ws) else { return }
+        var map = s["restWeeks"]?.object ?? [:]
+        for k in Array(map.keys) where Programmes.isISO(.string(k)) && Schedule.weekKey(k, weekStart: ws) == target {
+            map[k] = nil
+        }
+        let clean = (reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !clean.isEmpty {
+            map[target] = .string(clean)
+        }
+        s["restWeeks"] = map.isEmpty ? nil : .object(map)
+    }
+
     /// Weeks in a row with a workout; every fourth week earns a freeze (at most two) that covers a missed one.
+    /// Weeks marked in `restWeeks` keep the streak intact without consuming a freeze or incrementing the count.
     public static func streak(_ s: Object, today: String) -> Streak {
         let ws = Schedule.weekStart(s)
         guard let cur = Schedule.weekKey(today, weekStart: ws) else { return Streak(current: 0, best: 0, freezes: 0, thisWeekDone: false, next: badges[0]) }
@@ -35,23 +83,31 @@ public enum WidgetData {
             trained.insert(k)
         }
         guard var wk = trained.min() else { return Streak(current: 0, best: 0, freezes: 0, thisWeekDone: false, next: badges[0], weekKey: cur) }
+        let protectedSet = protectedWeeks(s, weekStart: ws)
         let floor = Day.adding(-7 * 1500, to: cur) ?? wk
         if wk < floor { wk = floor }
         var run = 0, best = 0, freezes = 0, earned = 0
         var frozen: [String] = []
+        var protected: [String] = []
         while wk <= cur {
             if trained.contains(wk) {
                 run += 1; earned += 1
                 if earned % freezeEvery == 0 && freezes < freezeMax { freezes += 1 }
             } else if wk != cur {
-                if freezes > 0 { freezes -= 1; frozen.append(wk) } else { run = 0; earned = 0; freezes = 0; frozen = [] }
+                if protectedSet.contains(wk) {
+                    if run > 0 { protected.append(wk) }
+                } else if freezes > 0 {
+                    freezes -= 1; frozen.append(wk)
+                } else {
+                    run = 0; earned = 0; freezes = 0; frozen = []; protected = []
+                }
             }
             best = max(best, run)
             guard let next = Day.adding(7, to: wk) else { break }
             wk = next
         }
         return Streak(current: run, best: best, freezes: freezes, thisWeekDone: trained.contains(cur), next: badges.first { best < $0 },
-                      frozen: frozen, toNextFreeze: freezes >= freezeMax ? 0 : freezeEvery - earned % freezeEvery, weekKey: cur)
+                      frozen: frozen, protected: protected, toNextFreeze: freezes >= freezeMax ? 0 : freezeEvery - earned % freezeEvery, weekKey: cur)
     }
 
     public struct Celebration: Equatable, Sendable {

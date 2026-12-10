@@ -214,9 +214,16 @@ public enum WatchLink {
                 set.merge(f) { $1 }
             }
         }
+        func wasContains(_ entry: JSONValue, _ exId: String) -> Bool {
+            guard !exId.isEmpty, let was = entry.object?["was"] else { return false }
+            if let s = was.stringValue { return s == exId }
+            return (was.arrayValue ?? []).contains { $0.stringValue == exId }
+        }
         func index(_ entries: [JSONValue]) -> Int? {
             if entries.indices.contains(entryIdx), entries[entryIdx].object?["id"]?.stringValue == exId { return entryIdx }
-            return entries.firstIndex { $0.object?["id"]?.stringValue == exId }
+            if let direct = entries.firstIndex(where: { $0.object?["id"]?.stringValue == exId }) { return direct }
+            if entries.indices.contains(entryIdx), wasContains(entries[entryIdx], exId) { return entryIdx }
+            return entries.firstIndex { wasContains($0, exId) }
         }
         func patch(_ w: inout Object, saved: Bool) -> Bool {
             guard var entries = w["entries"]?.arrayValue, let i = index(entries), var e = entries[i].object,
@@ -264,6 +271,17 @@ public enum WatchLink {
         }
     }
 
+    /// Whether entry `i` (or any member of its superset group) still has at least one undone set.
+    /// Used so completing the final set of an exercise or superset does not start a rest timer.
+    public static func hasRemainingSets(in entries: [Object], entryIndex i: Int) -> Bool {
+        guard entries.indices.contains(i) else { return false }
+        let sg = entries[i]["sg"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        let group = sg.map { g in entries.filter { $0["sg"]?.stringValue == g } } ?? [entries[i]]
+        return group.contains { entry in
+            (entry["sets"]?.arrayValue ?? []).contains { !Session.done($0) }
+        }
+    }
+
     /// Applies one watch event to the document; what the app must still do comes back.
     public static func apply(_ ev: Object, to s: inout Object, today: String, now: Double, newId: String, catalog c: ExerciseCatalog) -> Effect {
         let active = s["active"]?.object
@@ -304,8 +322,20 @@ public enum WatchLink {
             let target = ours ? active!["id"]?.stringValue ?? "" : wid ?? ""
             // The row as it was, to tell a new tick from one the watch sends again.
             let entries = active?["entries"]?.arrayValue ?? []
-            let i = entries.indices.contains(ref.entryIdx) && entries[ref.entryIdx].object?["id"]?.stringValue == ref.exId
-                ? ref.entryIdx : entries.firstIndex { $0.object?["id"]?.stringValue == ref.exId }
+            let wasMatches = { (e: JSONValue) -> Bool in
+                guard !ref.exId.isEmpty, let was = e.object?["was"] else { return false }
+                if let s = was.stringValue { return s == ref.exId }
+                return (was.arrayValue ?? []).contains { $0.stringValue == ref.exId }
+            }
+            let i: Int? = if entries.indices.contains(ref.entryIdx) && entries[ref.entryIdx].object?["id"]?.stringValue == ref.exId {
+                ref.entryIdx
+            } else if let direct = entries.firstIndex(where: { $0.object?["id"]?.stringValue == ref.exId }) {
+                direct
+            } else if entries.indices.contains(ref.entryIdx) && wasMatches(entries[ref.entryIdx]) {
+                ref.entryIdx
+            } else {
+                entries.firstIndex(where: wasMatches)
+            }
             let row = i.flatMap { i in entries[i].object?["sets"]?.arrayValue.flatMap { $0.indices.contains(ref.setIdx) ? $0[ref.setIdx] : nil } }
             let wasDone = side.flatMap { row?.object?["sides"]?.object?[$0] }.map(Session.done) ?? Session.done(row)
             let ok = patchSet(&s, wid: target, exId: ref.exId, entryIdx: ref.entryIdx, setIdx: ref.setIdx, side: side, f, ifNewer: ours ? nil : at)

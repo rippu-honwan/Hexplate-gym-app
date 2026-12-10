@@ -284,4 +284,423 @@ public enum RoutineOps {
         let sets = setsMax > positive(cfg["sets"], or: 1) ? "\(n)–\(Format.plain(setsMax))" : n
         return "\(sets) × \(range(Format.plain))" + load + (side ? " · \(range { num($0 / 2) })/side" : "")
     }
+
+    // MARK: Post-workout routine diff & selective apply
+
+    public struct RoutineDiffItem: Identifiable, Equatable, Sendable {
+        public enum Kind: String, Equatable, Sendable {
+            case addedExercise
+            case removedExercise
+            case replacedExercise
+            case setsChanged
+            case repsChanged
+            case reordered
+        }
+
+        public let id: String
+        public let kind: Kind
+        public let exerciseId: String
+        public let oldExerciseId: String?
+        public let slotIndex: Int?
+        public let activeIndex: Int?
+        public let oldSets: Int?
+        public let newSets: Int?
+        public let oldReps: Int?
+        public let newReps: Int?
+
+        public init(
+            id: String,
+            kind: Kind,
+            exerciseId: String,
+            oldExerciseId: String? = nil,
+            slotIndex: Int? = nil,
+            activeIndex: Int? = nil,
+            oldSets: Int? = nil,
+            newSets: Int? = nil,
+            oldReps: Int? = nil,
+            newReps: Int? = nil
+        ) {
+            self.id = id
+            self.kind = kind
+            self.exerciseId = exerciseId
+            self.oldExerciseId = oldExerciseId
+            self.slotIndex = slotIndex
+            self.activeIndex = activeIndex
+            self.oldSets = oldSets
+            self.newSets = newSets
+            self.oldReps = oldReps
+            self.newReps = newReps
+        }
+    }
+
+    public struct RoutineDiff: Equatable, Sendable {
+        public let routineId: String
+        public let routineName: String
+        public let items: [RoutineDiffItem]
+
+        public init(routineId: String, routineName: String, items: [RoutineDiffItem]) {
+            self.routineId = routineId
+            self.routineName = routineName
+            self.items = items
+        }
+    }
+
+    private struct SlotKey: Hashable {
+        let id: String
+        let occurrence: Int
+    }
+
+    private static func entryWasIds(_ entry: Object) -> [String] {
+        if let arr = entry["was"]?.arrayValue { return arr.compactMap(\.stringValue) }
+        if let s = entry["was"]?.stringValue, !s.isEmpty { return [s] }
+        return []
+    }
+
+    private static func logicalWorkSetCount(_ entry: Object, slot: Object, catalog: ExerciseCatalog) -> Int {
+        let workRows = (entry["sets"]?.arrayValue ?? []).filter { !Session.isWarmup($0) }
+        let m = mode(slot, catalog: catalog)
+        if m == "time" && Session.isPerSide(slot) {
+            return max(1, (workRows.count + 1) / 2)
+        }
+        return workRows.count
+    }
+
+    /// Computes structural differences between a live `active` session (before `completedWorkout`
+    /// strips `plan`, `carried`, and skipped/undone rows) and its source routine.
+    /// Returns `nil` for freestyle, clone-driven (`clonedFrom`), multi-routine, or mixed-`rid` sessions.
+    public static func diffActiveRoutine(_ s: Object, active: Object, catalog: ExerciseCatalog) -> RoutineDiff? {
+        if let cf = active["clonedFrom"], cf != .null { return nil }
+        let routineIds: [String]
+        if let arr = active["routineIds"]?.arrayValue {
+            routineIds = arr.compactMap(\.stringValue).filter { !$0.isEmpty }
+        } else if let one = active["routineId"]?.stringValue, !one.isEmpty {
+            routineIds = [one]
+        } else {
+            return nil
+        }
+        guard routineIds.count == 1, let routineId = routineIds.first else { return nil }
+        guard let routine = (s["routines"]?.arrayValue ?? []).compactMap(\.object)
+            .first(where: { $0["id"] == .string(routineId) && !isAIClone($0) }) else { return nil }
+
+        let activeEntries = (active["entries"]?.arrayValue ?? []).compactMap(\.object)
+        guard !activeEntries.isEmpty else { return nil }
+        // Mixed-routine session (another routine added mid-session): suppress diff.
+        if activeEntries.contains(where: { e in
+            if let rid = e["rid"]?.stringValue, !rid.isEmpty, rid != routineId { return true }
+            return false
+        }) {
+            return nil
+        }
+        let hasAnyCompleted = activeEntries.contains { e in
+            (e["sets"]?.arrayValue ?? []).contains { !Session.isWarmup($0) && Session.hasCompletedWork($0) }
+        }
+        guard hasAnyCompleted else { return nil }
+
+        let routineSlots = (routine["ex"]?.arrayValue ?? []).compactMap(\.object)
+
+        // Pair routine slots and active entries by (exerciseId, occurrence).
+        var routineOcc: [String: Int] = [:]
+        var routineKeyToIdx: [SlotKey: Int] = [:]
+        var routineKeys: [SlotKey] = []
+        for (i, slot) in routineSlots.enumerated() {
+            let exId = slot["id"]?.stringValue ?? ""
+            let occ = routineOcc[exId, default: 0]
+            routineOcc[exId] = occ + 1
+            let key = SlotKey(id: exId, occurrence: occ)
+            routineKeyToIdx[key] = i
+            routineKeys.append(key)
+        }
+
+        var activeOcc: [String: Int] = [:]
+        var activeKeys: [SlotKey] = []
+        for entry in activeEntries {
+            let exId = entry["id"]?.stringValue ?? ""
+            let occ = activeOcc[exId, default: 0]
+            activeOcc[exId] = occ + 1
+            activeKeys.append(SlotKey(id: exId, occurrence: occ))
+        }
+
+        var matchedRoutineToActive: [Int: Int] = [:]
+        var matchedActiveToRoutine: [Int: Int] = [:]
+        for (ai, key) in activeKeys.enumerated() {
+            if let ri = routineKeyToIdx[key] {
+                matchedRoutineToActive[ri] = ai
+                matchedActiveToRoutine[ai] = ri
+            }
+        }
+
+        var unmatchedRoutine = routineSlots.indices.filter { matchedRoutineToActive[$0] == nil }
+        var unmatchedActive = activeEntries.indices.filter { matchedActiveToRoutine[$0] == nil }
+
+        // Detect replacements: first via `was` (moved-sets swap), then same-index 1-to-1 swap.
+        var replacements: [(slotIdx: Int, activeIdx: Int)] = []
+        var usedRoutine = Set<Int>()
+        var usedActive = Set<Int>()
+        for ai in unmatchedActive {
+            let was = entryWasIds(activeEntries[ai])
+            guard !was.isEmpty else { continue }
+            if let ri = unmatchedRoutine.first(where: { !usedRoutine.contains($0) && was.contains(routineSlots[$0]["id"]?.stringValue ?? "") }) {
+                replacements.append((ri, ai))
+                usedRoutine.insert(ri)
+                usedActive.insert(ai)
+            }
+        }
+        for ri in unmatchedRoutine where !usedRoutine.contains(ri) {
+            if unmatchedActive.contains(ri), !usedActive.contains(ri) {
+                replacements.append((ri, ri))
+                usedRoutine.insert(ri)
+                usedActive.insert(ri)
+            }
+        }
+        unmatchedRoutine.removeAll { usedRoutine.contains($0) }
+        unmatchedActive.removeAll { usedActive.contains($0) }
+
+        var items: [RoutineDiffItem] = []
+
+        // 1. Replaced exercises
+        for pair in replacements.sorted(by: { $0.slotIdx < $1.slotIdx }) {
+            let oldId = routineSlots[pair.slotIdx]["id"]?.stringValue ?? ""
+            let newId = activeEntries[pair.activeIdx]["id"]?.stringValue ?? ""
+            guard !newId.isEmpty, oldId != newId else { continue }
+            items.append(RoutineDiffItem(
+                id: "replace:\(pair.slotIdx):\(oldId)->\(newId)",
+                kind: .replacedExercise,
+                exerciseId: newId,
+                oldExerciseId: oldId,
+                slotIndex: pair.slotIdx,
+                activeIndex: pair.activeIdx
+            ))
+        }
+
+        // 2. Removed exercises (genuinely deleted from active, not merely skipped)
+        for ri in unmatchedRoutine {
+            let exId = routineSlots[ri]["id"]?.stringValue ?? ""
+            guard !exId.isEmpty else { continue }
+            items.append(RoutineDiffItem(
+                id: "remove:\(ri):\(exId)",
+                kind: .removedExercise,
+                exerciseId: exId,
+                slotIndex: ri
+            ))
+        }
+
+        // 3. Added exercises (only those with at least one completed working set)
+        for ai in unmatchedActive {
+            let entry = activeEntries[ai]
+            let exId = entry["id"]?.stringValue ?? ""
+            guard !exId.isEmpty else { continue }
+            let workDone = (entry["sets"]?.arrayValue ?? []).filter { !Session.isWarmup($0) && Session.hasCompletedWork($0) }
+            guard !workDone.isEmpty else { continue }
+            let newSets = logicalWorkSetCount(entry, slot: entry["target"]?.object ?? ["id": .string(exId)], catalog: catalog)
+            items.append(RoutineDiffItem(
+                id: "add:\(ai):\(exId)",
+                kind: .addedExercise,
+                exerciseId: exId,
+                activeIndex: ai,
+                newSets: max(1, newSets)
+            ))
+        }
+
+        // 4. Sets & reps changes on matched slots (ignoring programme-driven slots and weight-only changes)
+        for ri in routineSlots.indices {
+            guard let ai = matchedRoutineToActive[ri] else { continue }
+            let slot = routineSlots[ri]
+            let entry = activeEntries[ai]
+            let exId = slot["id"]?.stringValue ?? ""
+            let planKind = entry["plan"]?.object?["kind"]?.stringValue
+            if planKind == "programme" { continue }
+
+            let routineSets = max(1, Int(positive(slot["sets"], or: 1)))
+            let prescribedSets = max(1, Int(positive(entry["target"]?.object?["sets"] ?? entry["planned"]?.object?["sets"], or: Double(routineSets))))
+            let actualRows = logicalWorkSetCount(entry, slot: slot, catalog: catalog)
+            if actualRows > 0 && actualRows != prescribedSets && actualRows != routineSets {
+                items.append(RoutineDiffItem(
+                    id: "sets:\(ri):\(exId)",
+                    kind: .setsChanged,
+                    exerciseId: exId,
+                    slotIndex: ri,
+                    activeIndex: ai,
+                    oldSets: routineSets,
+                    newSets: actualRows
+                ))
+            }
+
+            if mode(slot, catalog: catalog) == "reps", entry["carried"] != .bool(true) {
+                let policy = entry["plan"]?.object?["policy"]?.stringValue
+                if policy != "double" && policy != "triple" {
+                    let workRows = (entry["sets"]?.arrayValue ?? []).filter { !Session.isWarmup($0) && Session.hasCompletedWork($0) }
+                    let doneReps = workRows.compactMap { row -> Int? in
+                        let r = Int((row.object?["r"]?.num ?? 0).rounded())
+                        return r > 0 ? r : nil
+                    }
+                    if !doneReps.isEmpty, Set(doneReps).count == 1, let newReps = doneReps.first {
+                        let routineReps = Int(slot["reps"]?.num ?? 0)
+                        let targetReps = Int(entry["target"]?.object?["reps"]?.num ?? 0)
+                        // Never propose lowering a routine's target reps on missed-rep / tired days;
+                        // only offer when completed reps cleanly exceed both routine and prescribed targets.
+                        if routineReps > 0 && newReps > routineReps && newReps > targetReps {
+                            items.append(RoutineDiffItem(
+                                id: "reps:\(ri):\(exId)",
+                                kind: .repsChanged,
+                                exerciseId: exId,
+                                slotIndex: ri,
+                                activeIndex: ai,
+                                oldReps: routineReps,
+                                newReps: newReps
+                            ))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Order change across surviving matched slots
+        let matchedOrder: [Int] = activeEntries.indices.compactMap { ai in
+            if let ri = matchedActiveToRoutine[ai] { return ri }
+            if let rep = replacements.first(where: { $0.activeIdx == ai }) { return rep.slotIdx }
+            return nil
+        }
+        if matchedOrder.count >= 2, zip(matchedOrder, matchedOrder.dropFirst()).contains(where: { $0 > $1 }) {
+            items.append(RoutineDiffItem(
+                id: "reorder:\(routineId)",
+                kind: .reordered,
+                exerciseId: ""
+            ))
+        }
+
+        guard !items.isEmpty else { return nil }
+        return RoutineDiff(
+            routineId: routineId,
+            routineName: routine["name"]?.stringValue ?? "",
+            items: items
+        )
+    }
+
+    /// Applies only the selected `RoutineDiffItem`s from `active` onto the target routine in `s`,
+    /// preserving untouched slot fields (`note`, `prog`, `repsMin`, `setsMax`, `restSec`, `sg`, etc.).
+    public static func applyActiveDiff(
+        _ s: inout Object,
+        diff: RoutineDiff,
+        active: Object,
+        selectedIds: Set<String>,
+        catalog: ExerciseCatalog
+    ) {
+        let chosen = diff.items.filter { selectedIds.contains($0.id) }
+        guard !chosen.isEmpty,
+              var routines = s["routines"]?.arrayValue,
+              let rIdx = routines.firstIndex(where: { $0.object?["id"] == .string(diff.routineId) }),
+              var routine = routines[rIdx].object else { return }
+
+        let activeEntries = (active["entries"]?.arrayValue ?? []).compactMap(\.object)
+        var tracked: [(origIdx: Int?, activeIdx: Int?, slot: Object)] = (routine["ex"]?.arrayValue ?? [])
+            .compactMap(\.object)
+            .enumerated()
+            .map { (origIdx: $0.offset, activeIdx: nil, slot: $0.element) }
+
+        // Map matched active indices for optional reorder.
+        var routineOcc: [String: Int] = [:]
+        var keyToTracked: [SlotKey: Int] = [:]
+        for (i, item) in tracked.enumerated() {
+            let exId = item.slot["id"]?.stringValue ?? ""
+            let occ = routineOcc[exId, default: 0]
+            routineOcc[exId] = occ + 1
+            keyToTracked[SlotKey(id: exId, occurrence: occ)] = i
+        }
+        var activeOcc: [String: Int] = [:]
+        for (ai, entry) in activeEntries.enumerated() {
+            let exId = entry["id"]?.stringValue ?? ""
+            let occ = activeOcc[exId, default: 0]
+            activeOcc[exId] = occ + 1
+            if let ti = keyToTracked[SlotKey(id: exId, occurrence: occ)] {
+                tracked[ti].activeIdx = ai
+            }
+        }
+
+        var removeOrigIndices = Set<Int>()
+        var reorderRequested = false
+
+        for item in chosen {
+            switch item.kind {
+            case .replacedExercise:
+                guard let si = item.slotIndex,
+                      let ti = tracked.firstIndex(where: { $0.origIdx == si }) else { continue }
+                var slot = tracked[ti].slot
+                let oldMode = mode(slot, catalog: catalog)
+                var fresh = pickedConfig(id: item.exerciseId, catalog: catalog)
+                fresh["id"] = .string(item.exerciseId)
+                let newMode = mode(fresh, catalog: catalog)
+                if oldMode == newMode {
+                    slot["id"] = .string(item.exerciseId)
+                    slot["bodyweight"] = fresh["bodyweight"]
+                    slot["side"] = fresh["side"]
+                    slot["weight"] = nil
+                    slot["inc"] = nil
+                    slot["dbLoad"] = nil
+                    slot["stack"] = nil
+                } else {
+                    for keepKey in ["sg", "sgName", "sgRest", "restSec", "prog"] {
+                        if let v = slot[keepKey] { fresh[keepKey] = v }
+                    }
+                    slot = fresh
+                }
+                tracked[ti].slot = slot
+                tracked[ti].activeIdx = item.activeIndex
+
+            case .setsChanged:
+                guard let si = item.slotIndex, let newSets = item.newSets,
+                      let ti = tracked.firstIndex(where: { $0.origIdx == si }) else { continue }
+                tracked[ti].slot["sets"] = .number(Double(newSets))
+                if let maxS = tracked[ti].slot["setsMax"]?.num, maxS > 0, Int(maxS) < newSets {
+                    tracked[ti].slot["setsMax"] = .number(Double(newSets))
+                }
+
+            case .repsChanged:
+                guard let si = item.slotIndex, let newReps = item.newReps,
+                      let ti = tracked.firstIndex(where: { $0.origIdx == si }) else { continue }
+                tracked[ti].slot["reps"] = .number(Double(newReps))
+                if let minR = tracked[ti].slot["repsMin"]?.num, Int(minR) >= newReps {
+                    tracked[ti].slot["repsMin"] = nil
+                }
+
+            case .removedExercise:
+                if let si = item.slotIndex { removeOrigIndices.insert(si) }
+
+            case .addedExercise:
+                var cfg = pickedConfig(id: item.exerciseId, catalog: catalog)
+                cfg["id"] = .string(item.exerciseId)
+                if let newSets = item.newSets { cfg["sets"] = .number(Double(max(1, newSets))) }
+                if let ai = item.activeIndex, activeEntries.indices.contains(ai) {
+                    let entry = activeEntries[ai]
+                    let workDone = (entry["sets"]?.arrayValue ?? []).filter { !Session.isWarmup($0) && Session.hasCompletedWork($0) }
+                    if mode(cfg, catalog: catalog) == "reps", let r = workDone.first?.object?["r"]?.num, r > 0 {
+                        cfg["reps"] = .number(r)
+                    } else if mode(cfg, catalog: catalog) == "time", let sec = workDone.first?.object?["sec"]?.num, sec > 0 {
+                        cfg["sec"] = .number(sec)
+                    }
+                }
+                tracked.append((origIdx: nil, activeIdx: item.activeIndex, slot: cfg))
+
+            case .reordered:
+                reorderRequested = true
+            }
+        }
+
+        tracked.removeAll { item in item.origIdx.map(removeOrigIndices.contains) == true }
+
+        if reorderRequested {
+            // Reorder items that have an active index into active workout order while keeping
+            // non-active items anchored in place.
+            let positions = tracked.indices.filter { tracked[$0].activeIdx != nil }
+            let sortedActive = positions.map { tracked[$0] }.sorted { ($0.activeIdx ?? 0) < ($1.activeIdx ?? 0) }
+            for (pos, element) in zip(positions, sortedActive) {
+                tracked[pos] = element
+            }
+        }
+
+        var ex = tracked.map { JSONValue.object($0.slot) }
+        cleanupSupersets(&ex)
+        routine["ex"] = .array(ex)
+        routines[rIdx] = .object(routine)
+        s["routines"] = .array(routines)
+    }
 }

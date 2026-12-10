@@ -77,7 +77,7 @@ struct RoutineEditorView: View {
                             model.startWorkout(routineIds: [routineId])
                             model.showWorkout = true
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.glassProminent)
                         .foregroundStyle(Theme.ink)
                     }
                 }
@@ -239,6 +239,44 @@ private struct SlotEditor: View {
                     }
                 } footer: {
                     if cfg["restSec"]?.numberValue == nil { Text("Uses your usual rest, \(Format.seconds(defaultRest)).") }
+                }
+
+                if mode == "reps" {
+                    let effectiveProg = cfg["prog"]?.stringValue ?? (model.root["progDefault"]?.stringValue ?? "linear")
+                    let baseSets = max(1, int("sets", 3))
+                    let defaultMax = Session.normalizeSetRange(cfg["sets"], cfg["setsMax"]).max
+                    Section {
+                        Picker("Progression", selection: Binding(
+                            get: { cfg["prog"]?.stringValue ?? "" },
+                            set: { v in
+                                cfg["prog"] = v.isEmpty ? nil : .string(v)
+                                if v == "triple", (cfg["setsMax"]?.numberValue ?? 0) <= Double(baseSets) {
+                                    cfg["setsMax"] = .number(Double(min(10, baseSets + 2)))
+                                }
+                            }
+                        )) {
+                            Text("Default").tag("")
+                            Text("Linear").tag("linear")
+                            Text("Double").tag("double")
+                            Text("Triple").tag("triple")
+                            Text("Greyskull LP").tag("greyskull")
+                            Text("Off").tag("off")
+                        }
+                        if effectiveProg == "triple" {
+                            Stepper(
+                                "Max sets: \(max(baseSets + 1, int("setsMax", defaultMax)))",
+                                value: Binding(
+                                    get: { Double(max(baseSets + 1, int("setsMax", defaultMax))) },
+                                    set: { cfg["setsMax"] = .number($0) }
+                                ),
+                                in: Double(min(10, baseSets + 1))...10
+                            )
+                        }
+                    } footer: {
+                        if effectiveProg == "triple" {
+                            Text("Build reps to the top of the range, add sets up to max sets, then increase weight.")
+                        }
+                    }
                 }
 
                 Section("Note") {

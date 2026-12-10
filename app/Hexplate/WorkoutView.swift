@@ -349,7 +349,7 @@ struct WorkoutView: View {
     /// Discard was chosen in the first question; the second opens once that one has closed.
     @State private var wantsDiscard = false
     @State private var picking = false
-    @State private var summary: AppModel.Object?
+    @State private var summary: Summary?
     @State private var noteFor: Int?
     @State private var setNoteFor: EntryAction?
     @State private var editingSessionNote = false
@@ -447,8 +447,7 @@ struct WorkoutView: View {
                             if let message = model.saveWorkoutEdit() { editError = message } else { dismiss() }
                         } else { confirmFinish = true }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.glassProminent)
                     .foregroundStyle(Theme.ink)
                 }
             }
@@ -465,7 +464,13 @@ struct WorkoutView: View {
             .alert("Save this workout?", isPresented: $confirmFinish) {
                 Button("Save workout") {
                     timer.stop()
-                    summary = model.finishWorkout()
+                    let activeSnapshot = model.active
+                    let routineDiff = activeSnapshot.flatMap {
+                        RoutineOps.diffActiveRoutine(model.root, active: $0, catalog: model.catalog)
+                    }
+                    if let saved = model.finishWorkout() {
+                        summary = Summary(saved, diff: routineDiff, active: activeSnapshot)
+                    }
                 }
                 Button("Discard workout", role: .destructive) {
                     // The second question opens once this one has closed.
@@ -518,15 +523,30 @@ struct WorkoutView: View {
                 Text(entry(i).map(ActiveEdit.hasLoggedSet) == true ? "The sets you logged for this exercise in this session will be lost." : "This removes the exercise from your current session.")
             }
             .confirmationDialog("Swap exercise?", isPresented: Binding(get: { pendingSwap != nil }, set: { if !$0 { pendingSwap = nil } }), titleVisibility: .visible) {
-                if let p = pendingSwap, entry(p.index)?["sg"]?.stringValue.map({ !$0.isEmpty }) == true {
-                    Button("Keep in the superset") { commitSwap(keepGroup: true) }
-                    Button("Put after the superset") { commitSwap(keepGroup: false) }
-                } else {
-                    Button("Continue") { commitSwap(keepGroup: false) }
+                if let p = pendingSwap {
+                    let current = entry(p.index)
+                    let inSuperset = current?["sg"]?.stringValue.map { !$0.isEmpty } ?? false
+                    let compat = current.map {
+                        ActiveEdit.moveSwapCompatibility(current: $0, replacement: p.entry, state: model.root, catalog: model.catalog)
+                    } ?? .incompatibleMode
+                    if compat == .compatible {
+                        Button("Move logged sets to new exercise") { commitSwap(keepGroup: false, moveLoggedSets: true) }
+                    }
+                    if inSuperset {
+                        Button("Keep in the superset") { commitSwap(keepGroup: true) }
+                        Button("Put after the superset") { commitSwap(keepGroup: false) }
+                    } else {
+                        Button("Keep logged sets & add after") { commitSwap(keepGroup: false) }
+                    }
                 }
                 Button("Cancel", role: .cancel) { pendingSwap = nil }
             } message: {
-                Text("Logged sets stay with the original exercise. The replacement will be inserted afterward.")
+                if let p = pendingSwap, let current = entry(p.index),
+                   ActiveEdit.moveSwapCompatibility(current: current, replacement: p.entry, state: model.root, catalog: model.catalog) == .compatible {
+                    Text("You can move already logged sets to the new exercise, or keep them on the original and add the replacement after.")
+                } else {
+                    Text("Logged sets stay with the original exercise because the load type differs. The replacement will be inserted afterward.")
+                }
             }
             .sheet(item: $swapFor) { action in
                 if case .swap(let i) = action { ExercisePicker(title: "Swap exercise") { swap(i, to: $0) } }
@@ -539,7 +559,7 @@ struct WorkoutView: View {
                     }
                 }
             }
-            .sheet(item: Binding(get: { summary.map(Summary.init) }, set: { if $0 == nil { summary = nil; dismiss() } })) { FinishSummary(summary: $0) }
+            .sheet(item: Binding(get: { summary }, set: { if $0 == nil { summary = nil; dismiss() } })) { FinishSummary(summary: $0) }
             // A removed exercise takes its card with it.
             .onChange(of: model.activeEntries.count) { _, n in path.removeAll { $0 >= n } }
     }
@@ -626,11 +646,11 @@ struct WorkoutView: View {
         }
     }
 
-    private func commitSwap(keepGroup: Bool) {
+    private func commitSwap(keepGroup: Bool, moveLoggedSets: Bool = false) {
         guard let p = pendingSwap else { return }
         pendingSwap = nil
         timer.stop()
-        model.changeActive { ActiveEdit.swap(&$0, p.index, with: p.entry, keepGroup: keepGroup) }
+        model.changeActive { ActiveEdit.swap(&$0, p.index, with: p.entry, keepGroup: keepGroup, moveLoggedSets: moveLoggedSets) }
     }
 
 }
@@ -672,7 +692,9 @@ struct EntrySection: View {
     private var mode: String { RoutineOps.mode(target.merging(["id": .string(id)]) { a, _ in a }, catalog: model.catalog) }
     private var sets: [JSONValue] { entry["sets"]?.arrayValue ?? [] }
     private var gifSize: String { model.root["gifSize"]?.stringValue ?? "full" }
-    private var step: Double { Session.increment(target, unit: model.settings.unit, catalog: model.catalog) }
+    private var storedUnit: String { model.settings.unit }
+    private var displayUnit: String { mode == "reps" ? Session.exerciseUnit(model.root, id) : storedUnit }
+    private var step: Double { Session.increment(target, unit: displayUnit, catalog: model.catalog, storedUnit: storedUnit) }
 
     @State private var expanded = false
 
@@ -755,7 +777,8 @@ struct EntrySection: View {
             if let why = advice { Label(why.text, systemImage: why.symbol).font(.subheadline).foregroundStyle(Theme.Ink.secondary) }
             if tabular && !sets.isEmpty { heading }
             ForEach(Array(sets.enumerated()), id: \.offset) { i, row in
-                SetRow(entry: index, index: i, number: number(of: i), row: row, mode: mode, step: step, rows: sets,
+                SetRow(entry: index, index: i, number: number(of: i), row: row, mode: mode, step: step,
+                       storedUnit: storedUnit, displayUnit: displayUnit, rows: sets,
                        tabular: tabular, showsPrevious: !model.isPastSession, previous: previous.indices.contains(i) ? previous[i] : nil,
                        trend: trends.indices.contains(i) ? trends[i] : nil, onAction: onAction, onDone: { completed(set: i) })
                     .swipeActions(edge: .trailing) { deleteButton(i) }
@@ -771,7 +794,8 @@ struct EntrySection: View {
                 if !typeSize.isAccessibilitySize { Spacer() }
                 if mode != "cardio" {
                     Button {
-                        model.changeSets(index) { $0 = Session.addingWarmup($0, step: step) }
+                        let floor = Session.barFloor(model.root, id, model.catalog, inUnit: displayUnit)
+                        model.changeSets(index) { $0 = Session.addingWarmup($0, step: step, floor: floor, storedUnit: storedUnit, displayUnit: displayUnit) }
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "flame.fill")
@@ -808,26 +832,45 @@ struct EntrySection: View {
 
     private var name: String { model.catalog[id]?.displayName ?? id }
 
-    /// The set table's column names; each field names itself to VoiceOver.
+    /// The set table's column names; the weight header toggles per-exercise kg/lb in place.
     private var heading: some View {
         SetColumns(showsPrevious: !model.isPastSession, showsEffort: effortKind != nil) {
-            Text("Set")
+            Text("Set").accessibilityHidden(true)
         } previous: {
-            Text("Previous")
+            Text("Previous").accessibilityHidden(true)
         } load: {
-            Text(mode == "reps" ? "Weight" : "Time")
+            if mode == "reps" {
+                Button {
+                    let toggled = displayUnit == "lb" ? "kg" : "lb"
+                    let now = model.now
+                    model.change { Session.setExerciseUnit(&$0, id, unit: toggled, now: now) }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("Weight")
+                        Text(verbatim: displayUnit)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Theme.Surface.inset, in: Capsule())
+                    }
+                    .foregroundStyle(Theme.Ink.primary)
+                }
+                .buttonStyle(.plain)
+                .sensoryFeedback(.selection, trigger: displayUnit)
+                .accessibilityLabel(tr("Weight unit: {0}. Tap to switch.", displayUnit))
+            } else {
+                Text("Time").accessibilityHidden(true)
+            }
         } reps: {
-            if mode != "time" { Text(mode == "cardio" ? "Speed" : "Reps") }
+            if mode != "time" { Text(mode == "cardio" ? "Speed" : "Reps").accessibilityHidden(true) }
         } effort: {
-            Text(verbatim: effortKind?.uppercased() ?? "")
+            Text(verbatim: effortKind?.uppercased() ?? "").accessibilityHidden(true)
         } check: {
             EmptyView()
         }
         .font(.caption2.weight(.semibold))
         .foregroundStyle(Theme.Ink.secondary)
         .lineLimit(1)
-        .minimumScaleFactor(0.7)
-        .accessibilityHidden(true)
+        .minimumScaleFactor(0.65)
     }
 
     /// A deload or rehab routine keeps its exercises out of progression itself.
@@ -844,7 +887,9 @@ struct EntrySection: View {
 
     @ViewBuilder private func setButtons(_ i: Int, _ row: JSONValue) -> some View {
         if mode == "reps" && !Session.isWarmup(row) {
-            Button("Drop set", systemImage: "arrow.down.right") { model.changeSets(index) { $0[i] = Session.addingDrop($0[i], step: step) } }
+            Button("Drop set", systemImage: "arrow.down.right") {
+                model.changeSets(index) { $0[i] = Session.addingDrop($0[i], step: step, storedUnit: storedUnit, displayUnit: displayUnit) }
+            }
             Button("Rest-pause", systemImage: "pause") {
                 let rest = model.root["restPauseSec"]?.numberValue ?? 15
                 model.changeSets(index) { $0[i] = Session.addingCluster($0[i], restSec: rest) }
@@ -876,10 +921,11 @@ struct EntrySection: View {
     private func lastLine(_ previous: [JSONValue?]) -> String? {
         let rows = Session.lastRows(model.root, id, routineId: entry["rid"]?.stringValue)
         guard !rows.isEmpty else { return nil }
-        let best = Session.bestWeightFor(model.root, id, catalog: model.catalog)
-        let bestText = best > 0 && mode == "reps" ? "\(Format.number(best)) \(model.settings.unit)" : nil
+        let bestRaw = Session.bestWeightFor(model.root, id, catalog: model.catalog)
+        let bestShown = Session.weightToDisplay(bestRaw, storedUnit: storedUnit, displayUnit: displayUnit)
+        let bestText = bestShown > 0 && mode == "reps" ? "\(Format.number(bestShown)) \(displayUnit)" : nil
         if previous.compactMap({ $0 }).count >= rows.count { return bestText.map { tr("Best before {0}", $0) } }
-        let parts = rows.map { SetRow.describe($0.object ?? [:], mode: mode) }
+        let parts = rows.map { SetRow.describe($0.object ?? [:], mode: mode, storedUnit: storedUnit, displayUnit: displayUnit) }
         return String(localized: "Last") + " " + parts.joined(separator: ", ") + (bestText.map { " · " + String(localized: "best") + " " + $0 } ?? "")
     }
 
@@ -929,6 +975,20 @@ struct EntryMenu: View {
                     ForEach([30.0, 45, 60, 90, 120, 150, 180, 240, 300], id: \.self) { Text(Format.seconds($0)).tag($0) }
                 } label: { Label("Rest timer", systemImage: "timer") }
                 .pickerStyle(.menu)
+                if RoutineOps.mode(target.merging(["id": .string(id)]) { a, _ in a }, catalog: model.catalog) == "reps" {
+                    Picker(selection: Binding(
+                        get: { Session.pinnedExerciseUnit(model.root, id) ?? "" },
+                        set: { v in
+                            let now = model.now
+                            model.change { Session.setExerciseUnit(&$0, id, unit: v.isEmpty ? nil : v, now: now) }
+                        }
+                    )) {
+                        Text("Default (\(model.settings.unit))").tag("")
+                        Text(verbatim: "kg").tag("kg")
+                        Text(verbatim: "lb").tag("lb")
+                    } label: { Label("Weight unit", systemImage: "scalemass") }
+                    .pickerStyle(.menu)
+                }
             }
             Section("Order and supersets") {
                 if unit.count == 1 {
@@ -1006,6 +1066,8 @@ private struct SetRow: View {
     let row: JSONValue
     let mode: String
     let step: Double
+    let storedUnit: String
+    let displayUnit: String
     let rows: [JSONValue]
     let tabular: Bool
     let showsPrevious: Bool
@@ -1019,17 +1081,23 @@ private struct SetRow: View {
     private var showsEffort: Bool { mode == "reps" && model.effortKind != nil }
 
     /// A logged row in a few characters: "60 × 8", "45s", "20 min".
-    static func describe(_ o: AppModel.Object, mode: String) -> String {
+    static func describe(_ o: AppModel.Object, mode: String, storedUnit: String = "kg", displayUnit: String? = nil) -> String {
         if mode == "time" { return "\(Int(o["sec"]?.numberValue ?? 0))s" }
         if mode == "cardio" { return "\(Format.number(o["min"]?.numberValue ?? 0)) min" }
-        let w = o["w"]?.numberValue ?? 0
+        let raw = o["w"]?.numberValue ?? 0
+        let w = Session.weightToDisplay(raw, storedUnit: storedUnit, displayUnit: displayUnit ?? storedUnit)
         return w > 0 ? "\(Format.number(w)) × \(Int(o["r"]?.numberValue ?? 0))" : "\(Int(o["r"]?.numberValue ?? 0))"
     }
 
     private func previousText(_ side: String?) -> String? {
         guard var o = previous?.object else { return nil }
         if let side, let one = o["sides"]?.object?[side]?.object { o = one }
-        return Self.describe(o, mode: mode)
+        return Self.describe(o, mode: mode, storedUnit: storedUnit, displayUnit: displayUnit)
+    }
+
+    private func displayWeight(_ v: JSONValue?) -> JSONValue? {
+        guard let n = v?.numberValue else { return v }
+        return .number(Session.weightToDisplay(n, storedUnit: storedUnit, displayUnit: displayUnit))
     }
 
     var body: some View {
@@ -1045,7 +1113,10 @@ private struct SetRow: View {
         }
         ForEach(Array((o["drops"]?.arrayValue ?? []).enumerated()), id: \.offset) { k, drop in
             extraRow(StatusPill(text: "Drop", systemImage: "arrow.down.right")) {
-                field(drop.object?["w"], unit: model.settings.unit) { v in edit { $0.edited("drops", k, "w", v) } }
+                field(displayWeight(drop.object?["w"]), unit: displayUnit) { v in
+                    let stored = Session.weightToStored(v, displayUnit: displayUnit, storedUnit: storedUnit)
+                    edit { $0.edited("drops", k, "w", stored) }
+                }
             } reps: {
                 field(drop.object?["r"], unit: String(localized: "reps")) { v in edit { $0.edited("drops", k, "r", v) } }
             }
@@ -1168,7 +1239,10 @@ private struct SetRow: View {
         switch mode {
         case "time": field(fields["sec"], unit: "s") { v in set("sec", v, side) }
         case "cardio": field(fields["min"], unit: "min") { v in set("min", v, side) }
-        default: field(fields["w"], unit: model.settings.unit) { v in set("w", v, side) }
+        default:
+            field(displayWeight(fields["w"]), unit: displayUnit) { v in
+                set("w", Session.weightToStored(v, displayUnit: displayUnit, storedUnit: storedUnit), side)
+            }
         }
     }
 
@@ -1227,7 +1301,9 @@ private struct SetRow: View {
                     get: { SetEdit.isFailure(row) }, set: { _ in change { SetEdit.toggleFailure($0, index) } }))
             }
             if !warm && mode == "reps" && o["type"] != .string("restpause") {
-                Button("Drop set", systemImage: "arrow.down.right") { change { var r = $0; r[index] = Session.addingDrop(r[index], step: step); return r } }
+                Button("Drop set", systemImage: "arrow.down.right") {
+                    change { var r = $0; r[index] = Session.addingDrop(r[index], step: step, storedUnit: storedUnit, displayUnit: displayUnit); return r }
+                }
             }
             if !warm && mode == "reps" && o["type"] != .string("dropset") {
                 Button("Rest-pause burst", systemImage: "bolt") {
@@ -1383,6 +1459,9 @@ private struct NumberField: View {
 struct RestBar: View {
     @Environment(AppModel.self) private var model
     @Environment(RestTimer.self) private var timer
+    /// Shared with the watch bar so the two morph into each other.
+    var glassSpace: Namespace.ID? = nil
+    @Namespace private var own
 
     var body: some View {
         if let end = timer.end {
@@ -1414,8 +1493,7 @@ struct RestBar: View {
                             .fontWeight(.semibold)
                     }
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.glass)
                 // Longer translations shrink instead of wrapping inside a button.
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -1424,6 +1502,7 @@ struct RestBar: View {
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
                 .glassEffect(.regular, in: .capsule)
+                .glassEffectID("bottomBar", in: glassSpace ?? own)
                 .padding(.horizontal, 12)
                 .accessibilityElement(children: .contain)
             }
@@ -1437,14 +1516,23 @@ struct RestBar: View {
 
 private struct Summary: Identifiable {
     let workout: AppModel.Object
+    let diff: RoutineOps.RoutineDiff?
+    let active: AppModel.Object?
     var id: String { workout["id"]?.stringValue ?? "" }
-    init(_ w: AppModel.Object) { workout = w }
+    init(_ w: AppModel.Object, diff: RoutineOps.RoutineDiff? = nil, active: AppModel.Object? = nil) {
+        workout = w
+        self.diff = diff
+        self.active = active
+    }
 }
 
 private struct FinishSummary: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let summary: Summary
+    @State private var selectedIds: Set<String> = []
+    @State private var routineApplied = false
+    @State private var initializedDiff = false
 
     var body: some View {
         let w = summary.workout
@@ -1471,12 +1559,77 @@ private struct FinishSummary: View {
                     }
                     .bentoRowSurface()
                 }
+                if let diff = summary.diff, let active = summary.active, !diff.items.isEmpty {
+                    Section {
+                        if routineApplied {
+                            Label("Routine updated", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(Theme.accent)
+                        } else {
+                            ForEach(diff.items) { item in
+                                let checked = selectedIds.contains(item.id)
+                                Button {
+                                    if checked { selectedIds.remove(item.id) } else { selectedIds.insert(item.id) }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                                            .foregroundStyle(checked ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.tertiary))
+                                        Text(diffLabel(item))
+                                            .foregroundStyle(Theme.Ink.primary)
+                                            .multilineTextAlignment(.leading)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            Button {
+                                let picked = selectedIds
+                                model.change { RoutineOps.applyActiveDiff(&$0, diff: diff, active: active, selectedIds: picked, catalog: model.catalog) }
+                                routineApplied = true
+                            } label: {
+                                Text(tr("Update {0}", diff.routineName.isEmpty ? String(localized: "routine") : diff.routineName))
+                                    .fontWeight(.semibold)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .foregroundStyle(Theme.ink)
+                            .disabled(selectedIds.isEmpty)
+                        }
+                    } header: {
+                        Text("Update routine?").editorialHeader()
+                    }
+                    .bentoRowSurface()
+                }
             }
             .bentoListCanvas()
             .navigationTitle("Workout saved")
             .toolbar { Button("Done") { dismiss() }.fontWeight(.semibold) }
+            .onAppear {
+                guard !initializedDiff, let diff = summary.diff else { return }
+                initializedDiff = true
+                selectedIds = Set(diff.items.filter { $0.kind != .repsChanged }.map(\.id))
+            }
         }
-        .presentationDetents([.medium])
+        .presentationDetents(summary.diff == nil ? [.medium] : [.medium, .large])
+    }
+
+    private func exName(_ id: String) -> String { model.catalog[id]?.displayName ?? id }
+
+    private func diffLabel(_ item: RoutineOps.RoutineDiffItem) -> String {
+        switch item.kind {
+        case .addedExercise:
+            return tr("Add {0} ({1} sets)", exName(item.exerciseId), item.newSets ?? 1)
+        case .removedExercise:
+            return tr("Remove {0}", exName(item.exerciseId))
+        case .replacedExercise:
+            return tr("Replace {0} with {1}", exName(item.oldExerciseId ?? ""), exName(item.exerciseId))
+        case .setsChanged:
+            return tr("{0}: {1} → {2} sets", exName(item.exerciseId), item.oldSets ?? 1, item.newSets ?? 1)
+        case .repsChanged:
+            return tr("{0}: {1} → {2} reps", exName(item.exerciseId), item.oldReps ?? 1, item.newReps ?? 1)
+        case .reordered:
+            return String(localized: "Update exercise order")
+        }
     }
 }
 
