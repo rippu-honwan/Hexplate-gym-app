@@ -120,6 +120,8 @@ struct SettingsView: View {
             }
             ProfileToggle(title: "Compare sets with last time", key: "setTrend", fallback: true,
                           subtitle: "A small ↑, = or ↓ on each set you finish, against the same set last time.")
+            ProfileToggle(title: "In-workout load suggestions", key: "autoRegSuggest", fallback: true,
+                          subtitle: "Suggests a small weight adjustment for remaining sets when a set feels much heavier or lighter than planned.")
             ProfileToggle(title: "Collapse completed exercises", key: "collapseCompleted", subtitle: "A finished exercise folds into one line.")
         }
         if Modules.isOn(model.root, "plates") {

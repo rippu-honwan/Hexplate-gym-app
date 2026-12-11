@@ -413,7 +413,9 @@ private struct ExerciseRecordSections: View {
                         Text(Day.date(s.day)?.formatted(.dateTime.weekday(.abbreviated).day().month().locale(Theme.locale)) ?? s.day)
                             .font(.subheadline)
                             .foregroundStyle(Theme.Ink.primary)
-                        Text(verbatim: s.metrics.top.map { "\(Format.number(show($0.w))) \(unit) × \(Int($0.r))" } ?? "–")
+                        let topText = s.metrics.top.map { "\(Format.number(show($0.w))) \(unit) × \(Int($0.r))" } ?? "–"
+                        let velText = s.velocityLoss.map { " · −\(Int(($0 * 100).rounded()))% vel" } ?? ""
+                        Text(verbatim: topText + velText)
                             .font(.caption)
                             .foregroundStyle(Theme.Ink.secondary)
                             .monospacedDigit()

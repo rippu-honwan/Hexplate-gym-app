@@ -27,6 +27,15 @@ public enum ExerciseRecords {
         public let day: String
         public let workoutId: String
         public let metrics: Metrics
+        /// Mean relative wrist velocity loss (0...1) across completed work sets with Watch `vel`.
+        public let velocityLoss: Double?
+
+        public init(day: String, workoutId: String, metrics: Metrics, velocityLoss: Double? = nil) {
+            self.day = day
+            self.workoutId = workoutId
+            self.metrics = metrics
+            self.velocityLoss = velocityLoss
+        }
     }
 
     static func num(_ v: JSONValue?) -> Double { v?.numberValue.flatMap { $0.isFinite ? $0 : nil } ?? 0 }
@@ -64,8 +73,27 @@ public enum ExerciseRecords {
         return workouts.compactMap { d, _, w in
             let entries = (w["entries"]?.arrayValue ?? []).compactMap(\.object).filter { $0["id"]?.stringValue == id }
             let m = metrics(entries, formula: formula)
-            return entries.isEmpty || m.isEmpty ? nil : Session(day: d, workoutId: w["id"]?.stringValue ?? "", metrics: m)
+            guard !entries.isEmpty && !m.isEmpty else { return nil }
+            return Session(day: d, workoutId: w["id"]?.stringValue ?? "", metrics: m, velocityLoss: meanVelocityLoss(entries))
         }
+    }
+
+    /// Mean relative wrist velocity loss across completed non-warmup sets that recorded Watch `vel`.
+    public static func meanVelocityLoss(_ entries: [Object]) -> Double? {
+        var total = 0.0
+        var count = 0
+        for e in entries {
+            for s in e["sets"]?.arrayValue ?? [] where !HexplateCore.Session.isWarmup(s) && HexplateCore.Session.hasCompletedWork(s) {
+                if let v = s.object?["vel"]?.object,
+                   let best = v["best"]?.numberValue, best > 0, best <= 50,
+                   let last = v["last"]?.numberValue, last >= 0, last <= 50,
+                   let loss = v["loss"]?.numberValue, loss >= 0, loss <= 1 {
+                    total += loss
+                    count += 1
+                }
+            }
+        }
+        return count > 0 ? total / Double(count) : nil
     }
 
     /// How hard today's session works each muscle, 0...1 (the hardest is 1): its work sets, done or

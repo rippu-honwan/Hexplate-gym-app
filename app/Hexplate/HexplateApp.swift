@@ -47,6 +47,10 @@ struct HexplateApp: App {
                         WrappedNotify.sync(model)
                         if model.document != nil && UIApplication.shared.isProtectedDataAvailable {
                             MealPhotos.pruneOrphans(keeping: Nutrition.referencedPhotoIds(model.root))
+                            let referencedVideos = FormVideos.referencedIds(in: model.root)
+                            Task.detached(priority: .utility) {
+                                FormVideoStore.sweep(referenced: referencedVideos)
+                            }
                         }
                         HealthService.shared.scheduleForegroundSync(model: model)
                     }

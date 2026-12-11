@@ -34,6 +34,7 @@ struct ModulesPage: View {
         "body": ("Body", "Weigh-ins, measurements, progress photos and your weight goal.", "scalemass"),
         "health": ("Health", "Apple Health, heart rate and recovery tips.", "heart"),
         "motivation": ("Motivation", "Streaks, challenges, badges, recaps and your year in Hexplate.", "flame"),
+        "videos": ("Form videos", "Record silent form clips on any set and replay them with set stats.", "video"),
     ]
 
     var body: some View {

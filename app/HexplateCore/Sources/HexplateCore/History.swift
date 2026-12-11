@@ -69,7 +69,11 @@ public struct History: Sendable {
             SetRow(
                 label: SetLabel.text(exerciseId: e.exerciseId, set: s, target: e.target, catalog: catalog, settings: settings),
                 heartRate: SetLabel.heartRateValues(s).map { SetRow.HeartRate(avg: $0.avg, max: $0.max) },
-                isWarmup: s.isWarmup
+                isWarmup: s.isWarmup,
+                velocityLoss: s.isWarmup ? nil : s.velocity?.loss,
+                video: s.video,
+                rir: s.rir,
+                rpe: s.rpe
             )
         }
     }
@@ -82,6 +86,28 @@ public struct History: Sendable {
         public let label: String
         public let heartRate: HeartRate?
         public let isWarmup: Bool
+        public let velocityLoss: Double?
+        public let video: FormVideoRef?
+        public let rir: Double?
+        public let rpe: Double?
+
+        public init(
+            label: String,
+            heartRate: HeartRate?,
+            isWarmup: Bool,
+            velocityLoss: Double? = nil,
+            video: FormVideoRef? = nil,
+            rir: Double? = nil,
+            rpe: Double? = nil
+        ) {
+            self.label = label
+            self.heartRate = heartRate
+            self.isWarmup = isWarmup
+            self.velocityLoss = velocityLoss
+            self.video = video
+            self.rir = rir
+            self.rpe = rpe
+        }
     }
 
     /// Entries done as a superset stay together: adjacent entries sharing a group.

@@ -284,6 +284,12 @@ extension ActiveEdit {
         a["entries"] = .array(list)
     }
 
+    /// Profile default rest timer in seconds (`restSec`, falling back to 90 s like WorkoutView).
+    public static func defaultRest(_ s: Object) -> Double {
+        guard case .number(let v)? = s["restSec"], v.isFinite, v >= 0 else { return 90 }
+        return v
+    }
+
     /// ownExerciseRest: the exercise's own rest, 0 when switched off, nil for the default.
     public static func exerciseRest(_ target: Object?) -> Double? {
         let v = Session.jsRound(target?["restSec"]?.num ?? 0)
@@ -400,7 +406,7 @@ public enum SetEdit {
         return next
     }
 
-    static let notCopied = ["done", "at", "planSec", "weightOrigin", "type", "drops", "clusters", "media"]
+    static let notCopied = ["done", "at", "planSec", "weightOrigin", "type", "drops", "clusters", "media", "vel", "video"]
     static func bare(_ r: Object) -> Object { r.filter { !notCopied.contains($0.key) } }
 
     /// "One more like this one": an unticked copy right below (copyRowAt).

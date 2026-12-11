@@ -8,6 +8,7 @@ struct HomeView: View {
         case choosingPlan
         case importing
         case swapping
+        case quickAdapt
         case scanMeal
         case logMeal
 
@@ -16,6 +17,7 @@ struct HomeView: View {
             case .choosingPlan: "choosingPlan"
             case .importing: "importing"
             case .swapping: "swapping"
+            case .quickAdapt: "quickAdapt"
             case .scanMeal: "scanMeal"
             case .logMeal: "logMeal"
             }
@@ -241,6 +243,8 @@ struct HomeView: View {
                     ImportView()
                 case .swapping:
                     DaySwapSheet(iso: model.today)
+                case .quickAdapt:
+                    QuickAdaptSheet(initialRoutineIds: todayIds)
                 case .scanMeal:
                     AIMealCaptureSheet(defaultDate: model.today, deferWeighIn: $deferWeighIn)
                 case .logMeal:
@@ -313,8 +317,18 @@ struct HomeView: View {
         let canonicalIds = Set(ids.map { Schedule.canonical(model.root, $0) })
         let done = model.history?.workouts.filter { $0.date == model.today } ?? []
         if ids.isEmpty && done.isEmpty {
-            Label("Rest day", systemImage: "moon.fill")
-                .foregroundStyle(Theme.Ink.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Rest day", systemImage: "moon.fill")
+                    .foregroundStyle(Theme.Ink.secondary)
+                if model.active == nil && !model.routines.isEmpty {
+                    Button { present(.quickAdapt) } label: {
+                        Label("Adapt today", systemImage: "slider.horizontal.3")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
         }
         ForEach(ids, id: \.self) { id in
             if let routine = model.routine(id) {
@@ -383,18 +397,29 @@ struct HomeView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.tint)
             } else if model.active == nil {
-                Button {
-                    model.startWorkout(routineIds: [id])
-                    model.showWorkout = true
-                } label: {
-                    Label("Start", systemImage: "play.fill")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
+                VStack(spacing: 8) {
+                    Button {
+                        model.startWorkout(routineIds: [id])
+                        model.showWorkout = true
+                    } label: {
+                        Label("Start", systemImage: "play.fill")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .foregroundStyle(Theme.ink)
+                    .accessibilityLabel("Start \(routine.name)")
+
+                    Button {
+                        present(.quickAdapt)
+                    } label: {
+                        Label("Adapt today", systemImage: "slider.horizontal.3")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .foregroundStyle(Theme.ink)
-                .accessibilityLabel("Start \(routine.name)")
             }
         }
         .accessibilityElement(children: .contain)

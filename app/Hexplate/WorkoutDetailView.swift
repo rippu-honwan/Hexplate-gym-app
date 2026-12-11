@@ -13,8 +13,15 @@ struct WorkoutDetailView: View {
     @State private var changingDuration = false
     @State private var savingRoutine = false
     @State private var newRoutine: String?
+    @State private var playingVideo: DetailVideoTarget?
     let workout: Workout
     let history: History
+
+    private struct DetailVideoTarget: Identifiable {
+        let id: String
+        let ref: FormVideoRef
+        let hud: FormVideoHUD
+    }
 
     var body: some View {
         List {
@@ -29,7 +36,26 @@ struct WorkoutDetailView: View {
             ForEach(history.units(of: workout), id: \.self) { unit in
                 Section {
                     ForEach(unit, id: \.self) { index in
-                        EntryRow(entry: workout.entries[index], history: history, inSuperset: unit.count > 1)
+                        EntryRow(
+                            entry: workout.entries[index],
+                            history: history,
+                            inSuperset: unit.count > 1,
+                            videosEnabled: Modules.isOn(model.root, "videos")
+                        ) { row, ref in
+                            let exName = history.name(of: workout.entries[index])
+                            playingVideo = DetailVideoTarget(
+                                id: "\(index)-\(ref.id)",
+                                ref: ref,
+                                hud: FormVideoHUD(
+                                    exerciseName: exName,
+                                    setLabel: row.label,
+                                    rir: row.rir,
+                                    rpe: row.rpe,
+                                    velocityLoss: row.velocityLoss,
+                                    date: workout.date
+                                )
+                            )
+                        }
                     }
                 } header: {
                     if unit.count > 1 {
@@ -109,6 +135,9 @@ struct WorkoutDetailView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("It is removed from your history for good.")
+        }
+        .fullScreenCover(item: $playingVideo) { target in
+            FormVideoPlayerSheet(ref: target.ref, hud: target.hud, onDelete: nil)
         }
     }
 }
@@ -231,6 +260,8 @@ private struct EntryRow: View {
     let entry: WorkoutEntry
     let history: History
     let inSuperset: Bool
+    let videosEnabled: Bool
+    let onPlayVideo: (History.SetRow, FormVideoRef) -> Void
 
     var body: some View {
         let rows = history.rows(of: entry)
@@ -248,7 +279,12 @@ private struct EntryRow: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                SetLine(row: row, number: rows[...index].filter { !$0.isWarmup }.count)
+                SetLine(
+                    row: row,
+                    number: rows[...index].filter { !$0.isWarmup }.count,
+                    videosEnabled: videosEnabled,
+                    onPlayVideo: { ref in onPlayVideo(row, ref) }
+                )
             }
         }
         .padding(.vertical, 4)
@@ -266,6 +302,8 @@ private struct SetLine: View {
     let row: History.SetRow
     /// Its place among the work sets; warm-ups are marked instead of numbered.
     let number: Int
+    let videosEnabled: Bool
+    let onPlayVideo: (FormVideoRef) -> Void
     @ScaledMetric(relativeTo: .caption) private var chip = 22.0
 
     var body: some View {
@@ -282,13 +320,31 @@ private struct SetLine: View {
                 .monospacedDigit()
                 .accessibilityLabel(spokenLabel)
             Spacer(minLength: 8)
+            if let loss = row.velocityLoss {
+                let pct = Int((loss * 100).rounded())
+                Text(verbatim: "−\(pct)%")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(tr("Relative velocity loss {0}%", pct))
+            }
             if let hr = row.heartRate {
                 Label("\(hr.avg)/\(hr.max)", systemImage: "heart.fill")
                     .labelStyle(HeartLabel())
                     .accessibilityLabel("Heart rate, average \(hr.avg), highest \(hr.max)")
             }
+            if videosEnabled, let video = row.video {
+                Button {
+                    onPlayVideo(video)
+                } label: {
+                    Image(systemName: "video.fill")
+                        .font(.caption)
+                        .foregroundStyle(.tint)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Watch form video")
+            }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: videosEnabled && row.video != nil ? .contain : .combine)
     }
 
     /// The label's signs, said as words.

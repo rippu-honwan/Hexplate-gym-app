@@ -160,6 +160,29 @@ public struct WorkoutSet: Decodable, Equatable, Sendable {
             max = c.number(.max)
         }
     }
+    /// Relative wrist velocity summary recorded by Apple Watch (`SetSpeed.summary`).
+    public struct Velocity: Decodable, Equatable, Sendable {
+        public let best: Double
+        public let last: Double
+        public let loss: Double
+        enum CodingKeys: String, CodingKey { case best, last, loss }
+        public init(best: Double, last: Double, loss: Double) {
+            self.best = best
+            self.last = last
+            self.loss = loss
+        }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard let b = c.number(.best), b > 0, b <= 50,
+                  let l = c.number(.last), l >= 0, l <= 50,
+                  let ls = c.number(.loss), ls >= 0, ls <= 1 else {
+                throw DecodingError.dataCorrupted(.init(codingPath: c.codingPath, debugDescription: "Invalid velocity summary"))
+            }
+            best = b
+            last = l
+            loss = ls
+        }
+    }
 
     public let weight: Double?
     /// For a rest-pause set this is the total over all clusters.
@@ -184,6 +207,10 @@ public struct WorkoutSet: Decodable, Equatable, Sendable {
     /// Taken to failure. Never true for a warm-up.
     public let failure: Bool
     public let heartRate: HeartRate?
+    /// Relative wrist velocity summary from Apple Watch (`vel`).
+    public let velocity: Velocity?
+    /// Local form-check video reference (`video`).
+    public let video: FormVideoRef?
     /// Milliseconds since 1970.
     public let completedAt: Double?
     let mode: String?
@@ -194,7 +221,7 @@ public struct WorkoutSet: Decodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case w, r, sec, min, speed, incline, done, phase, warmup, type, drops, clusters, sides
-        case rir, rpe, failure, hr, at, mode, unit, seconds, durationSec, reps, actualReps
+        case rir, rpe, failure, hr, vel, video, at, mode, unit, seconds, durationSec, reps, actualReps
     }
 
     public init(from decoder: Decoder) throws {
@@ -222,6 +249,8 @@ public struct WorkoutSet: Decodable, Equatable, Sendable {
         rpe = c.number(.rpe)
         failure = c.bool(.failure) == true && !isWarmup
         heartRate = try? c.decode(HeartRate.self, forKey: .hr)
+        velocity = try? c.decode(Velocity.self, forKey: .vel)
+        video = (try? c.decode(JSONValue.self, forKey: .video)).flatMap(FormVideos.normalize)
         completedAt = c.number(.at)
         mode = c.string(.mode)
         unit = c.string(.unit)

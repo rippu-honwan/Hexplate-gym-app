@@ -606,6 +606,7 @@ public enum RoutineOps {
     /// Returns `nil` for freestyle, clone-driven (`clonedFrom`), multi-routine, or mixed-`rid` sessions.
     public static func diffActiveRoutine(_ s: Object, active: Object, catalog: ExerciseCatalog) -> RoutineDiff? {
         if let cf = active["clonedFrom"], cf != .null { return nil }
+        if let af = active["adaptedFrom"], af != .null { return nil }
         let routineIds: [String]
         if let arr = active["routineIds"]?.arrayValue {
             routineIds = arr.compactMap(\.stringValue).filter { !$0.isEmpty }

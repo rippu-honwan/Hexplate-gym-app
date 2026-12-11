@@ -21,6 +21,16 @@ extension AppModel {
         WatchBridge.shared.openOnWatch(workoutId: sessionId)
     }
 
+    func startAdaptedWorkout(plan: SessionGenerator.AdaptedPlan) {
+        guard active == nil else { return }
+        let bw = history?.weighIns.last?.weight
+        let sessionId = RoutineOps.newId(now: now)
+        let session = SessionGenerator.beginAdapted(root, plan: plan, bodyweight: bw, id: sessionId, now: now, day: today, catalog: catalog)
+        change { $0["active"] = .object(session) }
+        WatchBridge.shared.send()
+        WatchBridge.shared.openOnWatch(workoutId: sessionId)
+    }
+
     /// "Repeat today": a saved workout's exercises as a new freestyle session, each seeded from
     /// what that workout logged. The saved record stays as it is.
     // ponytail: no toast for exercises left out because they were deleted.
@@ -180,7 +190,7 @@ extension AppModel {
     }
 
     /// The profile's rest between sets (Settings → Rest timer).
-    var defaultRest: Double { root["restSec"]?.numberValue ?? 90 }
+    var defaultRest: Double { ActiveEdit.defaultRest(root) }
 
     /// "rir" or "rpe" when sets record how hard they were, else nil.
     var effortKind: String? {
@@ -360,6 +370,8 @@ struct WorkoutView: View {
     @State private var removeFor: Int?
     @State private var swapFor: EntryAction?
     @State private var detailFor: EntryAction?
+    @State private var recordVideoFor: EntryAction?
+    @State private var playVideoFor: EntryAction?
     @State private var pendingSwap: (index: Int, entry: AppModel.Object)?
     /// The exercise card open over the list (its entry index), if any.
     @State private var path: [Int] = []
@@ -559,6 +571,48 @@ struct WorkoutView: View {
                     }
                 }
             }
+            .fullScreenCover(item: $recordVideoFor) { action in
+                if case .recordVideo(let e, let i) = action, let ent = entry(e) {
+                    FormVideoRecorderSheet(exerciseName: name(ent)) { ref in
+                        model.changeSets(e) { sets in
+                            guard sets.indices.contains(i), var row = sets[i].object else { return }
+                            if let old = FormVideos.ofSet(sets[i]), old.id != ref.id {
+                                FormVideoStore.delete(old)
+                            }
+                            FormVideos.setVideo(&row, ref)
+                            sets[i] = .object(row)
+                        }
+                    }
+                }
+            }
+            .fullScreenCover(item: $playVideoFor) { action in
+                if case .playVideo(let e, let i) = action,
+                   let ent = entry(e),
+                   let rawSet = ent["sets"]?.arrayValue?[safe: i],
+                   let ref = FormVideos.ofSet(rawSet) {
+                    let exId = ent["id"]?.stringValue ?? ""
+                    let storedUnit = model.settings.unit
+                    let displayUnit = Session.exerciseUnit(model.root, exId)
+                    let target = ent["target"]?.object ?? [:]
+                    let mode = RoutineOps.mode(target.merging(["id": .string(exId)]) { a, _ in a }, catalog: model.catalog)
+                    let setLabel = SetRow.describe(rawSet.object ?? [:], mode: mode, storedUnit: storedUnit, displayUnit: displayUnit)
+                    let hud = FormVideoHUD(
+                        exerciseName: name(ent),
+                        setLabel: setLabel,
+                        rir: rawSet.object?["rir"]?.numberValue,
+                        rpe: rawSet.object?["rpe"]?.numberValue,
+                        velocityLoss: Session.isWarmup(rawSet) ? nil : rawSet.object?["vel"]?.object?["loss"]?.numberValue,
+                        date: model.active?["d"]?.stringValue
+                    )
+                    FormVideoPlayerSheet(ref: ref, hud: hud) {
+                        model.changeSets(e) { sets in
+                            guard sets.indices.contains(i), var row = sets[i].object else { return }
+                            FormVideos.setVideo(&row, nil)
+                            sets[i] = .object(row)
+                        }
+                    }
+                }
+            }
             .sheet(item: Binding(get: { summary }, set: { if $0 == nil { summary = nil; dismiss() } })) { FinishSummary(summary: $0) }
             // A removed exercise takes its card with it.
             .onChange(of: model.activeEntries.count) { _, n in path.removeAll { $0 >= n } }
@@ -631,6 +685,8 @@ struct WorkoutView: View {
         case .setNote(let e, let i):
             noteText = SetEdit.note(entry(e)?["sets"]?.arrayValue?[safe: i])
             setNoteFor = a
+        case .recordVideo: recordVideoFor = a
+        case .playVideo: playVideoFor = a
         }
     }
 
@@ -664,10 +720,12 @@ func supersetNext(after i: Int, in entries: [AppModel.Object]) -> Int? {
 
 /// What an exercise's ⋯ menu asks the workout screen to show.
 enum EntryAction: Identifiable {
-    case note(Int), swap(Int), remove(Int), detail(String), setNote(Int, Int)
+    case note(Int), swap(Int), remove(Int), detail(String), setNote(Int, Int), recordVideo(Int, Int), playVideo(Int, Int)
     var id: String {
         switch self {
         case .setNote(let e, let i): "setNote\(e)-\(i)"
+        case .recordVideo(let e, let i): "recordVideo\(e)-\(i)"
+        case .playVideo(let e, let i): "playVideo\(e)-\(i)"
         case .note(let i): "note\(i)"
         case .swap(let i): "swap\(i)"
         case .remove(let i): "remove\(i)"
@@ -697,6 +755,8 @@ struct EntrySection: View {
     private var step: Double { Session.increment(target, unit: displayUnit, catalog: model.catalog, storedUnit: storedUnit) }
 
     @State private var expanded = false
+    /// UI-local dismiss state for in-workout load suggestions; resets on relaunch.
+    @State private var dismissedSuggestionAfterSet: Int?
 
     /// The set table, until the text is too large for its columns; then each set stacks.
     private var tabular: Bool { typeSize <= .xxLarge }
@@ -775,6 +835,11 @@ struct EntrySection: View {
             }
             if let line = lastLine(previous) { Label(line, systemImage: "clock.arrow.circlepath").font(.subheadline).foregroundStyle(Theme.Ink.secondary) }
             if let why = advice { Label(why.text, systemImage: why.symbol).font(.subheadline).foregroundStyle(Theme.Ink.secondary) }
+            if !model.isPastSession,
+               let suggestion = AutoRegulation.evaluate(entry: entry, state: model.root, catalog: model.catalog),
+               dismissedSuggestionAfterSet != suggestion.afterSetNumber {
+                autoRegBanner(suggestion)
+            }
             if tabular && !sets.isEmpty { heading }
             ForEach(Array(sets.enumerated()), id: \.offset) { i, row in
                 SetRow(entry: index, index: i, number: number(of: i), row: row, mode: mode, step: step,
@@ -905,8 +970,53 @@ struct EntrySection: View {
 
     private func addSet(_ sets: inout [JSONValue]) {
         guard var last = sets.last(where: { !Session.isWarmup($0) })?.object else { return }
-        for k in ["drops", "clusters", "type", "at", "rir", "rpe"] { last[k] = nil }
+        for k in ["drops", "clusters", "type", "at", "rir", "rpe", "vel", "video"] { last[k] = nil }
         sets.append(Session.settingDone(.object(last), false, at: 0))
+    }
+
+    @ViewBuilder private func autoRegBanner(_ s: AutoRegulation.Suggestion) -> some View {
+        let sign = s.deltaDisplay > 0 ? "+" : "−"
+        let deltaText = "\(sign)\(Format.number(abs(s.deltaDisplay))) \(s.displayUnit)"
+        let targetText = "\(Format.number(s.suggestedDisplayWeight)) \(s.displayUnit)"
+        HStack(spacing: 10) {
+            Image(systemName: s.direction == .lighter ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tr("Try {0} ({1}) for remaining sets", targetText, deltaText))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.Ink.primary)
+                Text(autoRegReason(s))
+                    .font(.caption)
+                    .foregroundStyle(Theme.Ink.secondary)
+            }
+            Spacer(minLength: 4)
+            Button("Apply") {
+                model.changeSets(index) { AutoRegulation.apply(s, to: &$0) }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .foregroundStyle(Theme.ink)
+            Button {
+                dismissedSuggestionAfterSet = s.afterSetNumber
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.Ink.tertiary)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Dismiss suggestion")
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func autoRegReason(_ s: AutoRegulation.Suggestion) -> String {
+        switch s.reason {
+        case .repsBelowTarget: tr("Set {0} was below your target reps.", s.afterSetNumber)
+        case .highEffort: tr("Set {0} was near failure.", s.afterSetNumber)
+        case .repsAboveTarget: tr("Set {0} beat your target reps.", s.afterSetNumber)
+        case .lowEffort: tr("Set {0} had plenty in reserve.", s.afterSetNumber)
+        }
     }
 
     /// After a set: on to the superset partner, or rest.
@@ -1128,6 +1238,35 @@ private struct SetRow: View {
                 field(burst.object?["r"], unit: String(localized: "reps")) { v in edit { $0.edited("clusters", k, "r", v) } }
             }
         }
+        let velLoss = !Session.isWarmup(row) && Session.hasCompletedWork(row) ? o["vel"]?.object?["loss"]?.numberValue.flatMap { $0 >= 0 && $0 <= 1 ? $0 : nil } : nil
+        let videoRef = Modules.isOn(model.root, "videos") ? FormVideos.ofSet(row) : nil
+        if velLoss != nil || videoRef != nil {
+            HStack(spacing: 10) {
+                if let loss = velLoss {
+                    let pct = Int((loss * 100).rounded())
+                    Label {
+                        Text(verbatim: "−\(pct)% vel")
+                    } icon: {
+                        Image(systemName: "gauge.with.dots.needle.67percent")
+                            .accessibilityHidden(true)
+                    }
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Theme.Ink.secondary)
+                    .accessibilityLabel(tr("Relative velocity loss {0}%", pct))
+                }
+                if videoRef != nil {
+                    Button {
+                        onAction(.playVideo(entry, index))
+                    } label: {
+                        Label("Form video", systemImage: "video.fill")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.borderless)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 36)
+        }
     }
 
     /// A drop or a rest-pause burst under its set, its badge across the first two columns.
@@ -1314,6 +1453,18 @@ private struct SetRow: View {
             }
             Button("Copy this set", systemImage: "plus.square.on.square") { change { SetEdit.copy($0, index) } }
             Button(SetEdit.note(rows[safe: start]).isEmpty ? "Note" : "Edit note", systemImage: "note.text") { onAction(.setNote(entry, index)) }
+            if Modules.isOn(model.root, "videos") {
+                if let ref = FormVideos.ofSet(row) {
+                    Button("Watch form video", systemImage: "play.rectangle") { onAction(.playVideo(entry, index)) }
+                    Button("Replace form video", systemImage: "video.badge.plus") { onAction(.recordVideo(entry, index)) }
+                    Button("Remove form video", systemImage: "video.slash", role: .destructive) {
+                        FormVideoStore.delete(ref)
+                        edit { FormVideos.setVideo(&$0, nil) }
+                    }
+                } else {
+                    Button("Record form video", systemImage: "video") { onAction(.recordVideo(entry, index)) }
+                }
+            }
         }
         Section {
             if !warm && mode == "reps" && SetEdit.canBeWarmup(row) && rows.indices.contains(where: { $0 != index && !Session.isWarmup(rows[$0]) }) {

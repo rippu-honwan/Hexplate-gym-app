@@ -179,6 +179,7 @@ struct ExerciseDetailView: View {
     @State private var editing = false
     @State private var addingAlias = false
     @State private var alias = ""
+    @State private var playingClip: FormVideos.ExerciseClip?
 
     var body: some View {
         if let ex = model.catalog[id] {
@@ -253,6 +254,54 @@ struct ExerciseDetailView: View {
                 Button("Add a name", systemImage: "plus") { alias = ""; addingAlias = true }
             }
 
+            if Modules.isOn(model.root, "videos") {
+                let clips = FormVideos.clips(in: model.root, exerciseId: ex.id, catalog: catalog, settings: model.settings)
+                if !clips.isEmpty {
+                    Section("Form videos") {
+                        ForEach(clips) { clip in
+                            Button {
+                                playingClip = clip
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Group {
+                                        if let img = FormVideoStore.thumbnail(for: clip.ref) {
+                                            Image(uiImage: img)
+                                                .resizable()
+                                                .scaledToFill()
+                                        } else {
+                                            ZStack {
+                                                Color(.secondarySystemFill)
+                                                Image(systemName: FormVideoStore.videoURL(for: clip.ref) != nil ? "video.fill" : "video.slash")
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
+                                    }
+                                    .frame(width: 56, height: 42)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .accessibilityHidden(true)
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(verbatim: clip.setLabel)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                            .monospacedDigit()
+                                        Text(Day.date(clip.date)?.formatted(.dateTime.day().month().year().locale(Theme.locale)) ?? clip.date)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "play.circle")
+                                        .foregroundStyle(.tint)
+                                        .accessibilityHidden(true)
+                                }
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
             history(ex)
         }
         .navigationTitle(ex.displayName)
@@ -276,6 +325,20 @@ struct ExerciseDetailView: View {
         .onChange(of: noteFocused) { if !noteFocused { save(ex) } }
         .onDisappear { save(ex) }
         .sheet(isPresented: $editing) { CustomExerciseEditor(id: ex.id) }
+        .fullScreenCover(item: $playingClip) { clip in
+            FormVideoPlayerSheet(
+                ref: clip.ref,
+                hud: FormVideoHUD(
+                    exerciseName: ex.displayName,
+                    setLabel: clip.setLabel,
+                    rir: clip.rir,
+                    rpe: clip.rpe,
+                    velocityLoss: clip.velocityLoss,
+                    date: clip.date
+                ),
+                onDelete: nil
+            )
+        }
         .alert("Another name", isPresented: $addingAlias) {
             TextField("Name", text: $alias)
             Button("Add") {

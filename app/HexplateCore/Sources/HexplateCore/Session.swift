@@ -858,6 +858,7 @@ public enum Session {
         if case .number? = active["sessionEffort"] { w["sessionEffort"] = active["sessionEffort"] }
         // The gym it was done at (Gyms), so History can say where.
         if let g = active["gym"]?.object, let id = g["id"], id != .null { w["gym"] = .object(["id": id, "name": .string(g["name"]?.stringValue ?? "")]) }
+        if let af = active["adaptedFrom"], af != .null { w["adaptedFrom"] = af }
         w["vol"] = .number(volume(w, c))
         return w
     }
