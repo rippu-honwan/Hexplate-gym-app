@@ -15,7 +15,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from . import dashboard
+from . import dashboard, mcp_write
 from .ai import MAX_IMAGE_BYTES, AIError, AIService, read_limited_json
 from .backup import Backup
 from .signing import Signing
@@ -161,6 +161,32 @@ def create_app(folder: Path | None = None) -> FastAPI:
         except AIError as e:
             headers = {"Retry-After": str(e.retry_after)} if e.retry_after is not None else None
             return JSONResponse({"error": e.message, "code": e.code}, status_code=e.status_code, headers=headers)
+
+    @app.post("/api/mcp/write")
+    async def api_mcp_write(req: Request):
+        if not signed_in(req):
+            return err(401, "not signed in")
+        try:
+            payload = await read_limited_json(req, max_bytes=mcp_write.MAX_BODY_BYTES)
+        except AIError as e:
+            return JSONResponse({"error": e.message, "code": e.code}, status_code=e.status_code)
+        try:
+            return mcp_write.execute_mcp_write(
+                store,
+                webhooks,
+                backup,
+                action=payload.get("action"),
+                params=payload.get("params"),
+                dry_run=payload.get("dry_run", True),
+                base_rev=payload.get("base_rev"),
+                base_wid=payload.get("base_wid"),
+                today=payload.get("today"),
+                timezone=payload.get("timezone"),
+            )
+        except mcp_write.MCPWriteError as e:
+            return JSONResponse({"error": e.message, "code": e.code}, status_code=e.status_code)
+        except Conflict as c:
+            return err(409, "conflict", rev=c.rev, wid=(c.state or {}).get("_wid"))
 
     # MARK: Meal photos (iPhone -> server, opt-in on the phone; no server-side deletion in v1)
 
