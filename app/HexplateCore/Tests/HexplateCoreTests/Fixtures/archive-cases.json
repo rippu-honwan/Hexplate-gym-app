@@ -1,0 +1,279 @@
+{
+  "cases": [
+    {
+      "name": "basic_week_and_dayplan",
+      "today": "2026-12-10",
+      "routineId": "r1",
+      "archived": true,
+      "expectedOk": true,
+      "input": {
+        "routines": [
+          {"id": "r1", "name": "Push", "ex": [{"id": "0025", "sets": 3, "reps": 8}]},
+          {"id": "r2", "name": "Pull", "ex": [{"id": "0027", "sets": 3, "reps": 8}]}
+        ],
+        "week": {
+          "1": ["r1"],
+          "3": ["r1", "r2"]
+        },
+        "dayPlan": {
+          "2026-12-09": "r1",
+          "2026-12-10": "r1",
+          "2026-12-12": "r1",
+          "2026-12-13": "r2"
+        }
+      },
+      "expected": {
+        "routines": [
+          {"id": "r1", "name": "Push", "ex": [{"id": "0025", "sets": 3, "reps": 8}], "archived": true},
+          {"id": "r2", "name": "Pull", "ex": [{"id": "0027", "sets": 3, "reps": 8}]}
+        ],
+        "week": {
+          "3": ["r2"]
+        },
+        "dayPlan": {
+          "2026-12-09": "r1",
+          "2026-12-13": "r2"
+        }
+      }
+    },
+    {
+      "name": "rotation_remove_before_at",
+      "today": "2026-12-10",
+      "routineId": "r1",
+      "archived": true,
+      "expectedOk": true,
+      "input": {
+        "routines": [
+          {"id": "r1", "name": "Push", "ex": []},
+          {"id": "r2", "name": "Pull", "ex": []},
+          {"id": "r3", "name": "Legs", "ex": []}
+        ],
+        "rotation": {
+          "id": "rot1",
+          "sequence": ["r1", "r2", "r3"],
+          "at": 2
+        },
+        "queue": {
+          "rotationId": "rot1",
+          "ids": ["r1", "r2"],
+          "startsOn": "2026-12-10"
+        }
+      },
+      "expected": {
+        "routines": [
+          {"id": "r1", "name": "Push", "ex": [], "archived": true},
+          {"id": "r2", "name": "Pull", "ex": []},
+          {"id": "r3", "name": "Legs", "ex": []}
+        ],
+        "rotation": {
+          "id": "rot1",
+          "sequence": ["r2", "r3"],
+          "at": 1
+        },
+        "queue": {
+          "rotationId": "rot1",
+          "ids": ["r2"],
+          "startsOn": "2026-12-10"
+        }
+      }
+    },
+    {
+      "name": "rotation_wrap_at_end",
+      "today": "2026-12-10",
+      "routineId": "r3",
+      "archived": true,
+      "expectedOk": true,
+      "input": {
+        "routines": [
+          {"id": "r1", "name": "Push", "ex": []},
+          {"id": "r2", "name": "Pull", "ex": []},
+          {"id": "r3", "name": "Legs", "ex": []}
+        ],
+        "rotation": {
+          "id": "rot1",
+          "sequence": ["r1", "r2", "r3"],
+          "at": 2
+        },
+        "queue": {
+          "rotationId": "rot1",
+          "ids": ["r3"],
+          "startsOn": "2026-12-10"
+        }
+      },
+      "expected": {
+        "routines": [
+          {"id": "r1", "name": "Push", "ex": []},
+          {"id": "r2", "name": "Pull", "ex": []},
+          {"id": "r3", "name": "Legs", "ex": [], "archived": true}
+        ],
+        "rotation": {
+          "id": "rot1",
+          "sequence": ["r1", "r2"],
+          "at": 0
+        }
+      }
+    },
+    {
+      "name": "rotation_rest_only_dropped",
+      "today": "2026-12-10",
+      "routineId": "r1",
+      "archived": true,
+      "expectedOk": true,
+      "input": {
+        "routines": [
+          {"id": "r1", "name": "Push", "ex": []}
+        ],
+        "rotation": {
+          "id": "rot1",
+          "sequence": ["r1", "rest"],
+          "at": 0
+        }
+      },
+      "expected": {
+        "routines": [
+          {"id": "r1", "name": "Push", "ex": [], "archived": true}
+        ]
+      }
+    },
+    {
+      "name": "ai_clone_schedule_cleared_objects_preserved",
+      "today": "2026-12-10",
+      "routineId": "r1",
+      "archived": true,
+      "expectedOk": true,
+      "input": {
+        "routines": [
+          {"id": "r1", "name": "Push", "ex": []},
+          {"id": "r2", "name": "Pull", "ex": []},
+          {
+            "id": "clone1",
+            "name": "Push",
+            "ex": [],
+            "aiClone": true,
+            "cloneOf": "r1",
+            "ephemeralDate": "2026-12-12"
+          }
+        ],
+        "week": {
+          "2": ["clone1", "r2"]
+        },
+        "dayPlan": {
+          "2026-12-09": "clone1",
+          "2026-12-12": "clone1"
+        },
+        "queue": {
+          "ids": ["clone1"],
+          "startsOn": "2026-12-10"
+        }
+      },
+      "expected": {
+        "routines": [
+          {"id": "r1", "name": "Push", "ex": [], "archived": true},
+          {"id": "r2", "name": "Pull", "ex": []},
+          {
+            "id": "clone1",
+            "name": "Push",
+            "ex": [],
+            "aiClone": true,
+            "cloneOf": "r1",
+            "ephemeralDate": "2026-12-12"
+          }
+        ],
+        "week": {
+          "2": ["r2"]
+        },
+        "dayPlan": {
+          "2026-12-09": "clone1"
+        }
+      }
+    },
+    {
+      "name": "running_programme_refusal",
+      "today": "2026-12-10",
+      "routineId": "r1",
+      "archived": true,
+      "expectedOk": false,
+      "input": {
+        "routines": [
+          {"id": "r1", "name": "Push", "ex": []},
+          {"id": "r2", "name": "Pull", "ex": []}
+        ],
+        "week": {
+          "1": ["r1"],
+          "3": ["r2"]
+        },
+        "programmes": {
+          "p1": {
+            "id": "p1",
+            "name": "Strength Block",
+            "at": 1700000000000,
+            "weeks": [{}, {}, {}, {}],
+            "days": {
+              "1": ["r1"],
+              "3": ["r2"]
+            }
+          }
+        },
+        "programme": {
+          "id": "p1",
+          "startedOn": "2026-12-07",
+          "cycle": 1,
+          "bump": 0
+        }
+      },
+      "expected": {
+        "routines": [
+          {"id": "r1", "name": "Push", "ex": []},
+          {"id": "r2", "name": "Pull", "ex": []}
+        ],
+        "week": {
+          "1": ["r1"],
+          "3": ["r2"]
+        },
+        "programmes": {
+          "p1": {
+            "id": "p1",
+            "name": "Strength Block",
+            "at": 1700000000000,
+            "weeks": [{}, {}, {}, {}],
+            "days": {
+              "1": ["r1"],
+              "3": ["r2"]
+            }
+          }
+        },
+        "programme": {
+          "id": "p1",
+          "startedOn": "2026-12-07",
+          "cycle": 1,
+          "bump": 0
+        }
+      }
+    },
+    {
+      "name": "unarchive_keeps_schedule_unchanged",
+      "today": "2026-12-10",
+      "routineId": "r1",
+      "archived": false,
+      "expectedOk": true,
+      "input": {
+        "routines": [
+          {"id": "r1", "name": "Push", "ex": [], "archived": true},
+          {"id": "r2", "name": "Pull", "ex": []}
+        ],
+        "week": {
+          "3": ["r2"]
+        }
+      },
+      "expected": {
+        "routines": [
+          {"id": "r1", "name": "Push", "ex": []},
+          {"id": "r2", "name": "Pull", "ex": []}
+        ],
+        "week": {
+          "3": ["r2"]
+        }
+      }
+    }
+  ]
+}

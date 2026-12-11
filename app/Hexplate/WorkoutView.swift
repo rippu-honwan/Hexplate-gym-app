@@ -41,7 +41,7 @@ extension AppModel {
 
     /// "Save as routine": the workout's exercise setup as a new routine. Its id.
     func saveAsRoutine(_ w: Object) -> String? {
-        let routines = (root["routines"]?.arrayValue ?? []).compactMap(\.object).filter { !RoutineOps.isAIClone($0) }
+        let routines = (root["routines"]?.arrayValue ?? []).compactMap(\.object).filter { !RoutineOps.isAIClone($0) && !RoutineOps.isArchived($0) }
         guard let r = SessionCopy.routine(from: w, name: w["name"]?.stringValue, routines: routines, catalog: catalog) else {
             errorMessage = String(localized: "Nothing logged yet"); return nil
         }
@@ -574,7 +574,7 @@ struct WorkoutView: View {
         let a = model.active ?? [:]
         let inSession = Set((a["routineIds"]?.arrayValue ?? []).compactMap(\.stringValue).map { Schedule.canonical(model.root, $0) })
         let routines = (model.root["routines"]?.arrayValue ?? []).compactMap(\.object)
-        let addableRoutines = routines.filter { !RoutineOps.isAIClone($0) }
+        let addableRoutines = routines.filter { !RoutineOps.isAIClone($0) && !RoutineOps.isArchived($0) }
         Section("Workout settings") {
             Picker(selection: Binding(get: { model.defaultRest }, set: { model.set("restSec", .number($0)) })) {
                 Text("No timer").tag(0.0)

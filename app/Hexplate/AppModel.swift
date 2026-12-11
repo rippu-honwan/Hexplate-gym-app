@@ -108,6 +108,8 @@ final class AppModel {
         let slots: [[String: JSONValue]]
         let isAIClone: Bool
         let cloneOf: String?
+        let folderId: String?
+        let isArchived: Bool
     }
 
     private func parseRoutine(_ v: JSONValue) -> Routine? {
@@ -118,16 +120,28 @@ final class AppModel {
             symbol: Glyph.symbol(r["emoji"]?.stringValue),
             slots: (r["ex"]?.arrayValue ?? []).compactMap(\.object),
             isAIClone: RoutineOps.isAIClone(r),
-            cloneOf: r["cloneOf"]?.stringValue
+            cloneOf: r["cloneOf"]?.stringValue,
+            folderId: RoutineOps.folderId(r, in: root),
+            isArchived: RoutineOps.isArchived(r)
         )
     }
 
-    /// User-visible routines only (ephemeral `aiClone` routines are hidden from lists/pickers).
+    /// Active user-visible routines only (ephemeral `aiClone` and archived routines are hidden from lists/pickers).
     var routines: [Routine] {
-        (root["routines"]?.arrayValue ?? []).compactMap(parseRoutine).filter { !$0.isAIClone }
+        (root["routines"]?.arrayValue ?? []).compactMap(parseRoutine).filter { !$0.isAIClone && !$0.isArchived }
     }
 
-    /// Looks up any routine by ID, including ephemeral `aiClone` routines pinned in `dayPlan`.
+    /// Archived user routines (shown in the collapsible Archived section in Plan).
+    var archivedRoutines: [Routine] {
+        (root["routines"]?.arrayValue ?? []).compactMap(parseRoutine).filter { !$0.isAIClone && $0.isArchived }
+    }
+
+    /// Routine folders in display order.
+    var routineFolders: [RoutineOps.RoutineFolder] {
+        RoutineOps.folders(root)
+    }
+
+    /// Looks up any routine by ID, including ephemeral `aiClone` and archived routines.
     func routine(_ id: String) -> Routine? {
         (root["routines"]?.arrayValue ?? []).first { $0.object?["id"]?.stringValue == id }.flatMap(parseRoutine)
     }

@@ -9,6 +9,14 @@ struct PlanContent: View {
     @State private var editingDay: WeekdayLink?
     @State private var confirmWeek = false
     @State private var deleting: AppModel.Routine?
+    @State private var collapsedFolders: Set<String> = []
+    @State private var unfiledCollapsed = false
+    @State private var archivedExpanded = false
+    @State private var showingNewFolder = false
+    @State private var newFolderName = ""
+    @State private var renamingFolder: RoutineOps.RoutineFolder?
+    @State private var renameFolderName = ""
+    @State private var deletingFolder: RoutineOps.RoutineFolder?
 
     private let modeOptions: [QuietInlineTabs<String>.Option] = [
         .init(value: "week", title: "Fixed Week"),
@@ -38,53 +46,182 @@ struct PlanContent: View {
 
             Section {
                 let routines = model.routines
-                ForEach(Array(routines.enumerated()), id: \.element.id) { index, routine in
-                    NavigationLink(value: RoutineLink(id: routine.id)) {
-                        HStack(spacing: 12) {
-                            Image(systemName: routine.symbol)
-                                .font(.callout.weight(.semibold))
-                                .foregroundStyle(.tint)
-                                .frame(width: 32, height: 32)
-                                .background(Theme.Surface.inset, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                .accessibilityHidden(true)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(routine.name.isEmpty ? String(localized: "Untitled") : routine.name)
+                let folders = model.routineFolders
+                if folders.isEmpty {
+                    ForEach(Array(routines.enumerated()), id: \.element.id) { index, routine in
+                        routineRow(routine, in: routines, index: index, folders: folders)
+                    }
+                    .onMove { from, to in
+                        moveRoutines(routines, from: from, to: to)
+                    }
+                } else {
+                    ForEach(folders) { folder in
+                        let folderRoutines = routines.filter { $0.folderId == folder.id }
+                        DisclosureGroup(isExpanded: Binding(
+                            get: { !collapsedFolders.contains(folder.id) },
+                            set: { expanded in
+                                if expanded { collapsedFolders.remove(folder.id) }
+                                else { collapsedFolders.insert(folder.id) }
+                            }
+                        )) {
+                            if folderRoutines.isEmpty {
+                                Text("No routines in this folder")
+                                    .font(.footnote)
+                                    .foregroundStyle(Theme.Ink.tertiary)
+                            } else {
+                                ForEach(Array(folderRoutines.enumerated()), id: \.element.id) { index, routine in
+                                    routineRow(routine, in: folderRoutines, index: index, folders: folders)
+                                }
+                                .onMove { from, to in
+                                    moveRoutines(folderRoutines, from: from, to: to)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "folder")
+                                    .font(.callout.weight(.semibold))
+                                    .foregroundStyle(.tint)
+                                    .accessibilityHidden(true)
+                                Text(folder.name)
+                                    .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(Theme.Ink.primary)
-                                Text(routine.slots.count == 1 ? "1 exercise" : "\(routine.slots.count) exercises")
-                                    .font(.subheadline)
+                                Spacer()
+                                Text("\(folderRoutines.count)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(Theme.Ink.tertiary)
+                                Menu {
+                                    Button("Rename folder", systemImage: "pencil") {
+                                        renameFolderName = folder.name
+                                        renamingFolder = folder
+                                    }
+                                    Button("Delete folder", systemImage: "trash", role: .destructive) {
+                                        deletingFolder = folder
+                                    }
+                                } label: {
+                                    Image(systemName: "ellipsis.circle")
+                                        .font(.callout)
+                                        .foregroundStyle(Theme.Ink.secondary)
+                                        .padding(.leading, 4)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Folder options")
+                            }
+                            .contextMenu {
+                                Button("Rename folder", systemImage: "pencil") {
+                                    renameFolderName = folder.name
+                                    renamingFolder = folder
+                                }
+                                Button("Delete folder", systemImage: "trash", role: .destructive) {
+                                    deletingFolder = folder
+                                }
+                            }
+                        }
+                    }
+
+                    let unfiled = routines.filter { $0.folderId == nil }
+                    if !unfiled.isEmpty {
+                        DisclosureGroup(isExpanded: Binding(
+                            get: { !unfiledCollapsed },
+                            set: { unfiledCollapsed = !$0 }
+                        )) {
+                            ForEach(Array(unfiled.enumerated()), id: \.element.id) { index, routine in
+                                routineRow(routine, in: unfiled, index: index, folders: folders)
+                            }
+                            .onMove { from, to in
+                                moveRoutines(unfiled, from: from, to: to)
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "tray")
+                                    .font(.callout.weight(.semibold))
                                     .foregroundStyle(Theme.Ink.secondary)
+                                    .accessibilityHidden(true)
+                                Text("Unfiled")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Theme.Ink.secondary)
+                                Spacer()
+                                Text("\(unfiled.count)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(Theme.Ink.tertiary)
                             }
-                        }
-                        .padding(.vertical, 1)
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button("Delete", systemImage: "trash", role: .destructive) { deleting = routine }
-                            .tint(Theme.destructive)
-                        if index < routines.count - 1 {
-                            Button("Move down", systemImage: "chevron.down") {
-                                moveRoutines(from: IndexSet(integer: index), to: index + 2)
-                            }
-                            .tint(.secondary)
-                        }
-                        if index > 0 {
-                            Button("Move up", systemImage: "chevron.up") {
-                                moveRoutines(from: IndexSet(integer: index), to: index - 1)
-                            }
-                            .tint(.secondary)
                         }
                     }
-                }
-                .onMove { from, to in
-                    moveRoutines(from: from, to: to)
                 }
                 Button("New routine", systemImage: "plus") { addRoutine() }
+                if folders.count < RoutineOps.folderCountMax {
+                    Button("New folder", systemImage: "folder.badge.plus") {
+                        newFolderName = ""
+                        showingNewFolder = true
+                    }
+                }
             } header: {
                 Text("Routines").editorialHeader()
             } footer: {
                 if model.routines.isEmpty { Text("No routines yet. Make one to start planning.") }
             }
             .bentoRowSurface()
+
+            let archived = model.archivedRoutines
+            if !archived.isEmpty {
+                Section {
+                    DisclosureGroup(isExpanded: $archivedExpanded) {
+                        ForEach(archived) { routine in
+                            NavigationLink(value: RoutineLink(id: routine.id)) {
+                                HStack(spacing: 12) {
+                                    Image(systemName: routine.symbol)
+                                        .font(.callout.weight(.semibold))
+                                        .foregroundStyle(Theme.Ink.secondary)
+                                        .frame(width: 32, height: 32)
+                                        .background(Theme.Surface.inset, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                        .accessibilityHidden(true)
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(routine.name.isEmpty ? String(localized: "Untitled") : routine.name)
+                                            .foregroundStyle(Theme.Ink.secondary)
+                                        Text(routine.slots.count == 1 ? "1 exercise" : "\(routine.slots.count) exercises")
+                                            .font(.subheadline)
+                                            .foregroundStyle(Theme.Ink.tertiary)
+                                    }
+                                }
+                                .padding(.vertical, 1)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button("Delete", systemImage: "trash", role: .destructive) { deleting = routine }
+                                    .tint(Theme.destructive)
+                                Button("Unarchive", systemImage: "arrow.uturn.backward") {
+                                    model.change { RoutineOps.setRoutineArchived(&$0, id: routine.id, archived: false, today: model.today) }
+                                }
+                                .tint(.accentColor)
+                            }
+                            .contextMenu {
+                                Button("Unarchive", systemImage: "arrow.uturn.backward") {
+                                    model.change { RoutineOps.setRoutineArchived(&$0, id: routine.id, archived: false, today: model.today) }
+                                }
+                                Button("Delete", systemImage: "trash", role: .destructive) { deleting = routine }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "archivebox")
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(Theme.Ink.secondary)
+                                .accessibilityHidden(true)
+                            Text("Archived")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.Ink.secondary)
+                            Spacer()
+                            Text("\(archived.count)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(Theme.Ink.tertiary)
+                        }
+                    }
+                } footer: {
+                    if archivedExpanded {
+                        Text("Archiving removes it from your schedule; unarchiving does not add it back.")
+                    }
+                }
+                .bentoRowSurface()
+            }
         }
         .bentoListCanvas()
         .sheet(item: $editingDay) { WeekdaySheet(weekday: $0.weekday) }
@@ -98,6 +235,116 @@ struct PlanContent: View {
         } message: { routine in
             Text("“\(routine.name)” and its exercises will be removed. Workouts you logged with it stay in History.")
         }
+        .confirmationDialog("Delete folder?", isPresented: .init(get: { deletingFolder != nil }, set: { if !$0 { deletingFolder = nil } }), titleVisibility: .visible, presenting: deletingFolder) { folder in
+            Button("Delete", role: .destructive) { model.change { RoutineOps.deleteFolder(&$0, id: folder.id) } }
+        } message: { folder in
+            Text("Routines in “\(folder.name)” will be moved to Unfiled. None of your routines or workouts will be deleted.")
+        }
+        .alert("New folder", isPresented: $showingNewFolder) {
+            TextField("Folder name", text: $newFolderName)
+            Button("Cancel", role: .cancel) {}
+            Button("Create") {
+                let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty {
+                    model.change { _ = RoutineOps.createFolder(&$0, name: name) }
+                }
+            }
+        }
+        .alert("Rename folder", isPresented: .init(get: { renamingFolder != nil }, set: { if !$0 { renamingFolder = nil } })) {
+            TextField("Folder name", text: $renameFolderName)
+            Button("Cancel", role: .cancel) { renamingFolder = nil }
+            Button("Save") {
+                if let folder = renamingFolder {
+                    let name = renameFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !name.isEmpty {
+                        model.change { _ = RoutineOps.renameFolder(&$0, id: folder.id, name: name) }
+                    }
+                }
+                renamingFolder = nil
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func routineRow(
+        _ routine: AppModel.Routine,
+        in list: [AppModel.Routine],
+        index: Int,
+        folders: [RoutineOps.RoutineFolder]
+    ) -> some View {
+        let canArchive = RoutineOps.canArchive(model.root, id: routine.id, today: model.today)
+        NavigationLink(value: RoutineLink(id: routine.id)) {
+            HStack(spacing: 12) {
+                Image(systemName: routine.symbol)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.tint)
+                    .frame(width: 32, height: 32)
+                    .background(Theme.Surface.inset, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(routine.name.isEmpty ? String(localized: "Untitled") : routine.name)
+                        .foregroundStyle(Theme.Ink.primary)
+                    Text(routine.slots.count == 1 ? "1 exercise" : "\(routine.slots.count) exercises")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.Ink.secondary)
+                }
+            }
+            .padding(.vertical, 1)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button("Delete", systemImage: "trash", role: .destructive) { deleting = routine }
+                .tint(Theme.destructive)
+            if canArchive {
+                Button("Archive", systemImage: "archivebox") {
+                    model.change { RoutineOps.setRoutineArchived(&$0, id: routine.id, archived: true, today: model.today) }
+                }
+                .tint(.indigo)
+            }
+            if index < list.count - 1 {
+                Button("Move down", systemImage: "chevron.down") {
+                    moveRoutines(list, from: IndexSet(integer: index), to: index + 2)
+                }
+                .tint(.secondary)
+            }
+            if index > 0 {
+                Button("Move up", systemImage: "chevron.up") {
+                    moveRoutines(list, from: IndexSet(integer: index), to: index - 1)
+                }
+                .tint(.secondary)
+            }
+        }
+        .contextMenu {
+            if !folders.isEmpty {
+                Menu("Move to folder", systemImage: "folder") {
+                    Button {
+                        model.change { RoutineOps.setRoutineFolder(&$0, routineId: routine.id, folderId: nil) }
+                    } label: {
+                        if routine.folderId == nil {
+                            Label("Unfiled", systemImage: "checkmark")
+                        } else {
+                            Text("Unfiled")
+                        }
+                    }
+                    ForEach(folders) { folder in
+                        Button {
+                            model.change { RoutineOps.setRoutineFolder(&$0, routineId: routine.id, folderId: folder.id) }
+                        } label: {
+                            if routine.folderId == folder.id {
+                                Label(folder.name, systemImage: "checkmark")
+                            } else {
+                                Text(folder.name)
+                            }
+                        }
+                    }
+                }
+            }
+            Button("Archive", systemImage: "archivebox") {
+                model.change { RoutineOps.setRoutineArchived(&$0, id: routine.id, archived: true, today: model.today) }
+            }
+            .disabled(!canArchive)
+            Button("Delete", systemImage: "trash", role: .destructive) { deleting = routine }
+        }
     }
 
     private func choose(_ mode: String) {
@@ -110,19 +357,10 @@ struct PlanContent: View {
         }
     }
 
-    private func moveRoutines(from: IndexSet, to: Int) {
+    private func moveRoutines(_ visible: [AppModel.Routine], from: IndexSet, to: Int) {
+        let visibleIds = visible.map(\.id)
         model.change { s in
-            guard var list = s["routines"]?.arrayValue else { return }
-            // Write reordered user routines back into their original slot indices so
-            // any server-interleaved aiClone entries keep their positions.
-            let slots = list.indices.filter {
-                guard let r = list[$0].object, r["id"]?.stringValue != nil else { return false }
-                return !RoutineOps.isAIClone(r)
-            }
-            var visible = slots.map { list[$0] }
-            visible.move(fromOffsets: from, toOffset: to)
-            for (slot, item) in zip(slots, visible) { list[slot] = item }
-            s["routines"] = .array(list)
+            RoutineOps.moveRoutines(&s, visibleIds: visibleIds, from: from, to: to)
         }
     }
 

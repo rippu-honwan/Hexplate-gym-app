@@ -213,7 +213,7 @@ struct LogPastWorkoutSheet: View {
     }
 
     private var routines: [AppModel.Object] {
-        (model.root["routines"]?.arrayValue ?? []).compactMap(\.object).filter { !RoutineOps.isAIClone($0) }
+        (model.root["routines"]?.arrayValue ?? []).compactMap(\.object).filter { !RoutineOps.isAIClone($0) && !RoutineOps.isArchived($0) }
     }
     private var choosing: Binding<Bool> { Binding(get: { !sameDay.isEmpty }, set: { if !$0 { sameDay = [] } }) }
     private func replaceLabel(_ w: AppModel.Object) -> String {

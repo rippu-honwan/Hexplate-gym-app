@@ -137,7 +137,7 @@ public enum WatchLink {
         let todayIds = Schedule.routineIds(s, on: today, today: today)
         let todayCanonical = Set(todayIds.map { Schedule.canonical(s, $0) })
         let others = (s["routines"]?.arrayValue ?? []).compactMap(\.object)
-            .filter { !RoutineOps.isAIClone($0) }
+            .filter { !RoutineOps.isAIClone($0) && !RoutineOps.isArchived($0) }
             .compactMap { $0["id"]?.stringValue }
             .filter { !todayCanonical.contains($0) }.prefix(8).compactMap { session([$0]) }
         return .object(["today": todayIds.isEmpty ? .null : session(todayIds) ?? .null, "others": .array(others)])

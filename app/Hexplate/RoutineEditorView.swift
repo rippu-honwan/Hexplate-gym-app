@@ -32,6 +32,26 @@ struct RoutineEditorView: View {
                     } label: {
                         Label("Icon", systemImage: routine.symbol)
                     }
+                    if !model.routineFolders.isEmpty {
+                        Picker(selection: Binding(
+                            get: { routine.folderId ?? "" },
+                            set: { fid in
+                                model.change { RoutineOps.setRoutineFolder(&$0, routineId: routineId, folderId: fid.isEmpty ? nil : fid) }
+                            }
+                        )) {
+                            Text("Unfiled").tag("")
+                            ForEach(model.routineFolders) { folder in
+                                Text(folder.name).tag(folder.id)
+                            }
+                        } label: {
+                            Label {
+                                Text("Folder")
+                            } icon: {
+                                Image(systemName: "folder")
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                    }
                 }
 
                 Section {
@@ -62,23 +82,50 @@ struct RoutineEditorView: View {
                         : "Swipe right on an exercise to superset it with the one above. Swipe left to remove it.")
                 }
 
+                let canArchive = RoutineOps.canArchive(model.root, id: routineId, today: model.today)
                 Section {
                     Button("Duplicate routine", systemImage: "plus.square.on.square") { duplicate() }
+                    if routine.isArchived {
+                        Button("Unarchive routine", systemImage: "arrow.uturn.backward") {
+                            model.change { RoutineOps.setRoutineArchived(&$0, id: routineId, archived: false, today: model.today) }
+                        }
+                    } else {
+                        Button("Archive routine", systemImage: "archivebox") {
+                            model.change { RoutineOps.setRoutineArchived(&$0, id: routineId, archived: true, today: model.today) }
+                        }
+                        .disabled(!canArchive)
+                    }
                     Button("Delete routine", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                } footer: {
+                    if !routine.isArchived && !canArchive {
+                        Text("This routine is used by your active programme and cannot be archived while the programme is running.")
+                    } else {
+                        Text("Archiving removes it from your schedule; unarchiving does not add it back.")
+                    }
                 }
             }
             .navigationTitle(routine.name.isEmpty ? "Routine" : routine.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { if routine.slots.count > 1 { EditButton() } }
             .toolbar {
-                if model.active == nil && !routine.slots.isEmpty {
-                    ToolbarItem(placement: .bottomBar) {
-                        Button("Start workout") {
-                            model.startWorkout(routineIds: [routineId])
-                            model.showWorkout = true
+                if model.active == nil {
+                    if routine.isArchived {
+                        ToolbarItem(placement: .bottomBar) {
+                            Button("Unarchive routine") {
+                                model.change { RoutineOps.setRoutineArchived(&$0, id: routineId, archived: false, today: model.today) }
+                            }
+                            .buttonStyle(.glassProminent)
+                            .foregroundStyle(Theme.ink)
                         }
-                        .buttonStyle(.glassProminent)
-                        .foregroundStyle(Theme.ink)
+                    } else if !routine.slots.isEmpty {
+                        ToolbarItem(placement: .bottomBar) {
+                            Button("Start workout") {
+                                model.startWorkout(routineIds: [routineId])
+                                model.showWorkout = true
+                            }
+                            .buttonStyle(.glassProminent)
+                            .foregroundStyle(Theme.ink)
+                        }
                     }
                 }
             }

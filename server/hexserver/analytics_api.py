@@ -338,7 +338,7 @@ def _plan_payload(state: dict[str, Any], today_iso: str) -> dict[str, Any]:
     mode = P.schedule_mode(state)
     ws_start = S.week_start(state)
     week_monday = dt.date.fromisoformat(S.week_key(today_iso, ws_start))
-    all_routines = S.routines(state, include_clones=True)
+    all_routines = S.routines(state, include_clones=True, include_archived=True)
     by_id = {str(r["id"]): r for r in all_routines}
     week_days = []
     for offset in range(7):
@@ -371,7 +371,7 @@ def _plan_payload(state: dict[str, Any], today_iso: str) -> dict[str, Any]:
             "remainingIds": P.queue_remaining(state),
         }
     user_routines = []
-    for r in S.routines(state, include_clones=False):
+    for r in S.routines(state, include_clones=False, include_archived=False):
         ex_list = []
         total_sets = 0
         for cfg in r.get("ex") or []:

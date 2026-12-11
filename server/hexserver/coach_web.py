@@ -1103,6 +1103,10 @@ def _is_ai_clone(r: Object | None) -> bool:
     return isinstance(r, dict) and r.get("aiClone") is True
 
 
+def _is_archived(r: Object | None) -> bool:
+    return isinstance(r, dict) and r.get("archived") is True
+
+
 def _functional_ex(routine: Object | None) -> list[Object]:
     return [_strip_meta(x) for x in _arr((routine or {}).get("ex")) or [] if isinstance(x, dict)]
 
@@ -1589,11 +1593,11 @@ def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms:
     by_id = _routines_by_id(state)
     catalog = _catalog()
 
-    # 1. R1..Rn for non-clone routines, in document order.
+    # 1. R1..Rn for active non-clone, non-archived routines, in document order.
     routine_aliases, alias_of_routine = [], {}
     for r in routines:
         rid = r.get("id")
-        if _is_ai_clone(r) or not isinstance(rid, str) or not rid:
+        if _is_ai_clone(r) or _is_archived(r) or not isinstance(rid, str) or not rid:
             continue
         alias = f"R{len(routine_aliases) + 1}"
         routine_aliases.append({"alias": alias, "id": rid, "name": r.get("name") if isinstance(r.get("name"), str) else ""})
@@ -1619,7 +1623,7 @@ def _build_snapshot(state: Object, today: str, timezone: str, lang: str, now_ms:
                     demand[slug] = demand.get(slug, 0.0) + w
 
     for r in routines:
-        if not _is_ai_clone(r):
+        if not _is_ai_clone(r) and not _is_archived(r):
             for slot in _arr(r.get("ex")) or []:
                 if isinstance(slot, dict):
                     register(slot.get("id"))
@@ -2012,7 +2016,7 @@ def build_web_coach_context(state: Object | None, *, today: str, timezone: str, 
 
 # MARK: - Preview (CoachOps.preview: simulate, minimal Clone-and-Pin compile, verify)
 
-def _validate_ops(ops: Any, snapshot: Object) -> list[Object]:
+def _validate_ops(ops: Any, snapshot: Object, state: Object | None = None) -> list[Object]:
     if not isinstance(ops, list):
         raise AIBadRequestError("ops must be an array.", code="invalid_schema")
     errors = ai.validate_coach_ops_schema(ops)
@@ -2023,6 +2027,23 @@ def _validate_ops(ops: Any, snapshot: Object) -> list[Object]:
     ok, code, detail = ai.validate_coach_ops_semantic(ops, semantic_ctx)
     if not ok:
         raise AIBadRequestError(detail or "Coach ops are not valid for this plan.", code=code or "invalid_schema")
+    if state is not None:
+        archived_ids = {
+            r["id"]
+            for r in (_arr(state.get("routines")) or [])
+            if isinstance(r, dict) and isinstance(r.get("id"), str) and _is_archived(r)
+        }
+        if archived_ids:
+            for op in ops:
+                rid = op.get("routineId")
+                if isinstance(rid, str) and rid in archived_ids:
+                    raise AIBadRequestError(f"Routine '{rid}' is archived.", code="unknown_routine")
+                if op.get("type") == "set_week_schedule":
+                    for day in op.get("days") or []:
+                        if isinstance(day, dict):
+                            for w_rid in day.get("routineIds") or []:
+                                if isinstance(w_rid, str) and w_rid in archived_ids:
+                                    raise AIBadRequestError(f"Routine '{w_rid}' is archived.", code="unknown_routine")
     return ops
 
 
@@ -2127,7 +2148,7 @@ def preview_coach_ops(
     `CoachConflictError(stale-preview)` when the plan moved since `snapshot`."""
     if snapshot.get("today") != today:
         raise CoachConflictError("The day changed since this preview; ask the Coach again.", code="stale-preview")
-    ops = _validate_ops(ops, snapshot)
+    ops = _validate_ops(ops, snapshot, state=state)
     if ops and ops[0]["type"] == "set_week_schedule":  # solo batch, enforced by the validator
         return _preview_week_schedule(state, ops[0], snapshot=snapshot, today=today)
     touched = sorted({d for op in ops for d in _touched(op)})

@@ -1780,3 +1780,24 @@
 "Last week: recovery" = "上週：恢復週";
 "Last week: sick" = "上週：生病／受傷";
 "Protected rest weeks keep your streak without using a freeze." = "受保護的休息週會維持連續紀錄，且不會消耗凍結券。";
+
+/* Phase 2: Routine folders & archive */
+"New folder" = "新增資料夾";
+"Rename folder" = "重新命名資料夾";
+"Delete folder" = "刪除資料夾";
+"Delete folder?" = "要刪除資料夾嗎？";
+"Folder name" = "資料夾名稱";
+"Folder options" = "資料夾選項";
+"Folder" = "資料夾";
+"Unfiled" = "未分類";
+"No routines in this folder" = "此資料夾還沒有課表";
+"Move to folder" = "移至資料夾";
+"Archive" = "封存";
+"Unarchive" = "取消封存";
+"Archived" = "已封存";
+"Archive routine" = "封存課表";
+"Unarchive routine" = "取消封存課表";
+"Archiving removes it from your schedule; unarchiving does not add it back." = "封存會將課表從排程移除；取消封存後不會自動加回排程。";
+"This routine is used by your active programme and cannot be archived while the programme is running." = "此課表正在進行中的週期計劃內使用，計劃執行期間無法封存。";
+"Routines in “%@” will be moved to Unfiled. None of your routines or workouts will be deleted." = "「%@」內的課表會移至未分類，不會刪除任何課表或訓練紀錄。";
+"Create" = "建立";

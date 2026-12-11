@@ -663,10 +663,10 @@ public enum CoachContext {
             r["id"]?.stringValue.map { ($0, r) }
         }, uniquingKeysWith: { first, _ in first })
 
-        // 1. Routine alias table (R1...Rn for non-clone routines in document order).
+        // 1. Routine alias table (R1...Rn for active non-clone, non-archived routines in document order).
         var routineAliases: [RoutineAlias] = []
         var routineIdToAlias: [String: String] = [:]
-        for r in allRoutines where !RoutineOps.isAIClone(r) {
+        for r in allRoutines where !RoutineOps.isAIClone(r) && !RoutineOps.isArchived(r) {
             guard let id = r["id"]?.stringValue, !id.isEmpty else { continue }
             let alias = "R\(routineAliases.count + 1)"
             let name = r["name"]?.stringValue ?? ""
@@ -694,7 +694,7 @@ public enum CoachContext {
             }
         }
 
-        for r in allRoutines where !RoutineOps.isAIClone(r) {
+        for r in allRoutines where !RoutineOps.isAIClone(r) && !RoutineOps.isArchived(r) {
             for slot in (r["ex"]?.arrayValue ?? []).compactMap(\.object) {
                 if let exId = slot["id"]?.stringValue { registerPlanExercise(exId) }
             }

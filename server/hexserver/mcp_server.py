@@ -211,12 +211,20 @@ def exercise_history(db, name: str, limit: int = 20):
     }
 
 
-def routines(db):
+def routines(db, include_archived: bool = False):
     """The saved routines from the latest document: each exercise's planned sets, reps, weight and rest."""
     state = latest(db) or {}
+    valid_folders = {
+        f["id"].strip()
+        for f in (state.get("routineFolders") or [])
+        if isinstance(f, dict) and isinstance(f.get("id"), str) and f["id"].strip()
+    }
     out = []
     for r in state.get("routines") or []:
         if not isinstance(r, dict) or r.get("aiClone") is True:
+            continue
+        is_archived = r.get("archived") is True
+        if is_archived and not include_archived:
             continue
         exercises = []
         for e in r.get("ex") or []:
@@ -224,7 +232,13 @@ def routines(db):
                 continue
             plan = {k: e[k] for k in ("sets", "reps", "repsMin", "repsMax", "weight", "sec", "min", "restSec", "mode", "note") if e.get(k) not in (None, "")}
             exercises.append({"exercise": name_of(e.get("id"), state), "exercise_id": e.get("id"), **plan})
-        out.append({"id": r.get("id"), "name": r.get("name"), "exercises": exercises})
+        item: dict[str, Any] = {"id": r.get("id"), "name": r.get("name"), "exercises": exercises}
+        fid = r.get("folderId")
+        if isinstance(fid, str) and fid in valid_folders:
+            item["folder_id"] = fid
+        if is_archived:
+            item["archived"] = True
+        out.append(item)
     return {"unit": state.get("unit", "kg"), "routines": out}
 
 
@@ -265,10 +279,10 @@ def build(
         return exercise_history(_db(), name, limit)
 
     @server.tool(annotations=ro)
-    def get_routines() -> dict:
+    def get_routines(include_archived: bool = False) -> dict:
         """The saved routines (the plan): each exercise with its planned sets, reps (or a repsMin–repsMax
         range), weight, hold seconds (`sec`), cardio minutes (`min`), restSec and the lifter's note."""
-        return routines(db)
+        return routines(_db(), include_archived=include_archived)
 
     @server.tool(annotations=ro)
     def get_schema() -> str:

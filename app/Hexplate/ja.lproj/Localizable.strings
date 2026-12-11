@@ -1780,3 +1780,24 @@
 "Last week: recovery" = "先週：リカバリー";
 "Last week: sick" = "先週：体調不良・けが";
 "Protected rest weeks keep your streak without using a freeze." = "保護された休養週はフリーズを消費せずに連続記録を維持します。";
+
+/* Phase 2: Routine folders & archive */
+"New folder" = "新しいフォルダ";
+"Rename folder" = "フォルダ名を変更";
+"Delete folder" = "フォルダを削除";
+"Delete folder?" = "フォルダを削除しますか？";
+"Folder name" = "フォルダ名";
+"Folder options" = "フォルダのオプション";
+"Folder" = "フォルダ";
+"Unfiled" = "未分類";
+"No routines in this folder" = "このフォルダにルーティンはありません";
+"Move to folder" = "フォルダに移動";
+"Archive" = "アーカイブ";
+"Unarchive" = "アーカイブ解除";
+"Archived" = "アーカイブ済み";
+"Archive routine" = "ルーティンをアーカイブ";
+"Unarchive routine" = "ルーティンのアーカイブを解除";
+"Archiving removes it from your schedule; unarchiving does not add it back." = "アーカイブするとスケジュールから外れます。解除しても自動では戻りません。";
+"This routine is used by your active programme and cannot be archived while the programme is running." = "このルーティンは進行中のプログラムで使用されているため、実行中はアーカイブできません。";
+"Routines in “%@” will be moved to Unfiled. None of your routines or workouts will be deleted." = "「%@」内のルーティンは未分類に移動されます。ルーティンやワークアウト記録は削除されません。";
+"Create" = "作成";

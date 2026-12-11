@@ -257,8 +257,11 @@ def measurements(state):
 
 # MARK: plan
 
-def routines(state, include_clones: bool = False):
+def routines(state, include_clones: bool = False, include_archived: bool = False):
     return [
         r for r in (state or {}).get("routines") or []
-        if isinstance(r, dict) and r.get("id") is not None and (include_clones or r.get("aiClone") is not True)
+        if isinstance(r, dict)
+        and r.get("id") is not None
+        and (include_clones or r.get("aiClone") is not True)
+        and (include_archived or r.get("archived") is not True)
     ]

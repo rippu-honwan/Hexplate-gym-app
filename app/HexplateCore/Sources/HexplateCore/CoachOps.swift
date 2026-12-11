@@ -1584,6 +1584,30 @@ public enum CoachOps {
         }
         // Single validation path (Build Note 2): run portable semantic validator first.
         try validateSemantic(ops, against: snapshot.semanticContext)
+        // Live-state guard: reject ops targeting any routine archived after the snapshot was built.
+        let archivedIds = Set(
+            (root["routines"]?.arrayValue ?? []).compactMap(\.object)
+                .filter { RoutineOps.isArchived($0) }
+                .compactMap { $0["id"]?.stringValue }
+        )
+        if !archivedIds.isEmpty {
+            for op in ops {
+                switch op {
+                case .swapExercise(_, let rid, _, _, _, _, _, _),
+                     .setSets(_, let rid, _, _, _, _, _),
+                     .add(_, let rid, _, _, _, _, _):
+                    if archivedIds.contains(rid) { throw ValidationError.unknownRoutine(rid) }
+                case .setWeekSchedule(let days, _, _):
+                    for day in days {
+                        for rid in day.routineIds where archivedIds.contains(rid) {
+                            throw ValidationError.unknownRoutine(rid)
+                        }
+                    }
+                default:
+                    break
+                }
+            }
+        }
         if case .setWeekSchedule(let days, let clearFuture, let reason)? = ops.first {
             return try previewWeekSchedule(
                 ops: ops,

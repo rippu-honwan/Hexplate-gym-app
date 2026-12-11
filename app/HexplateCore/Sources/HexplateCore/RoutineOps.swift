@@ -14,6 +14,241 @@ public enum RoutineOps {
         routine["aiClone"] == .bool(true)
     }
 
+    /// Archived routines remain in `routines[]` for historical references and sync compatibility,
+    /// but are hidden from active plan lists, schedule pickers, Watch snapshots, and AI Coach.
+    public static func isArchived(_ routine: Object) -> Bool {
+        routine["archived"] == .bool(true)
+    }
+
+    // MARK: Folders & Archive
+
+    public struct RoutineFolder: Identifiable, Codable, Equatable, Sendable {
+        public let id: String
+        public var name: String
+
+        public init(id: String, name: String) {
+            self.id = id
+            self.name = name
+        }
+    }
+
+    public static let folderNameMax = 40
+    public static let folderCountMax = 30
+
+    /// Validated routine folders in display order (trimmed names, deduplicated IDs).
+    public static func folders(_ s: Object) -> [RoutineFolder] {
+        var seen = Set<String>()
+        var out: [RoutineFolder] = []
+        for item in s["routineFolders"]?.arrayValue ?? [] {
+            guard let o = item.object,
+                  let rawId = o["id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !rawId.isEmpty,
+                  let rawName = o["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !rawName.isEmpty,
+                  seen.insert(rawId).inserted else { continue }
+            out.append(RoutineFolder(id: rawId, name: String(rawName.prefix(folderNameMax))))
+        }
+        return out
+    }
+
+    /// Resolves a routine's `folderId` only if that folder still exists in `s`; otherwise returns `nil`
+    /// so orphaned routines fall back safely to Unfiled after concurrent delete-vs-move sync merges.
+    public static func folderId(_ routine: Object, in s: Object) -> String? {
+        guard let fid = routine["folderId"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !fid.isEmpty else { return nil }
+        return folders(s).contains { $0.id == fid } ? fid : nil
+    }
+
+    private static func saveFolders(_ s: inout Object, _ list: [RoutineFolder]) {
+        s["routineFolders"] = .array(list.map { .object(["id": .string($0.id), "name": .string($0.name)]) })
+    }
+
+    @discardableResult
+    public static func createFolder(_ s: inout Object, name: String, id: String = newId()) -> RoutineFolder? {
+        let clean = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(folderNameMax))
+        guard !clean.isEmpty, !id.isEmpty else { return nil }
+        var list = folders(s)
+        guard list.count < folderCountMax, !list.contains(where: { $0.id == id }) else { return nil }
+        let created = RoutineFolder(id: id, name: clean)
+        list.append(created)
+        saveFolders(&s, list)
+        return created
+    }
+
+    @discardableResult
+    public static func renameFolder(_ s: inout Object, id: String, name: String) -> Bool {
+        let clean = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(folderNameMax))
+        guard !clean.isEmpty else { return false }
+        var list = folders(s)
+        guard let idx = list.firstIndex(where: { $0.id == id }) else { return false }
+        list[idx].name = clean
+        saveFolders(&s, list)
+        return true
+    }
+
+    /// Deletes a folder and moves its routines back to Unfiled (never deletes routines).
+    public static func deleteFolder(_ s: inout Object, id: String) {
+        let list = folders(s)
+        guard list.contains(where: { $0.id == id }) else { return }
+        saveFolders(&s, list.filter { $0.id != id })
+        if var routines = s["routines"]?.arrayValue {
+            var changed = false
+            for i in routines.indices {
+                guard var r = routines[i].object, r["folderId"]?.stringValue == id else { continue }
+                r["folderId"] = nil
+                routines[i] = .object(r)
+                changed = true
+            }
+            if changed { s["routines"] = .array(routines) }
+        }
+    }
+
+    private static func moveElements<T>(_ array: inout [T], fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        let valid = offsets.filter { array.indices.contains($0) }.sorted()
+        guard !valid.isEmpty else { return }
+        let moving = valid.map { array[$0] }
+        let removedBefore = valid.filter { $0 < destination }.count
+        for idx in valid.reversed() { array.remove(at: idx) }
+        let insertAt = max(0, min(array.count, destination - removedBefore))
+        array.insert(contentsOf: moving, at: insertAt)
+    }
+
+    public static func moveFolders(_ s: inout Object, from offsets: IndexSet, to destination: Int) {
+        var list = folders(s)
+        guard !list.isEmpty else { return }
+        moveElements(&list, fromOffsets: offsets, toOffset: destination)
+        saveFolders(&s, list)
+    }
+
+    public static func setRoutineFolder(_ s: inout Object, routineId: String, folderId: String?) {
+        let targetFolder: String?
+        if let raw = folderId?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            guard folders(s).contains(where: { $0.id == raw }) else { return }
+            targetFolder = raw
+        } else {
+            targetFolder = nil
+        }
+        guard var routines = s["routines"]?.arrayValue,
+              let idx = routines.firstIndex(where: { $0.object?["id"] == .string(routineId) }),
+              var r = routines[idx].object else { return }
+        r["folderId"] = targetFolder.map(JSONValue.string)
+        routines[idx] = .object(r)
+        s["routines"] = .array(routines)
+    }
+
+    /// Reorders the subset of routines identified by `visibleIds` in place while keeping clones,
+    /// archived routines, and routines in other folders anchored at their exact original indices.
+    public static func moveRoutines(_ s: inout Object, visibleIds: [String], from offsets: IndexSet, to destination: Int) {
+        guard var list = s["routines"]?.arrayValue, visibleIds.count > 1 else { return }
+        let visibleSet = Set(visibleIds)
+        let slots = list.indices.filter {
+            guard let id = list[$0].object?["id"]?.stringValue else { return false }
+            return visibleSet.contains(id)
+        }
+        guard slots.count == visibleIds.count else { return }
+        var subset = slots.map { list[$0] }
+        moveElements(&subset, fromOffsets: offsets, toOffset: destination)
+        for (slot, item) in zip(slots, subset) { list[slot] = item }
+        s["routines"] = .array(list)
+    }
+
+    /// Whether a routine may be archived: rejects `aiClone` routines and any routine referenced by
+    /// the currently running programme (`Programmes.status(s, today:)?.programme`).
+    public static func canArchive(_ s: Object, id: String, today: String) -> Bool {
+        guard let routine = (s["routines"]?.arrayValue ?? []).compactMap(\.object)
+            .first(where: { $0["id"] == .string(id) }),
+              !isAIClone(routine) else { return false }
+        if let st = Programmes.status(s, today: today),
+           Programmes.routineIds(s, st.programme).contains(id) {
+            return false
+        }
+        return true
+    }
+
+    /// Archives or unarchives a routine. Mirrors `mcp_write.set_routine_archived` (verified against
+    /// shared fixture `Fixtures/archive-cases.json`).
+    ///
+    /// When archiving: removes the target routine ID and its child `aiClone` IDs from `week`,
+    /// `dayPlan` (`iso >= today`), `queue.ids`, and `rotation.sequence` (wrapping `rotation.at`
+    /// modulo remaining count, or dropping `rotation` when empty/rest-only). Does NOT delete child
+    /// `aiClone` objects from `routines` (left for `pruneExpiredClones`).
+    @discardableResult
+    public static func setRoutineArchived(_ s: inout Object, id: String, archived: Bool, today: String) -> Bool {
+        guard var routines = s["routines"]?.arrayValue,
+              let idx = routines.firstIndex(where: { $0.object?["id"] == .string(id) }),
+              var target = routines[idx].object,
+              !isAIClone(target) else { return false }
+        if archived && !canArchive(s, id: id, today: today) {
+            return false
+        }
+
+        if archived {
+            target["archived"] = .bool(true)
+            routines[idx] = .object(target)
+            s["routines"] = .array(routines)
+        } else {
+            target["archived"] = nil
+            routines[idx] = .object(target)
+            s["routines"] = .array(routines)
+            return true
+        }
+
+        var toClear: Set<String> = [id]
+        for r in routines.compactMap(\.object) where isAIClone(r) && r["cloneOf"] == .string(id) {
+            if let cid = r["id"]?.stringValue, !cid.isEmpty { toClear.insert(cid) }
+        }
+
+        // 1. week
+        if var week = s["week"]?.object {
+            for (day, v) in week {
+                let ids = v.stringValue.map { [$0] } ?? Schedule.strings(v)
+                guard ids.contains(where: toClear.contains) else { continue }
+                let left = ids.filter { !toClear.contains($0) }
+                week[day] = left.isEmpty ? nil : .array(left.map(JSONValue.string))
+            }
+            s["week"] = .object(week)
+        }
+
+        // 2. dayPlan (clear today and future only; preserve past iso < today)
+        if var plan = s["dayPlan"]?.object {
+            for (iso, v) in plan where iso >= today && v.stringValue.map(toClear.contains) == true {
+                plan[iso] = nil
+            }
+            s["dayPlan"] = .object(plan)
+        }
+
+        // 3. queue
+        if var queue = s["queue"]?.object, let rawIds = queue["ids"]?.arrayValue {
+            let kept = rawIds.filter { v in !(v.stringValue.map(toClear.contains) ?? false) }
+            if kept.isEmpty {
+                s["queue"] = nil
+            } else {
+                queue["ids"] = .array(kept)
+                s["queue"] = .object(queue)
+            }
+        }
+
+        // 4. rotation (wrap `at` modulo remaining count; drop rotation if empty or rest-only)
+        if var rot = s["rotation"]?.object, let rawSeq = rot["sequence"]?.arrayValue {
+            let seq = rawSeq.compactMap(\.stringValue)
+            let oldAt = Int(rot["at"]?.num ?? 0)
+            var removedBefore = 0
+            for (i, item) in seq.enumerated() where i < oldAt && toClear.contains(item) {
+                removedBefore += 1
+            }
+            let remaining = seq.filter { !toClear.contains($0) }
+            if remaining.isEmpty || !remaining.contains(where: { $0 != Schedule.rest }) {
+                s["rotation"] = nil
+            } else {
+                let count = remaining.count
+                let wrapped = ((oldAt - removedBefore) % count + count) % count
+                rot["sequence"] = .array(remaining.map(JSONValue.string))
+                rot["at"] = .number(Double(wrapped))
+                s["rotation"] = .object(rot)
+            }
+        }
+
+        return true
+    }
+
     /// Routine IDs currently referenced by any schedule pointer or active session.
     /// When `dayPlanFrom` is provided, only `dayPlan` pins on or after `dayPlanFrom` count as
     /// active references (so past pins do not keep expired `aiClone` routines alive forever).
@@ -124,6 +359,7 @@ public enum RoutineOps {
         copy["aiClone"] = nil
         copy["cloneOf"] = nil
         copy["ephemeralDate"] = nil
+        copy["archived"] = nil
         let name = routine["name"]?.stringValue ?? ""
         if let m = name.wholeMatch(of: /^(.*) \(Copy(?: (\d+))?\)$/) {
             copy["name"] = .string("\(m.1) (Copy \((m.2.flatMap { Int($0) } ?? 1) + 1))")
