@@ -22,13 +22,83 @@ struct ProfileToggle: View {
     }
 }
 
+/// One selectable choice on a pushed Apple-style Settings choice page.
+struct SettingsChoiceOption<Value: Hashable>: Identifiable {
+    let value: Value
+    let title: LocalizedStringKey
+    let detail: LocalizedStringKey
+    var id: Value { value }
+}
+
+/// Native iOS Settings-style pushed single-choice page: each row pairs an option title
+/// with a plain-language subtitle and a trailing accent checkmark, plus a concise footer.
+struct SettingsChoicePage<Value: Hashable>: View {
+    let title: LocalizedStringKey
+    let options: [SettingsChoiceOption<Value>]
+    let selection: Value
+    let footer: LocalizedStringKey?
+    let onSelect: (Value) -> Void
+
+    init(
+        title: LocalizedStringKey,
+        options: [SettingsChoiceOption<Value>],
+        selection: Value,
+        footer: LocalizedStringKey? = nil,
+        onSelect: @escaping (Value) -> Void
+    ) {
+        self.title = title
+        self.options = options
+        self.selection = selection
+        self.footer = footer
+        self.onSelect = onSelect
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(options) { option in
+                    let isSelected = option.value == selection
+                    Button {
+                        onSelect(option.value)
+                    } label: {
+                        HStack(alignment: .top, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(option.title)
+                                    .foregroundStyle(Theme.Ink.primary)
+                                Text(option.detail)
+                                    .font(.footnote)
+                                    .foregroundStyle(Theme.Ink.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            Image(systemName: "checkmark")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(Theme.accent)
+                                .opacity(isSelected ? 1 : 0)
+                                .accessibilityHidden(true)
+                        }
+                        .padding(.vertical, 2)
+                        .contentShape(.rect)
+                        .accessibilityElement(children: .combine)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            } footer: {
+                if let footer { Text(footer) }
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 // MARK: - Modules
 
 struct ModulesPage: View {
     @Environment(AppModel.self) private var model
 
     static let info: [String: (title: LocalizedStringKey, about: LocalizedStringKey, icon: String)] = [
-        "effort": ("Effort", "Rate each set in RIR or RPE, and see in Stats how hard you really push.", "gauge.with.dots.needle.67percent"),
+        "effort": ("Effort", "Rate how hard each set feels (reps left in reserve or 1–10 RPE) and track effort in Analysis.", "gauge.with.dots.needle.67percent"),
         "plates": ("Plates and warm-ups", "The plates to load under every set, and warm-ups that build themselves.", "circle.circle"),
         "strength": ("Strength levels", "Beginner to Elite for your main lifts, measured against your body weight.", "medal"),
         "body": ("Body", "Weigh-ins, measurements, progress photos and your weight goal.", "scalemass"),
@@ -84,6 +154,10 @@ struct AlertsPage: View {
             Section {
                 ProfileToggle(title: "Vibrate", key: "vibrate", fallback: true)
                 ProfileToggle(title: "Flash the screen", key: "timerFlash")
+            } header: {
+                Text("Haptics & screen")
+            } footer: {
+                Text("Triggers when a rest timer ends.")
             }
             Section {
                 ProfileToggle(title: "Spoken cues", key: "spokenCues", subtitle: "Says your next set, “10 seconds” and “Rest is over”, and counts holds down.")
@@ -507,7 +581,8 @@ struct LookPage: View {
                         ProfileToggle(title: "Body weight", key: "showWeightCard", fallback: true, subtitle: "Your latest weigh-in and a quick way to log today’s.")
                     }
                     if Modules.isOn(model.root, "motivation") {
-                        ProfileToggle(title: "Monthly challenges", key: "monthlyChallenges", fallback: true)
+                        ProfileToggle(title: "Monthly challenges", key: "monthlyChallenges", fallback: true,
+                                      subtitle: "Tracks monthly workout goals and awards badges on your trophy shelf.")
                     }
                 } header: {
                     Text("On Profile")

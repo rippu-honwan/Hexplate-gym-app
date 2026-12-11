@@ -116,39 +116,65 @@ struct SettingsView: View {
     @ViewBuilder private var workout: some View {
         Section("Logging") {
             if Modules.isOn(model.root, "effort") {
-                picker("Effort per set", "effort", [("none", "Off"), ("rir", "Reps in reserve"), ("rpe", "RPE")], fallback: "none")
+                choiceRow(
+                    title: "Effort per set",
+                    subtitle: "Optional effort rating per set — RIR or 1–10 RPE.",
+                    key: "effort",
+                    options: Self.effortOptions,
+                    fallback: "none",
+                    footer: "Both scales measure how close you trained to failure — RPE 8 equals about 2 reps in reserve. Switching scales never deletes past ratings."
+                )
             }
             ProfileToggle(title: "Compare sets with last time", key: "setTrend", fallback: true,
                           subtitle: "A small ↑, = or ↓ on each set you finish, against the same set last time.")
             ProfileToggle(title: "In-workout load suggestions", key: "autoRegSuggest", fallback: true,
                           subtitle: "Suggests a small weight adjustment for remaining sets when a set feels much heavier or lighter than planned.")
-            Picker(selection: Binding(
-                get: { AutoRegulation.nutritionPhaseOverride(model.root) },
-                set: { next in model.set("nutritionPhaseOverride", next == .auto ? nil : .string(next.rawValue)) }
-            )) {
-                Text("Auto").tag(AutoRegulation.NutritionPhaseOverride.auto)
-                Text("Deficit").tag(AutoRegulation.NutritionPhaseOverride.deficit)
-                Text("Maintenance").tag(AutoRegulation.NutritionPhaseOverride.maintenance)
-                Text("Surplus").tag(AutoRegulation.NutritionPhaseOverride.surplus)
-            } label: {
-                Text("Nutrition phase")
-                Text("In a deficit, stall deloads wait 1 extra session when load suggestions are on.")
+            choiceRow(
+                title: "Nutrition phase",
+                subtitle: "Adjusts stall deload patience when cutting.",
+                options: Self.nutritionPhaseOptions,
+                selection: AutoRegulation.nutritionPhaseOverride(model.root),
+                footer: "In a deficit, stall deloads wait 1 extra session when load suggestions are on."
+            ) { next in
+                model.set("nutritionPhaseOverride", next == .auto ? nil : .string(next.rawValue))
             }
             ProfileToggle(title: "Collapse completed exercises", key: "collapseCompleted", subtitle: "A finished exercise folds into one line.")
         }
         if Modules.isOn(model.root, "plates") {
             Section("Warm-ups") {
-                picker("Automatic warm-ups", "warmupAuto", [("off", "Off"), ("compounds", "Compound lifts"), ("all", "All lifts")], fallback: "off")
+                choiceRow(
+                    title: "Automatic warm-ups",
+                    subtitle: "Builds progressive lighter sets before your first working set.",
+                    key: "warmupAuto",
+                    options: Self.warmupAutoOptions,
+                    fallback: "off",
+                    footer: "Skipped for cardio, timed sets, very light loads and exercises that already have warm-up sets. Customize percentages in Warm-up ramp."
+                )
                 if let mode = model.root["warmupAuto"]?.stringValue, mode != "off" {
                     NavigationLink { WarmupRampEditor() } label: {
-                        LabeledContent("Warm-up ramp", value: warmupRampSummary)
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Warm-up ramp")
+                                    .foregroundStyle(Theme.Ink.primary)
+                                Text("Custom load percentages and reps for compound warm-ups.")
+                                    .font(.footnote)
+                                    .foregroundStyle(Theme.Ink.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            Text(warmupRampSummary)
+                                .foregroundStyle(Theme.Ink.secondary)
+                                .layoutPriority(1)
+                        }
+                        .padding(.vertical, 1)
                     }
                 }
             }
         }
         Section {
-            stepper("Rest timer", "restSec", fallback: 90, range: 0...600, step: 15)
-            stepper("Rest-pause rest", "restPauseSec", fallback: 15, range: 5...120, step: 5)
+            stepper("Rest timer", "restSec", fallback: 90, range: 0...600, step: 15,
+                    subtitle: "Default countdown between working sets.")
+            stepper("Rest-pause rest", "restPauseSec", fallback: 15, range: 5...120, step: 5,
+                    subtitle: "Short pause between rest-pause or Myo-Reps mini-sets.")
             Picker(selection: Binding(get: { model.root["warmupRestSec"]?.numberValue ?? -1 }, set: { model.set("warmupRestSec", $0 < 0 ? nil : .number($0)) })) {
                 Text("Like the work sets").tag(-1.0)
                 Text("No timer").tag(0.0)
@@ -169,10 +195,18 @@ struct SettingsView: View {
             }
             ProfileToggle(title: "Keep screen awake", key: "keepAwake", fallback: true,
                           subtitle: "The screen stays on while a workout is running, so you don’t have to unlock your phone between sets.")
-            picker("Exercise animations", "gifSize", [("full", "Full"), ("mini", "Small"), ("off", "Off")], fallback: "full")
+            picker("Exercise animations", "gifSize", [("full", "Full"), ("mini", "Small"), ("off", "Off")], fallback: "full",
+                   subtitle: "Demo preview size shown on each exercise during a workout.")
         }
         Section("Fine-tuning") {
-            picker("Default progression", "progDefault", [("linear", "Linear"), ("double", "Double"), ("triple", "Triple"), ("greyskull", "Greyskull LP"), ("off", "Off")], fallback: "linear")
+            choiceRow(
+                title: "Default progression",
+                subtitle: "How new exercises automatically increase weight, reps or sets.",
+                key: "progDefault",
+                options: Self.progressionOptions,
+                fallback: "linear",
+                footer: "Applied to new exercises by default. You can override the progression rule on any individual exercise in a routine."
+            )
             ProfileToggle(title: "Keep timing after target", key: "timedSetOvertime",
                           subtitle: "Timed sets continue up to 15 extra minutes. Tap Done to log the actual duration.")
         }
@@ -196,7 +230,8 @@ struct SettingsView: View {
 
     @ViewBuilder private var plan: some View {
         Section {
-            picker("Week starts on", "weekStart", [(1, "Monday"), (0, "Sunday")], fallback: 1)
+            picker("Week starts on", "weekStart", [(1, "Monday"), (0, "Sunday")], fallback: 1,
+                   subtitle: "First day of the week for volume targets, streaks and calendars.")
             if Schedule.scheduleMode(model.root) == "rotation" {
                 picker("Workouts per week", "weekTarget", [(0, "Off")] + (1...7).map { ($0, "\($0)") }, fallback: 0, zeroIsNil: true)
             }
@@ -204,8 +239,30 @@ struct SettingsView: View {
             if Schedule.scheduleMode(model.root) == "rotation" { Text("A countdown of the week’s workouts on Home. Off says nothing.") }
         }
         Section {
-            NavigationLink("Weekly sets per muscle") { MuscleTargetsEditor() }
-            Button("Load starter plan", systemImage: "list.clipboard") { choosingPlan = true }
+            NavigationLink {
+                MuscleTargetsEditor()
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Weekly sets per muscle")
+                    Text("Set weekly volume targets and Focus / Maintain priorities per muscle.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.Ink.secondary)
+                }
+            }
+            Button {
+                choosingPlan = true
+            } label: {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Load starter plan")
+                        Text("Add a ready-made beginner routine without deleting past workouts.")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.Ink.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "list.clipboard")
+                }
+            }
         }
     }
 
@@ -233,12 +290,20 @@ struct SettingsView: View {
             }
         }
         Section {
-            picker("Weight unit", "unit", [("kg", "kg"), ("lb", "lb")], fallback: "kg")
-            picker("Weight decimals", "wdec", [(1, "1"), (2, "2")], fallback: 1)
-            picker("Speed unit", "speedUnit", [("kmh", "km/h"), ("mph", "mph")], fallback: model.settings.speedUnit)
-            picker("1RM formula", "oneRmFormula", Stats.formulaNames.sorted { $0.value < $1.value }.map { ($0.key, $0.value) }, fallback: "epley")
-        } footer: {
-            Text("How precisely weights are shown.")
+            picker("Weight unit", "unit", [("kg", "kg"), ("lb", "lb")], fallback: "kg",
+                   subtitle: "Default unit for logging and totals. You can still switch kg/lb per exercise.")
+            picker("Weight decimals", "wdec", [(1, "1"), (2, "2")], fallback: 1,
+                   subtitle: "Maximum decimal places shown (e.g. 62.25 vs 62.3).")
+            picker("Speed unit", "speedUnit", [("kmh", "km/h"), ("mph", "mph")], fallback: model.settings.speedUnit,
+                   subtitle: "Used for cardio speed (treadmill, bike).")
+            choiceRow(
+                title: "1RM formula",
+                subtitle: "Formula used to estimate your 1-rep max from multi-rep sets.",
+                key: "oneRmFormula",
+                options: Self.oneRmFormulaOptions,
+                fallback: "epley",
+                footer: "Estimates your 1-rep max (1RM) from multi-rep sets for Strength levels and progress charts. Changing it recalculates charts immediately."
+            )
         }
         Section {
             ProfileToggle(title: "Count warm-ups in volume", key: "volumeWarmups",
@@ -254,7 +319,7 @@ struct SettingsView: View {
             } header: {
                 Text("About you")
             } footer: {
-                Text("Sex and age set the strength level standards.")
+                Text("Sex and birth year set strength level standards; goal weight draws a target line on your weight chart.")
             }
         }
     }
@@ -352,9 +417,102 @@ struct SettingsView: View {
 
     // MARK: Rows bound to the document
 
-    private func picker<T: Hashable>(_ title: LocalizedStringKey, _ key: String, _ options: [(T, String)], fallback: T, zeroIsNil: Bool = false) -> some View {
+    private static let effortOptions: [SettingsChoiceOption<String>] = [
+        .init(value: "none", title: "Off", detail: "Log weight and reps only."),
+        .init(value: "rir", title: "Reps in reserve", detail: "How many more reps you could have done (e.g. RIR 2 = 2 left in the tank)."),
+        .init(value: "rpe", title: "RPE", detail: "How hard the set felt from 1 to 10 (e.g. RPE 8 ≈ 2 reps left)."),
+    ]
+
+    private static let nutritionPhaseOptions: [SettingsChoiceOption<AutoRegulation.NutritionPhaseOverride>] = [
+        .init(value: .auto, title: "Auto", detail: "Detects your phase from recent weigh-ins (8+ days over 2+ weeks)."),
+        .init(value: .deficit, title: "Deficit", detail: "Cutting / calorie deficit — stall deloads wait 1 extra session when load suggestions are on."),
+        .init(value: .maintenance, title: "Maintenance", detail: "Holding body weight steady — standard progression rules."),
+        .init(value: .surplus, title: "Surplus", detail: "Bulking / calorie surplus — standard progression rules."),
+    ]
+
+    private static let warmupAutoOptions: [SettingsChoiceOption<String>] = [
+        .init(value: "off", title: "Off", detail: "Start directly with your working sets."),
+        .init(value: "compounds", title: "Compound lifts", detail: "Adds lighter warm-up sets before multi-joint lifts like squats, presses and rows."),
+        .init(value: "all", title: "All lifts", detail: "Adds lighter warm-up sets before every weighted exercise."),
+    ]
+
+    private static let progressionOptions: [SettingsChoiceOption<String>] = [
+        .init(value: "linear", title: "Linear", detail: "Adds weight each session once you hit target reps. Best for beginners."),
+        .init(value: "double", title: "Double", detail: "Increases reps across your rep range first, then adds weight and resets reps."),
+        .init(value: "triple", title: "Triple", detail: "Increases reps to the top of your range, then adds a set, and adds weight once max sets and reps are hit."),
+        .init(value: "greyskull", title: "Greyskull LP", detail: "Adds weight each session with an AMRAP final set; deloads 10% after stalls."),
+        .init(value: "off", title: "Off", detail: "Uses your routine’s planned weight and reps without automatic increases."),
+    ]
+
+    private static let oneRmFormulaOptions: [SettingsChoiceOption<String>] = [
+        .init(value: "epley", title: "Epley", detail: "Standard all-round estimate; works well across 2–10 reps."),
+        .init(value: "brzycki", title: "Brzycki", detail: "Accurate for heavy sets of 1–10 reps; slightly conservative at higher reps."),
+        .init(value: "weighted", title: "Weighted", detail: "Blends several formulas automatically based on your rep count."),
+        .init(value: "wathan", title: "Wathan", detail: "Exponential curve that stays balanced across low and moderate rep ranges."),
+        .init(value: "mayhew", title: "Mayhew", detail: "Exponential curve based on percentage of 1RM; similar to Wathan."),
+        .init(value: "lombardi", title: "Lombardi", detail: "Power curve that reads slightly lower than Epley on high-rep sets."),
+        .init(value: "lander", title: "Lander", detail: "Linear curve similar to Brzycki, best for moderate reps."),
+        .init(value: "oconner", title: "O’Conner", detail: "Conservative linear estimate that avoids inflating high-rep numbers."),
+    ]
+
+    private func choiceRow(
+        title: LocalizedStringKey,
+        subtitle: LocalizedStringKey? = nil,
+        key: String,
+        options: [SettingsChoiceOption<String>],
+        fallback: String,
+        footer: LocalizedStringKey? = nil
+    ) -> some View {
+        let raw = model.root[key]?.stringValue
+        let selection = raw.flatMap { r in options.contains(where: { $0.value == r }) ? r : nil } ?? fallback
+        return choiceRow(title: title, subtitle: subtitle, options: options, selection: selection, footer: footer) { next in
+            model.set(key, next.isEmpty ? nil : .string(next))
+        }
+    }
+
+    private func choiceRow<T: Hashable>(
+        title: LocalizedStringKey,
+        subtitle: LocalizedStringKey? = nil,
+        options: [SettingsChoiceOption<T>],
+        selection: T,
+        footer: LocalizedStringKey? = nil,
+        onSelect: @escaping (T) -> Void
+    ) -> some View {
+        let currentTitle = options.first(where: { $0.value == selection })?.title ?? options.first?.title ?? ""
+        return NavigationLink {
+            SettingsChoicePage(title: title, options: options, selection: selection, footer: footer, onSelect: onSelect)
+        } label: {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .foregroundStyle(Theme.Ink.primary)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.Ink.secondary)
+                    }
+                }
+                Spacer(minLength: 8)
+                Text(currentTitle)
+                    .foregroundStyle(Theme.Ink.secondary)
+                    .multilineTextAlignment(.trailing)
+                    .layoutPriority(1)
+            }
+            .padding(.vertical, 1)
+        }
+    }
+
+    @ViewBuilder
+    private func picker<T: Hashable>(
+        _ title: LocalizedStringKey,
+        _ key: String,
+        _ options: [(T, String)],
+        fallback: T,
+        zeroIsNil: Bool = false,
+        subtitle: LocalizedStringKey? = nil
+    ) -> some View {
         let has = { (v: T) in options.contains { $0.0 == v } }
-        return Picker(title, selection: Binding<T>(
+        let binding = Binding<T>(
             get: {
                 let v = model.root[key]
                 if let s = v?.stringValue as? T, has(s) { return s }
@@ -364,15 +522,59 @@ struct SettingsView: View {
             set: { value in
                 if let s = value as? String { model.set(key, s.isEmpty ? nil : .string(s)) }
                 if let n = value as? Int { model.set(key, zeroIsNil && n == 0 ? nil : .number(Double(n))) }
-            })) {
-            ForEach(options, id: \.0) { Text(LocalizedStringKey($0.1)).tag($0.0) }
+            }
+        )
+        if let subtitle {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .foregroundStyle(Theme.Ink.primary)
+                    Text(subtitle)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.Ink.secondary)
+                }
+                Spacer(minLength: 8)
+                Picker(title, selection: binding) {
+                    ForEach(options, id: \.0) { Text(LocalizedStringKey($0.1)).tag($0.0) }
+                }
+                .labelsHidden()
+                .tint(Theme.Ink.secondary)
+                .layoutPriority(1)
+            }
+            .padding(.vertical, 1)
+        } else {
+            Picker(title, selection: binding) {
+                ForEach(options, id: \.0) { Text(LocalizedStringKey($0.1)).tag($0.0) }
+            }
         }
     }
 
-    private func stepper(_ title: LocalizedStringKey, _ key: String, fallback: Double, range: ClosedRange<Double>, step: Double) -> some View {
+    private func stepper(
+        _ title: LocalizedStringKey,
+        _ key: String,
+        fallback: Double,
+        range: ClosedRange<Double>,
+        step: Double,
+        subtitle: LocalizedStringKey? = nil
+    ) -> some View {
         let value = model.root[key]?.numberValue ?? fallback
         return Stepper(value: Binding(get: { value }, set: { model.set(key, .number($0)) }), in: range, step: step) {
-            LabeledContent(title, value: Format.seconds(value))
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title)
+                        .foregroundStyle(Theme.Ink.primary)
+                    Spacer(minLength: 4)
+                    Text(Format.seconds(value))
+                        .foregroundStyle(Theme.Ink.secondary)
+                        .monospacedDigit()
+                }
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.Ink.secondary)
+                }
+            }
+            .padding(.vertical, 1)
         }
     }
 
@@ -566,11 +768,17 @@ struct ServerSection: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                Toggle("Write sync changes", isOn: $sync.writes)
-                Toggle("Upload meal photos to server", isOn: $sync.uploadMealPhotos)
-                    .onChange(of: sync.uploadMealPhotos) { _, on in
-                        if on && sync.writes { sync.run(model) }
-                    }
+                Toggle(isOn: $sync.writes) {
+                    Text("Write sync changes")
+                    Text("Off runs dry-run checks only and writes sync-log.txt without changing synced data.")
+                }
+                Toggle(isOn: $sync.uploadMealPhotos) {
+                    Text("Upload meal photos to server")
+                    Text("Includes saved meal photos in server backups and the web dashboard.")
+                }
+                .onChange(of: sync.uploadMealPhotos) { _, on in
+                    if on && sync.writes { sync.run(model) }
+                }
                 Button("Sync now") { Task { busy = true; await sync.run(model)?.value; busy = false } }
                     .disabled(busy)
                 Button("Disconnect", role: .destructive) { sync.disconnect() }
@@ -585,7 +793,7 @@ struct ServerSection: View {
             }
         } footer: {
             if sync.paired {
-                Text("Off: a sync only works out what it would change and writes it to sync-log.txt. Watch motion files are sent either way. Meal photo sync is off by default; when enabled, saved meal photos are uploaded to your server and included in server backups for the web dashboard.")
+                Text("Watch motion files are always uploaded to your server regardless of sync write mode.")
             } else {
                 Text("On the computer, open Hexplate, then Settings → Pair a phone, and enter the code it shows.")
             }
