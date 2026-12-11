@@ -15,7 +15,8 @@ extension AppModel {
         guard active == nil else { return }
         let bw = history?.weighIns.last?.weight
         let sessionId = RoutineOps.newId(now: now)
-        let session = Session.begin(root, routineIds: routineIds, bodyweight: bw, id: sessionId, now: now, day: today, catalog: catalog)
+        let tolerance = AutoRegulation.deficitStallTolerance(root, today: today)
+        let session = Session.begin(root, routineIds: routineIds, bodyweight: bw, id: sessionId, now: now, day: today, catalog: catalog, extraStallTolerance: tolerance)
         change { $0["active"] = .object(session) }
         WatchBridge.shared.send()
         WatchBridge.shared.openOnWatch(workoutId: sessionId)
@@ -596,12 +597,18 @@ struct WorkoutView: View {
                     let target = ent["target"]?.object ?? [:]
                     let mode = RoutineOps.mode(target.merging(["id": .string(exId)]) { a, _ in a }, catalog: model.catalog)
                     let setLabel = SetRow.describe(rawSet.object ?? [:], mode: mode, storedUnit: storedUnit, displayUnit: displayUnit)
+                    let rawVelReps: [Double] = {
+                        guard !Session.isWarmup(rawSet),
+                              let arr = rawSet.object?["vel"]?.object?["reps"]?.arrayValue else { return [] }
+                        return arr.compactMap(\.numberValue)
+                    }()
                     let hud = FormVideoHUD(
                         exerciseName: name(ent),
                         setLabel: setLabel,
                         rir: rawSet.object?["rir"]?.numberValue,
                         rpe: rawSet.object?["rpe"]?.numberValue,
                         velocityLoss: Session.isWarmup(rawSet) ? nil : rawSet.object?["vel"]?.object?["loss"]?.numberValue,
+                        repSpeeds: rawVelReps,
                         date: model.active?["d"]?.stringValue
                     )
                     FormVideoPlayerSheet(ref: ref, hud: hud) {
@@ -651,7 +658,10 @@ struct WorkoutView: View {
                 ForEach(addableRoutines.indices, id: \.self) { i in
                     let r = addableRoutines[i], id = r["id"]?.stringValue ?? ""
                     let empty = (r["ex"]?.arrayValue ?? []).isEmpty
-                    Button(r["name"]?.stringValue ?? String(localized: "Routine")) { model.changeActive { ActiveEdit.addRoutine(&$0, model.root, r, catalog: model.catalog) } }
+                    Button(r["name"]?.stringValue ?? String(localized: "Routine")) {
+                        let tol = AutoRegulation.deficitStallTolerance(model.root, today: model.today)
+                        model.changeActive { ActiveEdit.addRoutine(&$0, model.root, r, catalog: model.catalog, extraStallTolerance: tol) }
+                    }
                         .disabled(inSession.contains(Schedule.canonical(model.root, id)) || empty)
                 }
             } }
@@ -1232,15 +1242,24 @@ private struct SetRow: View {
             }
         }
         ForEach(Array((o["clusters"]?.arrayValue ?? []).enumerated()), id: \.offset) { k, burst in
-            extraRow(StatusPill(text: "Burst", systemImage: "bolt")) {
+            let isMyo = o["type"] == .string("myorep")
+            extraRow(StatusPill(text: isMyo ? "Myo" : "Burst", systemImage: isMyo ? "bolt.fill" : "bolt")) {
                 EmptyView()
             } reps: {
                 field(burst.object?["r"], unit: String(localized: "reps")) { v in edit { $0.edited("clusters", k, "r", v) } }
             }
         }
         let velLoss = !Session.isWarmup(row) && Session.hasCompletedWork(row) ? o["vel"]?.object?["loss"]?.numberValue.flatMap { $0 >= 0 && $0 <= 1 ? $0 : nil } : nil
+        let velRirHint: Int? = {
+            guard Modules.isOn(model.root, "effort"),
+                  model.root["velRirHint"] == .bool(true),
+                  !Session.isWarmup(row), Session.hasCompletedWork(row),
+                  let arr = o["vel"]?.object?["reps"]?.arrayValue else { return nil }
+            let reps = arr.compactMap(\.numberValue)
+            return WorkoutSet.Velocity.experimentalRIRHint(normalizedReps: reps)
+        }()
         let videoRef = Modules.isOn(model.root, "videos") ? FormVideos.ofSet(row) : nil
-        if velLoss != nil || videoRef != nil {
+        if velLoss != nil || velRirHint != nil || videoRef != nil {
             HStack(spacing: 10) {
                 if let loss = velLoss {
                     let pct = Int((loss * 100).rounded())
@@ -1253,6 +1272,12 @@ private struct SetRow: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(Theme.Ink.secondary)
                     .accessibilityLabel(tr("Relative velocity loss {0}%", pct))
+                }
+                if let hint = velRirHint {
+                    Text(verbatim: "~\(hint) RIR (exp.)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(Theme.Ink.secondary)
+                        .accessibilityLabel(tr("Experimental velocity hint: about {0} RIR", hint))
                 }
                 if videoRef != nil {
                     Button {
@@ -1439,15 +1464,22 @@ private struct SetRow: View {
                 Toggle("Taken to failure", systemImage: "gauge.with.dots.needle.100percent", isOn: Binding(
                     get: { SetEdit.isFailure(row) }, set: { _ in change { SetEdit.toggleFailure($0, index) } }))
             }
-            if !warm && mode == "reps" && o["type"] != .string("restpause") {
+            if !warm && mode == "reps" && o["type"] != .string("restpause") && o["type"] != .string("myorep") {
                 Button("Drop set", systemImage: "arrow.down.right") {
                     change { var r = $0; r[index] = Session.addingDrop(r[index], step: step, storedUnit: storedUnit, displayUnit: displayUnit); return r }
                 }
             }
-            if !warm && mode == "reps" && o["type"] != .string("dropset") {
+            if !warm && mode == "reps" && o["type"] != .string("dropset") && o["type"] != .string("myorep") {
                 Button("Rest-pause burst", systemImage: "bolt") {
                     let sec = model.root["restPauseSec"]?.numberValue ?? 15
                     change { var r = $0; r[index] = Session.addingCluster(r[index], restSec: sec); return r }
+                    timer.start(sec, alerts: .init(model.root))
+                }
+            }
+            if !warm && mode == "reps" && o["type"] != .string("dropset") && o["type"] != .string("restpause") {
+                Button("Myo-reps mini-set", systemImage: "bolt.fill") {
+                    let sec = model.root["restPauseSec"]?.numberValue ?? 15
+                    change { var r = $0; r[index] = Session.addingMyoRep(r[index], restSec: sec); return r }
                     timer.start(sec, alerts: .init(model.root))
                 }
             }
@@ -1684,6 +1716,8 @@ private struct FinishSummary: View {
     @State private var selectedIds: Set<String> = []
     @State private var routineApplied = false
     @State private var initializedDiff = false
+    @State private var feedbackDraft: [String: AutoRegulation.MuscleFeedback] = [:]
+    @State private var feedbackSaved = false
 
     var body: some View {
         let w = summary.workout
@@ -1691,6 +1725,9 @@ private struct FinishSummary: View {
         let sets = entries.flatMap { $0["sets"]?.arrayValue ?? [] }.filter { Session.hasCompletedWork($0) && !Session.isWarmup($0) }.count
         let minutes = ((w["end"]?.numberValue ?? 0) - (w["start"]?.numberValue ?? 0)) / 1000
         let prs = (w["prs"]?.arrayValue ?? []).compactMap(\.stringValue)
+        let showBioFeedback = Modules.isOn(model.root, "effort") && model.root["autoRegSuggest"] != .bool(false)
+        let workedMuscles = showBioFeedback ? AutoRegulation.trainedMuscles(in: w, catalog: model.catalog, limit: 3) : []
+        let workoutKey = WorkoutEdit.key(w)
         NavigationStack {
             List {
                 Section {
@@ -1707,6 +1744,57 @@ private struct FinishSummary: View {
                         ForEach(prs, id: \.self) { id in
                             Label(model.catalog[id]?.displayName ?? id, systemImage: "trophy.fill").foregroundStyle(Theme.record)
                         }
+                    }
+                    .bentoRowSurface()
+                }
+                if !workedMuscles.isEmpty {
+                    Section {
+                        ForEach(workedMuscles, id: \.self) { slug in
+                            let hasPicked = feedbackDraft[slug] != nil
+                            let current = feedbackDraft[slug] ?? AutoRegulation.MuscleFeedback(pump: 2, soreness: 2, joint: 1)
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(LocalizedStringKey(model.catalog.muscleName(slug)))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Theme.Ink.primary)
+                                feedbackRow(
+                                    title: "Pump",
+                                    selection: current.pump,
+                                    isPicked: hasPicked,
+                                    labels: ["Low", "Good", "High"]
+                                ) { val in
+                                    saveFeedback(workoutKey: workoutKey, slug: slug, next: .init(pump: val, soreness: current.soreness, joint: current.joint))
+                                }
+                                feedbackRow(
+                                    title: "Soreness",
+                                    selection: current.soreness,
+                                    isPicked: hasPicked,
+                                    labels: ["Fresh", "Moderate", "High"]
+                                ) { val in
+                                    saveFeedback(workoutKey: workoutKey, slug: slug, next: .init(pump: current.pump, soreness: val, joint: current.joint))
+                                }
+                                feedbackRow(
+                                    title: "Joints",
+                                    selection: current.joint,
+                                    isPicked: hasPicked,
+                                    labels: ["Good", "Tight", "Discomfort"]
+                                ) { val in
+                                    saveFeedback(workoutKey: workoutKey, slug: slug, next: .init(pump: current.pump, soreness: current.soreness, joint: val))
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    } header: {
+                        HStack {
+                            Text("How did it feel?").editorialHeader()
+                            Spacer()
+                            if feedbackSaved {
+                                Text("Saved")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(Theme.accent)
+                            }
+                        }
+                    } footer: {
+                        Text("Optional. Quick muscle feel feeds weekly recovery cues in Analysis.")
                     }
                     .bentoRowSurface()
                 }
@@ -1761,7 +1849,48 @@ private struct FinishSummary: View {
                 selectedIds = Set(diff.items.filter { $0.kind != .repsChanged }.map(\.id))
             }
         }
-        .presentationDetents(summary.diff == nil ? [.medium] : [.medium, .large])
+        .presentationDetents(summary.diff == nil && workedMuscles.isEmpty ? [.medium] : [.medium, .large])
+    }
+
+    private func saveFeedback(workoutKey: String, slug: String, next: AutoRegulation.MuscleFeedback) {
+        feedbackDraft[slug] = next
+        let valid = Set(model.catalog.meta.muscles)
+        let snapshot = feedbackDraft
+        let now = model.now
+        model.change { s in
+            _ = AutoRegulation.setWorkoutFeedback(&s, workoutId: workoutKey, feedback: snapshot, validMuscles: valid, now: now)
+        }
+        feedbackSaved = true
+    }
+
+    @ViewBuilder
+    private func feedbackRow(title: LocalizedStringKey, selection: Int, isPicked: Bool, labels: [LocalizedStringKey], onPick: @escaping (Int) -> Void) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(Theme.Ink.secondary)
+                .frame(width: 66, alignment: .leading)
+            HStack(spacing: 6) {
+                ForEach(Array(labels.enumerated()), id: \.offset) { idx, label in
+                    let value = idx + 1
+                    let active = selection == value && isPicked
+                    Button {
+                        onPick(value)
+                    } label: {
+                        Text(label)
+                            .font(.caption2.weight(active ? .semibold : .regular))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(active ? Theme.accent.opacity(0.22) : Color.secondary.opacity(0.10))
+                            )
+                            .foregroundStyle(active ? Theme.accent : Theme.Ink.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
     }
 
     private func exName(_ id: String) -> String { model.catalog[id]?.displayName ?? id }

@@ -44,6 +44,7 @@ protocol HealthReading: Sendable {
     func readExternalNutritionSeries(from: String, to: String, excludedBundleIds: Set<String>) async -> [String: Nutrition.Macros]?
     func readExternalMeals(on day: String, excludedBundleIds: Set<String>) async -> [ExternalMealSummary]?
     func readReadinessSignals(today: String, now: Date) async -> Readiness.HealthSignals?
+    func readDailyHealthSeries(days: Int, today: String) async -> [Correlations.DailyHealthPoint]?
     func nutritionSources() async -> [NutritionSource]
     func applyMealOp(_ op: Nutrition.HealthSyncOp) async throws
 }
@@ -408,6 +409,89 @@ actor HealthClient: HealthReading {
         }
     }
 
+    /// Single batched 3-query HealthKit read (sleep, HRV, RHR over `[today - days, today]`) bucketed
+    /// in memory per day using `Readiness.overnightWindow` and `Readiness.summarizeSleep`.
+    func readDailyHealthSeries(days: Int, today: String) async -> [Correlations.DailyHealthPoint]? {
+        guard isAvailable, days > 0 else { return nil }
+        let cal = Calendar.current
+        guard let endWindow = Readiness.overnightWindow(for: today, calendar: cal),
+              let firstDay = Day.adding(-(days - 1), to: today),
+              let startWindow = Readiness.overnightWindow(for: firstDay, calendar: cal) else {
+            return []
+        }
+        let now = Date()
+        do {
+            let sleepQuery = HKSampleQueryDescriptor(
+                predicates: [.categorySample(type: Self.sleep, predicate: HKQuery.predicateForSamples(withStart: startWindow.start, end: endWindow.end, options: []))],
+                sortDescriptors: [SortDescriptor(\.startDate)]
+            )
+            let hrvQuery = HKSampleQueryDescriptor(
+                predicates: [.quantitySample(type: Self.hrv, predicate: HKQuery.predicateForSamples(withStart: startWindow.start, end: endWindow.end, options: []))],
+                sortDescriptors: [SortDescriptor(\.startDate)]
+            )
+            let rhrQuery = HKSampleQueryDescriptor(
+                predicates: [.quantitySample(type: Self.restingHR, predicate: HKQuery.predicateForSamples(withStart: startWindow.start, end: now, options: []))],
+                sortDescriptors: [SortDescriptor(\.startDate)]
+            )
+
+            async let sleepRaw = sleepQuery.result(for: store)
+            async let hrvRaw = hrvQuery.result(for: store)
+            async let rhrRaw = rhrQuery.result(for: store)
+
+            let sleepSamples: [Readiness.SleepSample] = try await sleepRaw.compactMap { sample in
+                guard let stage = Self.mapSleepStage(sample.value) else { return nil }
+                let src = sample.sourceRevision.source
+                return Readiness.SleepSample(
+                    start: sample.startDate,
+                    end: sample.endDate,
+                    stage: stage,
+                    sourceId: src.bundleIdentifier,
+                    sourceName: src.name
+                )
+            }
+
+            let msUnit = HKUnit.secondUnit(with: .milli)
+            var hrvByDay: [String: [Double]] = [:]
+            for sample in try await hrvRaw {
+                let d = Day.iso(sample.startDate)
+                let v = sample.quantity.doubleValue(for: msUnit)
+                if v.isFinite && v > 0 { hrvByDay[d, default: []].append(v) }
+            }
+
+            let bpmUnit = HKUnit.count().unitDivided(by: .minute())
+            var rhrByDay: [String: [Double]] = [:]
+            for sample in try await rhrRaw {
+                let d = Day.iso(sample.startDate)
+                let v = sample.quantity.doubleValue(for: bpmUnit)
+                if v.isFinite && v > 0 { rhrByDay[d, default: []].append(v) }
+            }
+
+            func median(_ xs: [Double]) -> Double? {
+                guard !xs.isEmpty else { return nil }
+                let s = xs.sorted()
+                let m = s.count / 2
+                return s.count % 2 == 1 ? s[m] : (s[m - 1] + s[m]) / 2.0
+            }
+
+            var out: [Correlations.DailyHealthPoint] = []
+            out.reserveCapacity(days)
+            for offset in stride(from: -(days - 1), through: 0, by: 1) {
+                guard let day = Day.adding(offset, to: today),
+                      let win = Readiness.overnightWindow(for: day, calendar: cal) else { continue }
+                let daySleepSamples = sleepSamples.filter { $0.end > win.start && $0.start < win.end }
+                let sleepHours = Readiness.summarizeSleep(daySleepSamples, windowStart: win.start, windowEnd: win.end, now: now)?.totalHours
+                let hrvMs = hrvByDay[day].flatMap(median)
+                let rhrBpm = rhrByDay[day].flatMap(median)
+                if sleepHours != nil || hrvMs != nil || rhrBpm != nil {
+                    out.append(Correlations.DailyHealthPoint(day: day, sleepHours: sleepHours, hrvMs: hrvMs, rhrBpm: rhrBpm))
+                }
+            }
+            return out
+        } catch {
+            return nil
+        }
+    }
+
     /// Maps `HKCategoryValueSleepAnalysis` raw values explicitly and ignores unknown future values.
     /// Raw value 1 (`asleepUnspecified`) also covers the deprecated `.asleep` value.
     private static func mapSleepStage(_ rawValue: Int) -> Readiness.SleepStage? {
@@ -595,6 +679,22 @@ actor FakeHealthClient: HealthReading {
         appliedOps.append(op)
     }
 
+    func readDailyHealthSeries(days: Int, today: String) async -> [Correlations.DailyHealthPoint]? {
+        guard isAvailable, !unavailable else { return nil }
+        var out: [Correlations.DailyHealthPoint] = []
+        for offset in stride(from: -(min(days, 30) - 1), through: 0, by: 1) {
+            guard let day = Day.adding(offset, to: today) else { continue }
+            let good = abs(offset) % 2 == 0
+            out.append(Correlations.DailyHealthPoint(
+                day: day,
+                sleepHours: good ? 7.9 : 6.2,
+                hrvMs: good ? 60 : 50,
+                rhrBpm: good ? 55 : 59
+            ))
+        }
+        return out
+    }
+
     private func sampleMeals(today: String) -> [ExternalMealSummary] {
         var items: [ExternalMealSummary] = [
             ExternalMealSummary(
@@ -666,6 +766,8 @@ final class HealthService {
     private(set) var readinessSignals: Readiness.HealthSignals?
     private(set) var readinessUnavailable = false
     private(set) var availableSources: [NutritionSource] = []
+    private(set) var dailyHealthSeries: [Correlations.DailyHealthPoint] = []
+    private var dailyHealthSeriesDay: String?
 
     var excludedSourceIds: Set<String> {
         didSet {
@@ -753,6 +855,15 @@ final class HealthService {
             load: load,
             externalToday: externalToday
         )
+    }
+
+    func refreshDailyHealthSeriesIfNeeded(root: [String: JSONValue], today: String) async {
+        guard isEnabled(root: root), Modules.isOn(root, "insights") else { return }
+        guard dailyHealthSeriesDay != today else { return }
+        if let series = await client.readDailyHealthSeries(days: 90, today: today) {
+            dailyHealthSeries = series
+            dailyHealthSeriesDay = today
+        }
     }
 
     func startObservingUnlock(model: AppModel) {

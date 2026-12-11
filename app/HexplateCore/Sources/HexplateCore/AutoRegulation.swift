@@ -219,10 +219,460 @@ public enum AutoRegulation {
     }
 
     private static func isSpecialRow(_ row: Object) -> Bool {
-        if row["type"] == .string("dropset") || row["type"] == .string("restpause") { return true }
+        if row["type"] == .string("dropset") || row["type"] == .string("restpause") || row["type"] == .string("myorep") { return true }
         if let drops = row["drops"]?.arrayValue, !drops.isEmpty { return true }
         if let clusters = row["clusters"]?.arrayValue, !clusters.isEmpty { return true }
         if Session.isSideSet(.object(row)) { return true }
         return false
+    }
+
+    // MARK: - F10b: Post-Workout Micro Bio-Feedback & Per-Muscle Volume Guidance
+
+    /// Quick 3-axis subjective check-in stored on a completed workout under `workout["feedback"][muscleSlug]`.
+    /// Sync semantics: `SyncStamps.stampEntry` tracks `feedback` as a single `_f["feedback"]` field,
+    /// so concurrent edits to different muscles on two devices resolve whole-object LWW.
+    public struct MuscleFeedback: Codable, Equatable, Sendable {
+        /// 1 = Low, 2 = Good, 3 = High
+        public let pump: Int
+        /// 1 = Fresh, 2 = Moderate, 3 = High
+        public let soreness: Int
+        /// 1 = Good, 2 = Tight, 3 = Discomfort
+        public let joint: Int
+
+        public init(pump: Int, soreness: Int, joint: Int) {
+            self.pump = Self.clamp(pump)
+            self.soreness = Self.clamp(soreness)
+            self.joint = Self.clamp(joint)
+        }
+
+        private static func clamp(_ v: Int) -> Int { min(3, max(1, v)) }
+
+        public var jsonValue: JSONValue {
+            .object([
+                "pump": .number(Double(pump)),
+                "soreness": .number(Double(soreness)),
+                "joint": .number(Double(joint)),
+            ])
+        }
+
+        public static func from(_ value: JSONValue?) -> MuscleFeedback? {
+            guard let o = value?.object,
+                  let p = o["pump"]?.numberValue, p.isFinite,
+                  let s = o["soreness"]?.numberValue, s.isFinite,
+                  let j = o["joint"]?.numberValue, j.isFinite else { return nil }
+            return MuscleFeedback(pump: Int(p.rounded()), soreness: Int(s.rounded()), joint: Int(j.rounded()))
+        }
+    }
+
+    /// Per-muscle advice derived in strict top-down precedence from recent 21-day bio-feedback.
+    /// Joint discomfort maps to per-muscle `.swapOrReduce` / `.monitorJoint`, never a global deload.
+    public enum VolumeAdvice: String, Equatable, Sendable {
+        case swapOrReduce
+        case monitorJoint
+        case reduceSets
+        case roomForMore
+        case onTrack
+
+        var priorityRank: Int {
+            switch self {
+            case .swapOrReduce: 0
+            case .monitorJoint: 1
+            case .reduceSets: 2
+            case .roomForMore: 3
+            case .onTrack: 4
+            }
+        }
+    }
+
+    public struct FeedbackSample: Equatable, Sendable {
+        public let day: String
+        public let feedback: MuscleFeedback
+
+        public init(day: String, feedback: MuscleFeedback) {
+            self.day = day
+            self.feedback = feedback
+        }
+    }
+
+    public struct FeedbackGuidance: Identifiable, Equatable, Sendable {
+        public var id: String { muscle }
+        public let muscle: String
+        public let advice: VolumeAdvice
+        public let latest: MuscleFeedback
+        public let sessionsCount: Int
+
+        public init(muscle: String, advice: VolumeAdvice, latest: MuscleFeedback, sessionsCount: Int) {
+            self.muscle = muscle
+            self.advice = advice
+            self.latest = latest
+            self.sessionsCount = sessionsCount
+        }
+    }
+
+    /// Top `limit` worked muscles in a completed workout (using canonical muscle slugs with completed work sets).
+    public static func trainedMuscles(in workout: Object, catalog: ExerciseCatalog, limit: Int = 3) -> [String] {
+        let canonical = Set(Stats.defaultTargets.map(\.slug))
+        var scores: [String: Double] = [:]
+        for entry in (workout["entries"]?.arrayValue ?? []).compactMap(\.object) {
+            let workSets = (entry["sets"]?.arrayValue ?? []).filter { Session.hasCompletedWork($0) && !Session.isWarmup($0) }.count
+            guard workSets > 0,
+                  let exId = entry["id"]?.stringValue,
+                  let ex = catalog[exId] else { continue }
+            for (slug, share) in catalog.muscleWeights(of: ex) where share > 0 && canonical.contains(slug) {
+                scores[slug, default: 0] += Double(workSets) * share
+            }
+        }
+        return scores
+            .sorted { a, b in abs(a.value - b.value) > 1e-6 ? a.value > b.value : a.key < b.key }
+            .prefix(max(0, limit))
+            .map(\.key)
+    }
+
+    /// Reads normalized `workout["feedback"]`, optionally filtering to `validMuscles`.
+    public static func workoutFeedback(of workout: Object, validMuscles: Set<String>? = nil) -> [String: MuscleFeedback] {
+        guard let map = workout["feedback"]?.object else { return [:] }
+        var out: [String: MuscleFeedback] = [:]
+        for (slug, raw) in map {
+            if let validMuscles, !validMuscles.contains(slug) { continue }
+            if let fb = MuscleFeedback.from(raw) { out[slug] = fb }
+        }
+        return out
+    }
+
+    /// Writes clamped bio-feedback onto a saved workout and bumps `_ts` so `SyncStamps.stampChange`
+    /// stamps `_f["feedback"]` for `HexMerge`. Unknown muscle slugs are dropped.
+    @discardableResult
+    public static func setWorkoutFeedback(
+        _ state: inout Object,
+        workoutId: String,
+        feedback: [String: MuscleFeedback],
+        validMuscles: Set<String>,
+        now: Double
+    ) -> Bool {
+        guard var workouts = state["workouts"]?.arrayValue,
+              let idx = workouts.firstIndex(where: { $0.object.map(WorkoutEdit.key) == workoutId }),
+              var w = workouts[idx].object else { return false }
+
+        var clean: Object = [:]
+        for (slug, fb) in feedback where validMuscles.contains(slug) {
+            clean[slug] = MuscleFeedback(pump: fb.pump, soreness: fb.soreness, joint: fb.joint).jsonValue
+        }
+        let nextVal: JSONValue? = clean.isEmpty ? nil : .object(clean)
+        if w["feedback"] == nextVal { return false }
+        w["feedback"] = nextVal
+        w["_ts"] = .number(now)
+        workouts[idx] = .object(w)
+        state["workouts"] = .array(workouts)
+        return true
+    }
+
+    /// Strict top-down matrix evaluation for a single muscle's chronological samples within 21 days of `today`.
+    public static func evaluateFeedbackAdvice(
+        samples: [FeedbackSample],
+        today: String,
+        weekStart: Int
+    ) -> VolumeAdvice {
+        guard let todayDate = Day.date(today) else { return .onTrack }
+        let cal = Calendar(identifier: .gregorian)
+        let recent = samples.compactMap { sample -> (sample: FeedbackSample, daysAgo: Int)? in
+            guard let d = Day.date(sample.day),
+                  let diff = cal.dateComponents([.day], from: d, to: todayDate).day,
+                  diff >= 0, diff <= 21 else { return nil }
+            return (sample, diff)
+        }
+        guard let latest = recent.last else { return .onTrack }
+
+        // Row 1: joint == 3 in >= 2 sessions within 14d OR across >= 2 distinct weeks within 21d.
+        let jointDiscomfort = recent.filter { $0.sample.feedback.joint == 3 }
+        let discomfortIn14d = jointDiscomfort.filter { $0.daysAgo <= 14 }.count
+        let discomfortWeeks = Set(jointDiscomfort.compactMap { Schedule.weekKey($0.sample.day, weekStart: weekStart) }).count
+        if discomfortIn14d >= 2 || discomfortWeeks >= 2 {
+            return .swapOrReduce
+        }
+
+        // Row 2: joint == 3 in latest session only.
+        if latest.sample.feedback.joint == 3 {
+            return .monitorJoint
+        }
+
+        // Row 3: joint <= 2 && soreness == 3 && pump == 1 in >= 2 recent sessions within 21d.
+        let overloadCount = recent.filter {
+            let fb = $0.sample.feedback
+            return fb.joint <= 2 && fb.soreness == 3 && fb.pump == 1
+        }.count
+        if overloadCount >= 2 {
+            return .reduceSets
+        }
+
+        // Row 4: joint == 1 && soreness == 1 && pump <= 2 in >= 2 recent sessions within 21d.
+        let underStimCount = recent.filter {
+            let fb = $0.sample.feedback
+            return fb.joint == 1 && fb.soreness == 1 && fb.pump <= 2
+        }.count
+        if underStimCount >= 2 {
+            return .roomForMore
+        }
+
+        return .onTrack
+    }
+
+    /// Per-muscle actionable guidance from recent 21-day workout bio-feedback, ordered by severity then slug.
+    public static func weeklyVolumeGuidance(
+        _ state: Object,
+        today: String,
+        catalog: ExerciseCatalog
+    ) -> [FeedbackGuidance] {
+        guard Day.date(today) != nil else { return [] }
+        let weekStart = state["weekStart"] == .number(0) ? 0 : 1
+        let validMuscles = Set(catalog.meta.muscles)
+        let workouts = (state["workouts"]?.arrayValue ?? []).compactMap(\.object).enumerated()
+            .compactMap { idx, w -> (day: String, start: Double, idx: Int, w: Object)? in
+                guard let d = w["d"]?.stringValue, d.count == 10 else { return nil }
+                return (d, w["start"]?.num ?? 0, idx, w)
+            }
+            .sorted { a, b in
+                if a.day != b.day { return a.day < b.day }
+                if a.start != b.start { return a.start < b.start }
+                return a.idx < b.idx
+            }
+
+        var byMuscle: [String: [FeedbackSample]] = [:]
+        for item in workouts {
+            let fbMap = workoutFeedback(of: item.w, validMuscles: validMuscles)
+            for (slug, fb) in fbMap {
+                byMuscle[slug, default: []].append(FeedbackSample(day: item.day, feedback: fb))
+            }
+        }
+
+        var out: [FeedbackGuidance] = []
+        for (slug, samples) in byMuscle {
+            let advice = evaluateFeedbackAdvice(samples: samples, today: today, weekStart: weekStart)
+            guard advice != .onTrack, let latest = samples.last else { continue }
+            out.append(FeedbackGuidance(muscle: slug, advice: advice, latest: latest.feedback, sessionsCount: samples.count))
+        }
+        return out.sorted { a, b in
+            if a.advice.priorityRank != b.advice.priorityRank { return a.advice.priorityRank < b.advice.priorityRank }
+            return a.muscle < b.muscle
+        }
+    }
+
+    // MARK: - F10c: Mesocycle Muscle Priority (Option b — Writes Explicit `muscleTargets`)
+
+    public enum MusclePriority: String, CaseIterable, Equatable, Sendable {
+        case maintain
+        case normal
+        case focus
+    }
+
+    /// Exact fallback weekly set range `Stats.target` uses for `slug`.
+    public static func defaultTargetBand(for slug: String) -> [Double]? {
+        Stats.defaultTargets.first(where: { $0.slug == slug })?.range
+    }
+
+    /// Integer `[lo, hi]` weekly set band in `0...40` (`lo <= hi`) for a priority preset.
+    /// Matches `server/hexserver/stats.py target_of()` constraints directly.
+    public static func targetBand(for slug: String, priority: MusclePriority) -> [Double]? {
+        guard let def = defaultTargetBand(for: slug), def.count == 2 else { return nil }
+        let lo0 = max(0, min(40, def[0].rounded()))
+        let hi0 = max(lo0, min(40, def[1].rounded()))
+        switch priority {
+        case .normal:
+            return [lo0, hi0]
+        case .focus:
+            let lo = min(40, lo0 + 2)
+            let hi = max(lo, min(40, hi0 + 2))
+            return [lo, hi]
+        case .maintain:
+            let lo = max(2, lo0 - 2)
+            let hi = max(lo, min(40, max(4, lo0)))
+            return [lo, hi]
+        }
+    }
+
+    /// Writes explicit `muscleTargets[slug]` and `musclePriority[slug]` as a single source of truth.
+    /// Selecting `.normal` removes both keys so `Stats.target` and `server/hexserver/stats.py` use defaults.
+    public static func setMusclePriority(_ state: inout Object, slug: String, priority: MusclePriority) {
+        var targets = state["muscleTargets"]?.object ?? [:]
+        var priorities = state["musclePriority"]?.object ?? [:]
+        switch priority {
+        case .normal:
+            targets[slug] = nil
+            priorities[slug] = nil
+        case .focus, .maintain:
+            guard let band = targetBand(for: slug, priority: priority) else { return }
+            targets[slug] = .array(band.map(JSONValue.number))
+            priorities[slug] = .string(priority.rawValue)
+        }
+        state["muscleTargets"] = targets.isEmpty ? nil : .object(targets)
+        state["musclePriority"] = priorities.isEmpty ? nil : .object(priorities)
+    }
+
+    /// Returns the effective preset priority for `slug`, or `nil` when `muscleTargets[slug]` holds
+    /// a custom band that does not match the default or a stored preset (e.g., pre-existing custom
+    /// targets, manual stepper edits after Focus/Maintain, or LWW sync drift).
+    public static func effectiveMusclePriority(_ state: Object, slug: String) -> MusclePriority? {
+        guard let actual = state["muscleTargets"]?.object?[slug]?.arrayValue?.compactMap(\.numberValue),
+              actual.count == 2 else {
+            return .normal
+        }
+        let lo = actual[0].rounded()
+        let hi = actual[1].rounded()
+        if let raw = state["musclePriority"]?.object?[slug]?.stringValue,
+           let stored = MusclePriority(rawValue: raw),
+           stored != .normal,
+           let expected = targetBand(for: slug, priority: stored),
+           lo == expected[0], hi == expected[1] {
+            return stored
+        }
+        if let def = targetBand(for: slug, priority: .normal),
+           lo == def[0], hi == def[1] {
+            return .normal
+        }
+        return nil
+    }
+
+    // MARK: - F10d: Nutrition-Aware Expectations (Theil–Sen Slope + Manual Override)
+
+    public enum NutritionPhase: String, CaseIterable, Equatable, Sendable {
+        case surplus
+        case maintenance
+        case deficit
+        case unknown
+    }
+
+    public enum NutritionPhaseOverride: String, CaseIterable, Equatable, Sendable {
+        case auto
+        case deficit
+        case maintenance
+        case surplus
+    }
+
+    public struct PhaseEstimate: Equatable, Sendable {
+        public let phase: NutritionPhase
+        public let slopeKgPerWeek: Double?
+        public let distinctDaysCount: Int
+        public let spanDays: Int
+        public let isManualOverride: Bool
+
+        public init(
+            phase: NutritionPhase,
+            slopeKgPerWeek: Double?,
+            distinctDaysCount: Int,
+            spanDays: Int,
+            isManualOverride: Bool
+        ) {
+            self.phase = phase
+            self.slopeKgPerWeek = slopeKgPerWeek
+            self.distinctDaysCount = distinctDaysCount
+            self.spanDays = spanDays
+            self.isManualOverride = isManualOverride
+        }
+    }
+
+    public static func nutritionPhaseOverride(_ state: Object) -> NutritionPhaseOverride {
+        state["nutritionPhaseOverride"]?.stringValue.flatMap(NutritionPhaseOverride.init(rawValue:)) ?? .auto
+    }
+
+    /// Evaluates current nutrition phase from manual override or Theil–Sen median body-weight slope.
+    /// Automatic detection collapses same-day readings to their daily median and requires:
+    /// - >= 8 distinct weigh-in days inside `[today - 30d, today]`
+    /// - >= 14 days span between earliest and latest weigh-in day
+    /// - latest weigh-in within 7 days of `today`
+    /// Threshold: `|slope| >= max(0.25 kg/week, 0.25% of median body weight/week)`.
+    public static func nutritionPhase(_ state: Object, today: String) -> PhaseEstimate {
+        let override = nutritionPhaseOverride(state)
+        switch override {
+        case .deficit:
+            return PhaseEstimate(phase: .deficit, slopeKgPerWeek: nil, distinctDaysCount: 0, spanDays: 0, isManualOverride: true)
+        case .maintenance:
+            return PhaseEstimate(phase: .maintenance, slopeKgPerWeek: nil, distinctDaysCount: 0, spanDays: 0, isManualOverride: true)
+        case .surplus:
+            return PhaseEstimate(phase: .surplus, slopeKgPerWeek: nil, distinctDaysCount: 0, spanDays: 0, isManualOverride: true)
+        case .auto:
+            break
+        }
+
+        guard let todayDate = Day.date(today) else {
+            return PhaseEstimate(phase: .unknown, slopeKgPerWeek: nil, distinctDaysCount: 0, spanDays: 0, isManualOverride: false)
+        }
+        let cal = Calendar(identifier: .gregorian)
+        let isLb = state["unit"] == .string("lb")
+        let lbToKg = 0.45359237
+
+        // Collect all valid weigh-ins within [today - 30d, today] grouped by day (supports multi-reading `ins`).
+        var byDay: [Int: [Double]] = [:]
+        for entry in (state["bodyweight"]?.arrayValue ?? []).compactMap(\.object) {
+            guard let d = entry["d"]?.stringValue, let date = Day.date(d),
+                  let daysAgo = cal.dateComponents([.day], from: date, to: todayDate).day,
+                  daysAgo >= 0, daysAgo <= 30 else { continue }
+            let dayOffset = -daysAgo // monotonic integer days relative to today (<= 0)
+            if let ins = entry["ins"]?.arrayValue, !ins.isEmpty {
+                for r in ins {
+                    if let w = r.object?["w"]?.numberValue, w.isFinite, w > 0 {
+                        byDay[dayOffset, default: []].append(isLb ? w * lbToKg : w)
+                    }
+                }
+            } else if let w = entry["w"]?.numberValue, w.isFinite, w > 0 {
+                byDay[dayOffset, default: []].append(isLb ? w * lbToKg : w)
+            }
+        }
+
+        let daily: [(day: Int, kg: Double)] = byDay.keys.sorted().compactMap { day in
+            guard let vals = byDay[day], let med = median(vals) else { return nil }
+            return (day, med)
+        }
+        guard let first = daily.first, let last = daily.last else {
+            return PhaseEstimate(phase: .unknown, slopeKgPerWeek: nil, distinctDaysCount: 0, spanDays: 0, isManualOverride: false)
+        }
+        let spanDays = last.day - first.day
+        let daysSinceLatest = -last.day
+        guard daily.count >= 8, spanDays >= 14, daysSinceLatest <= 7 else {
+            return PhaseEstimate(phase: .unknown, slopeKgPerWeek: nil, distinctDaysCount: daily.count, spanDays: spanDays, isManualOverride: false)
+        }
+
+        var pairwiseSlopes: [Double] = []
+        pairwiseSlopes.reserveCapacity(daily.count * (daily.count - 1) / 2)
+        for i in 0..<daily.count {
+            for j in (i + 1)..<daily.count {
+                let dt = Double(daily[j].day - daily[i].day)
+                guard dt > 0 else { continue }
+                let slopePerWeek = (daily[j].kg - daily[i].kg) / (dt / 7.0)
+                if slopePerWeek.isFinite { pairwiseSlopes.append(slopePerWeek) }
+            }
+        }
+        guard let slope = median(pairwiseSlopes), let medianBw = median(daily.map(\.kg)) else {
+            return PhaseEstimate(phase: .unknown, slopeKgPerWeek: nil, distinctDaysCount: daily.count, spanDays: spanDays, isManualOverride: false)
+        }
+
+        let threshold = max(0.25, 0.0025 * medianBw)
+        let phase: NutritionPhase = if slope <= -threshold {
+            .deficit
+        } else if slope >= threshold {
+            .surplus
+        } else {
+            .maintenance
+        }
+        let roundedSlope = (slope * 100).rounded() / 100
+        return PhaseEstimate(
+            phase: phase,
+            slopeKgPerWeek: roundedSlope,
+            distinctDaysCount: daily.count,
+            spanDays: spanDays,
+            isManualOverride: false
+        )
+    }
+
+    /// Single Core helper for live progression stall relaxation: returns `1` iff `autoRegSuggest` is
+    /// enabled (default true) and the effective nutrition phase on `today` is `.deficit`; else `0`.
+    public static func deficitStallTolerance(_ state: Object, today: String) -> Int {
+        guard state["autoRegSuggest"] != .bool(false) else { return 0 }
+        return nutritionPhase(state, today: today).phase == .deficit ? 1 : 0
+    }
+
+    private static func median(_ values: [Double]) -> Double? {
+        guard !values.isEmpty else { return nil }
+        let s = values.sorted()
+        let mid = s.count / 2
+        return s.count % 2 == 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2.0
     }
 }

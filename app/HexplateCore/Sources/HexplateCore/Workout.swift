@@ -128,7 +128,7 @@ public struct Target: Decodable, Equatable, Sendable {
 
 /// One logged row. A unilateral set carries a full row per side in `sides`.
 public struct WorkoutSet: Decodable, Equatable, Sendable {
-    public enum Kind: String, Sendable { case straight, dropset, restpause }
+    public enum Kind: String, Sendable { case straight, dropset, restpause, myorep }
 
     public struct Drop: Decodable, Equatable, Sendable {
         public let weight: Double?
@@ -162,14 +162,19 @@ public struct WorkoutSet: Decodable, Equatable, Sendable {
     }
     /// Relative wrist velocity summary recorded by Apple Watch (`SetSpeed.summary`).
     public struct Velocity: Decodable, Equatable, Sendable {
+        public static let maxRepSeries = 30
         public let best: Double
         public let last: Double
         public let loss: Double
-        enum CodingKeys: String, CodingKey { case best, last, loss }
-        public init(best: Double, last: Double, loss: Double) {
+        /// Optional per-rep relative speeds normalized against `best` (`0...1`, tail capped at 30).
+        public let reps: [Double]
+
+        enum CodingKeys: String, CodingKey { case best, last, loss, reps }
+        public init(best: Double, last: Double, loss: Double, reps: [Double] = []) {
             self.best = best
             self.last = last
             self.loss = loss
+            self.reps = reps
         }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -181,6 +186,31 @@ public struct WorkoutSet: Decodable, Equatable, Sendable {
             best = b
             last = l
             loss = ls
+            if let rawReps = try? c.decode([Double].self, forKey: .reps),
+               rawReps.count >= 4, rawReps.count <= Self.maxRepSeries,
+               rawReps.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }) {
+                reps = rawReps
+            } else {
+                reps = []
+            }
+        }
+
+        /// Display-only experimental RIR hint derived strictly from `reps` (requires `>= 5` reps).
+        /// Never persisted or written to `rir`/`rpe`/`effort`.
+        public var experimentalRIRHint: Int? {
+            Self.experimentalRIRHint(normalizedReps: reps)
+        }
+
+        public static func experimentalRIRHint(normalizedReps reps: [Double]) -> Int? {
+            guard reps.count >= 5 else { return nil }
+            let lastTwo = (reps[reps.count - 1] + reps[reps.count - 2]) / 2
+            guard lastTwo.isFinite else { return nil }
+            let computedLoss = max(0, 1 - lastTwo)
+            if computedLoss < 0.15 { return 4 }
+            if computedLoss < 0.25 { return 3 }
+            if computedLoss < 0.35 { return 2 }
+            if computedLoss < 0.45 { return 1 }
+            return 0
         }
     }
 
@@ -243,7 +273,7 @@ public struct WorkoutSet: Decodable, Equatable, Sendable {
         // The extras only count on a row of their own type (dropsOf / clustersOf).
         kind = c.string(.type).flatMap(Kind.init) ?? .straight
         drops = kind == .dropset ? (try? c.decode([Drop].self, forKey: .drops)) ?? [] : []
-        clusters = kind == .restpause ? (try? c.decode([Cluster].self, forKey: .clusters)) ?? [] : []
+        clusters = (kind == .restpause || kind == .myorep) ? (try? c.decode([Cluster].self, forKey: .clusters)) ?? [] : []
         sides = (try? c.decode([String: WorkoutSet].self, forKey: .sides)) ?? [:]
         rir = c.number(.rir)
         rpe = c.number(.rpe)

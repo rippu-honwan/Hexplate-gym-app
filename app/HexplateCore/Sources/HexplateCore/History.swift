@@ -71,6 +71,7 @@ public struct History: Sendable {
                 heartRate: SetLabel.heartRateValues(s).map { SetRow.HeartRate(avg: $0.avg, max: $0.max) },
                 isWarmup: s.isWarmup,
                 velocityLoss: s.isWarmup ? nil : s.velocity?.loss,
+                repSpeeds: s.isWarmup ? [] : (s.velocity?.reps ?? []),
                 video: s.video,
                 rir: s.rir,
                 rpe: s.rpe
@@ -87,6 +88,7 @@ public struct History: Sendable {
         public let heartRate: HeartRate?
         public let isWarmup: Bool
         public let velocityLoss: Double?
+        public let repSpeeds: [Double]
         public let video: FormVideoRef?
         public let rir: Double?
         public let rpe: Double?
@@ -96,6 +98,7 @@ public struct History: Sendable {
             heartRate: HeartRate?,
             isWarmup: Bool,
             velocityLoss: Double? = nil,
+            repSpeeds: [Double] = [],
             video: FormVideoRef? = nil,
             rir: Double? = nil,
             rpe: Double? = nil
@@ -104,6 +107,7 @@ public struct History: Sendable {
             self.heartRate = heartRate
             self.isWarmup = isWarmup
             self.velocityLoss = velocityLoss
+            self.repSpeeds = repSpeeds
             self.video = video
             self.rir = rir
             self.rpe = rpe

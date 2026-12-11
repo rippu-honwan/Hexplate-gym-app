@@ -530,4 +530,172 @@ public enum Recovery {
         }
         return date.formatted(Date.FormatStyle(locale: locale ?? .current).day().month(.abbreviated))
     }
+
+    // MARK: - F12b: Dual-Axis Muscular Load vs Cardio Strain & Descriptive Training Zone
+
+    /// Descriptive load-balance zone (never an injury-risk claim).
+    /// `.unknown` is returned whenever 28-day chronic baseline (`loadSummary.global.ratio`) is unavailable.
+    public enum TrainingZone: String, Equatable, Sendable {
+        case unknown
+        case recovery
+        case optimal
+        case building
+        case overreaching
+    }
+
+    /// Decoupled 7-day external strength load (`muscularLoad`) and cardio/HR exercise strain (`cardioStrain`),
+    /// paired with a plain working-set count (`weeklyWorkSets`) and descriptive `zone`.
+    public struct DualLoad: Equatable, Sendable {
+        public let muscularLoad: Int
+        public let cardioStrain: Int
+        public let weeklyWorkSets: Int
+        public let weeklyCardioMinutes: Double
+        public let zone: TrainingZone
+
+        public init(
+            muscularLoad: Int,
+            cardioStrain: Int,
+            weeklyWorkSets: Int,
+            weeklyCardioMinutes: Double,
+            zone: TrainingZone
+        ) {
+            self.muscularLoad = muscularLoad
+            self.cardioStrain = cardioStrain
+            self.weeklyWorkSets = weeklyWorkSets
+            self.weeklyCardioMinutes = weeklyCardioMinutes
+            self.zone = zone
+        }
+    }
+
+    /// Computes decoupled muscular load (non-cardio strength sets), cardio strain (load-only cardio minutes
+    /// + HR-weighted exercise effort, with zero RHR/HRV mixed in), and descriptive `zone` (combining ACWR
+    /// with optional non-calibrating HRV/RHR signals). Leaves `loadSummary` untouched.
+    public static func dualLoad(
+        _ s: Object,
+        now: Double,
+        today: String,
+        signals: Readiness.HealthSignals? = nil,
+        catalog c: ExerciseCatalog
+    ) -> DualLoad {
+        let summary = loadSummary(s, now: now, catalog: c)
+        guard now.isFinite else {
+            return DualLoad(muscularLoad: 0, cardioStrain: 0, weeklyWorkSets: 0, weeklyCardioMinutes: 0, zone: .unknown)
+        }
+        let ws = (s["workouts"]?.arrayValue ?? []).compactMap(\.object)
+        let o = Opts(record: s["unit"]?.stringValue.map { ["unit": .string($0)] } ?? [:], bodyweightKg: Balance.bodyweightKg(s))
+        let pool = ordered(ws, after: now - (scanMs + rirWindowMs))
+        let bests = pool.map { sessionBests($0.w, o, c) }
+
+        var weeklyMuscleSets = 0.0
+        var weeklyWorkSets = 0
+        var weeklyCardioMinutes = 0.0
+        var weightedCardioMinutes = 0.0
+        var trainedMuscles28d = Set<String>()
+
+        for (i, item) in pool.enumerated() {
+            let age = now - item.ts
+            guard age >= 0, age <= chronicMs else { continue }
+            let inWeek = age <= acuteMs
+
+            var anchors: [String: Double] = [:]
+            if inWeek {
+                for j in 0...i where pool[j].ts > item.ts - rirWindowMs {
+                    for (id, est) in bests[j] where est > (anchors[id] ?? -.infinity) { anchors[id] = est }
+                }
+            }
+
+            for entry in entries(item.w) {
+                let id = entry["id"] ?? .null
+                let mode = RoutineOps.mode((entry["target"]?.object ?? [:]).merging(["id": id]) { _, b in b }, catalog: c)
+                let mw = muscles(entry, c)
+
+                if mode != "cardio" {
+                    let hasWork = rows(entry).contains { done($0) && !isWarmupRow($0) }
+                    if hasWork {
+                        for (slug, weight) in mw where weight > 0 { trainedMuscles28d.insert(slug) }
+                    }
+                }
+                guard inWeek else { continue }
+
+                if mode == "cardio" {
+                    for set in rows(entry) where done(set) {
+                        let mins = max(0, numeric(set["min"]) ?? 0)
+                        guard mins > 0 else { continue }
+                        weeklyCardioMinutes += mins
+                        let avgHr = numeric(set["hr"]?.object?["avg"])
+                        let hrWeight: Double = if let hr = avgHr, hr >= 40, hr <= 240 {
+                            max(0.6, min(2.0, (hr - 60.0) / 80.0))
+                        } else {
+                            1.0
+                        }
+                        weightedCardioMinutes += mins * hrWeight
+                    }
+                } else {
+                    // Plain working-set row count (done, non-warmup, non-cardio) for UI caption.
+                    for set in rows(entry) where done(set) && !isWarmupRow(set) {
+                        weeklyWorkSets += 1
+                        // High-HR strength sets contribute small aerobic equivalent; low-HR heavy lifting = 0.
+                        if let hr = numeric(set["hr"]?.object?["avg"]), hr >= 120, hr <= 240 {
+                            weightedCardioMinutes += 0.5 * max(0, (hr - 115.0) / 65.0)
+                        }
+                    }
+                    // Per-muscle effective sets (matched to per-muscle low targets for 0-100 ratio).
+                    let singleEntryWorkout: Object = [
+                        "bw": item.w["bw"] ?? .null,
+                        "bodyweight": item.w["bodyweight"] ?? .null,
+                        "entries": .array([.object(entry)]),
+                    ]
+                    let eff = sessionEffSets(singleEntryWorkout, anchors, o, c)
+                    weeklyMuscleSets += eff.values.reduce(0, +)
+                }
+            }
+        }
+
+        // Normalize muscularLoad against low weekly targets of muscles trained in last 28d (floor 24).
+        var refSets = 0.0
+        for (slug, defRange) in Stats.defaultTargets where trainedMuscles28d.contains(slug) {
+            let t = Stats.target(s, slug, defRange)
+            refSets += max(0, t[0])
+        }
+        let denom = max(24.0, refSets) * 1.25
+        let muscularLoad = Int(min(100, max(0, (weeklyMuscleSets / denom) * 100)).rounded())
+        let cardioStrain = Int(min(100, max(0, (weightedCardioMinutes / 150.0) * 100)).rounded())
+
+        // Descriptive training zone: nil ACWR -> .unknown; RHR/HRV response feeds ONLY here (skip calibrating).
+        let zone: TrainingZone
+        if let ratio = summary.global.ratio, ratio.isFinite {
+            var offset = 0.0
+            let hrvOk = signals?.hrv.map { !$0.calibrating } == true
+            let rhrOk = signals?.rhr.map { !$0.calibrating } == true
+            let hrvLow = hrvOk && (signals?.hrv?.deltaPct ?? 0) <= -0.12
+            let rhrHigh = rhrOk && (signals?.rhr?.deltaBpm ?? 0) >= 5.0
+            let hrvHigh = hrvOk && (signals?.hrv?.deltaPct ?? 0) >= 0.05
+            let rhrLow = rhrOk && (signals?.rhr?.deltaBpm ?? 0) <= -2.0
+            if hrvLow || rhrHigh {
+                offset += 0.15
+            } else if hrvHigh && rhrLow {
+                offset -= 0.05
+            }
+            let effRatio = ratio + offset
+            if effRatio < 0.75 {
+                zone = .recovery
+            } else if effRatio < 1.15 {
+                zone = .optimal
+            } else if effRatio <= 1.40 {
+                zone = .building
+            } else {
+                zone = .overreaching
+            }
+        } else {
+            zone = .unknown
+        }
+
+        return DualLoad(
+            muscularLoad: muscularLoad,
+            cardioStrain: cardioStrain,
+            weeklyWorkSets: weeklyWorkSets,
+            weeklyCardioMinutes: (weeklyCardioMinutes * 10).rounded() / 10,
+            zone: zone
+        )
+    }
 }

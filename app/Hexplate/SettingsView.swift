@@ -122,6 +122,18 @@ struct SettingsView: View {
                           subtitle: "A small ↑, = or ↓ on each set you finish, against the same set last time.")
             ProfileToggle(title: "In-workout load suggestions", key: "autoRegSuggest", fallback: true,
                           subtitle: "Suggests a small weight adjustment for remaining sets when a set feels much heavier or lighter than planned.")
+            Picker(selection: Binding(
+                get: { AutoRegulation.nutritionPhaseOverride(model.root) },
+                set: { next in model.set("nutritionPhaseOverride", next == .auto ? nil : .string(next.rawValue)) }
+            )) {
+                Text("Auto").tag(AutoRegulation.NutritionPhaseOverride.auto)
+                Text("Deficit").tag(AutoRegulation.NutritionPhaseOverride.deficit)
+                Text("Maintenance").tag(AutoRegulation.NutritionPhaseOverride.maintenance)
+                Text("Surplus").tag(AutoRegulation.NutritionPhaseOverride.surplus)
+            } label: {
+                Text("Nutrition phase")
+                Text("In a deficit, stall deloads wait 1 extra session when load suggestions are on.")
+            }
             ProfileToggle(title: "Collapse completed exercises", key: "collapseCompleted", subtitle: "A finished exercise folds into one line.")
         }
         if Modules.isOn(model.root, "plates") {

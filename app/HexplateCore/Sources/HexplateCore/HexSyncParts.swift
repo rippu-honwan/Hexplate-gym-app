@@ -244,7 +244,7 @@ extension HexSyncEngine {
     }
 
     private static func sideType(_ side: Object) -> JSONValue? {
-        side["type"] == .string("dropset") || side["type"] == .string("restpause") ? side["type"] : nil
+        side["type"] == .string("dropset") || side["type"] == .string("restpause") || side["type"] == .string("myorep") ? side["type"] : nil
     }
     /// A per-side row's own `w`, `r` and `done`, read from its sides (syncSideAggregate).
     private static func syncSides(_ row: Object) -> Object {

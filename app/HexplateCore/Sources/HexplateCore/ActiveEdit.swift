@@ -240,9 +240,9 @@ extension ActiveEdit {
     }
 
     /// Another routine's exercises at the end of the session (AddRoutineToSession).
-    public static func addRoutine(_ a: inout Object, _ s: Object, _ routine: Object, catalog c: ExerciseCatalog) {
+    public static func addRoutine(_ a: inout Object, _ s: Object, _ routine: Object, catalog c: ExerciseCatalog, extraStallTolerance: Int = 0) {
         let whole = a["noProg"] == .bool(true)
-        let added = Session.entries(s, routine: routine, catalog: c).map { e -> JSONValue in
+        let added = Session.entries(s, routine: routine, catalog: c, extraStallTolerance: extraStallTolerance).map { e -> JSONValue in
             guard whole, var o = e.object else { return e }
             o["noProg"] = .bool(true)
             return .object(o)
@@ -334,7 +334,7 @@ public enum SetEdit {
     static func isType(_ r: Object, _ t: String) -> Bool { r["type"] == .string(t) }
     public static func canBeWarmup(_ row: JSONValue) -> Bool {
         guard let r = row.object else { return false }
-        return !Recovery.isWarmupRow(r) && !isType(r, "dropset") && !isType(r, "restpause")
+        return !Recovery.isWarmupRow(r) && !isType(r, "dropset") && !isType(r, "restpause") && !isType(r, "myorep")
     }
 
     /// A row moved to the edge of the warm-ups (placeRow).

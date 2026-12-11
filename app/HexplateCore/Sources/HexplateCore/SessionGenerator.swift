@@ -30,8 +30,26 @@ public enum SessionGenerator {
         }
     }
 
+    public enum Focus: String, CaseIterable, Identifiable, Sendable {
+        case auto
+        case push
+        case pull
+        case legs
+        case upper
+        case fullBody
+
+        public var id: String { rawValue }
+    }
+
     public static let timePresets: [Int] = [20, 30, 45, 60]
     static let workSetSeconds: Double = 45
+
+    /// Fixed primary-muscle antagonistic pairs eligible for time-saving supersets (`<= 30m`) in `generate`.
+    public static let antagonisticPairs: [(String, String)] = [
+        ("chest", "upper-back"),
+        ("biceps", "triceps"),
+        ("quadriceps", "hamstring"),
+    ]
 
     public struct SwapSummary: Equatable, Sendable {
         public let fromId: String
@@ -169,8 +187,12 @@ public enum SessionGenerator {
                 if let sets = slot["sets"]?.num, sets >= 1 { fresh["sets"] = .number(sets) }
                 let subMode = RoutineOps.mode(fresh, catalog: catalog)
                 if subMode == "reps", let reps = slot["reps"]?.num, reps >= 1 {
-                    fresh["reps"] = .number(reps)
-                    if let rMin = slot["repsMin"]?.num, rMin > 0, rMin < reps { fresh["repsMin"] = .number(rMin) }
+                    // Bilateral -> one-limb swap: scale total reps & repsMin by 2 so per-side work stays intact.
+                    let doubleForOneLimb = slot["side"] != .bool(true) && fresh["side"] == .bool(true)
+                    fresh["reps"] = .number(doubleForOneLimb ? reps * 2 : reps)
+                    if let rMin = slot["repsMin"]?.num, rMin > 0, rMin < reps {
+                        fresh["repsMin"] = .number(doubleForOneLimb ? rMin * 2 : rMin)
+                    }
                 } else if subMode == "time", let sec = slot["sec"]?.num, sec >= 5 {
                     fresh["sec"] = .number(sec)
                 } else if subMode == "cardio", let min = slot["min"]?.num, min >= 1 {
@@ -240,9 +262,114 @@ public enum SessionGenerator {
         )
     }
 
+    /// Deterministically generates a fresh offline workout from recovery & weekly muscle targets
+    /// without modifying saved routines or schedule.
+    public static func generate(
+        _ state: Object,
+        targetMinutes: Int,
+        equipment: EquipmentPreset,
+        focus: Focus,
+        now: Double,
+        today: String,
+        catalog: ExerciseCatalog,
+        title: String? = nil
+    ) -> AdaptedPlan? {
+        let clampedMinutes = max(10, min(180, targetMinutes))
+        let knownEquipment = Set(catalog.meta.equipment)
+        let allowedEquipment = equipmentList(for: equipment, state: state) ?? catalog.meta.equipment
+        let trainedIds = trainedExerciseIds(in: state)
+
+        let targetMuscles = resolveTargetMuscles(focus: focus, state: state, now: now, today: today, catalog: catalog)
+        let desiredExercises = clampedMinutes <= 20 ? 3 : clampedMinutes <= 30 ? 4 : clampedMinutes <= 45 ? 5 : 6
+        let baseSets = clampedMinutes >= 55 ? 4 : 3
+
+        var slots: [Object] = []
+        var usedIds = Set<String>()
+        var muscleCursor = 0
+        var emptyPasses = 0
+
+        while slots.count < desiredExercises && emptyPasses < targetMuscles.count {
+            let slug = targetMuscles[muscleCursor % targetMuscles.count]
+            muscleCursor += 1
+            if let picked = pickGeneratedExercise(
+                for: slug,
+                equipment: allowedEquipment,
+                knownEquipment: knownEquipment,
+                excluding: usedIds,
+                trainedIds: trainedIds,
+                preferCompound: slots.count < 2,
+                catalog: catalog
+            ) {
+                var cfg = RoutineOps.pickedConfig(id: picked.id, catalog: catalog)
+                cfg["id"] = .string(picked.id)
+                cfg["sets"] = .number(Double(baseSets))
+                let isCompound = isCompoundExercise(picked, catalog: catalog)
+                let baseReps: Double = isCompound ? 8 : 12
+                let perSide = cfg["side"] == .bool(true)
+                cfg["reps"] = .number(perSide ? baseReps * 2 : baseReps)
+                slots.append(cfg)
+                usedIds.insert(picked.id)
+                emptyPasses = 0
+            } else {
+                emptyPasses += 1
+            }
+        }
+
+        guard !slots.isEmpty else { return nil }
+
+        // Pair one antagonistic superset when time is tight (<= 30m) and both exercises pass strict checks.
+        if clampedMinutes <= 30 && slots.count >= 2 {
+            pairAntagonisticSuperset(&slots, equipment: allowedEquipment, knownEquipment: knownEquipment, catalog: catalog)
+        }
+
+        // Time-budget trimming (identical deterministic back-to-front pass as `adapt`).
+        var trimmedSets = 0
+        var removedExercises = 0
+        let budgetSeconds = Double(clampedMinutes) * 60.0
+
+        while estimatedSeconds(slots: slots, state: state, catalog: catalog) > budgetSeconds {
+            var trimmedOne = false
+            for idx in slots.indices.reversed() {
+                let sets = Int((slots[idx]["sets"]?.num ?? 1).rounded())
+                if sets > 2 {
+                    slots[idx]["sets"] = .number(Double(sets - 1))
+                    trimmedSets += 1
+                    trimmedOne = true
+                    if estimatedSeconds(slots: slots, state: state, catalog: catalog) <= budgetSeconds { break }
+                }
+            }
+            if !trimmedOne { break }
+        }
+
+        let minExercises = min(2, slots.count)
+        while slots.count > minExercises && estimatedSeconds(slots: slots, state: state, catalog: catalog) > budgetSeconds {
+            slots.removeLast()
+            removedExercises += 1
+        }
+
+        var jsonSlots = slots.map(JSONValue.object)
+        RoutineOps.cleanupSupersets(&jsonSlots)
+        slots = jsonSlots.compactMap(\.object)
+
+        let customTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = (customTitle?.isEmpty == false) ? customTitle! : focusTitle(focus)
+        return AdaptedPlan(
+            title: resolvedTitle,
+            sourceRoutineIds: [],
+            targetMinutes: clampedMinutes,
+            equipment: equipment,
+            estimatedMinutes: estimatedMinutes(slots: slots, state: state, catalog: catalog),
+            slots: slots,
+            swaps: [],
+            trimmedSets: trimmedSets,
+            removedExercises: removedExercises
+        )
+    }
+
     /// Builds a live `active` session object from an `AdaptedPlan`.
-    /// Credits `routineIds = plan.sourceRoutineIds`, marks every entry `noProg = true`,
-    /// stamps `adaptedFrom`, and delegates gym tagging to `Gyms.tagSession`.
+    /// When `sourceRoutineIds` is non-empty, credits `routineIds` and stamps `adaptedFrom`.
+    /// When `sourceRoutineIds` is empty (fresh generated session), stamps `generated = true`.
+    /// Always marks every entry `noProg = true` and delegates gym tagging to `Gyms.tagSession`.
     public static func beginAdapted(
         _ state: Object,
         plan: AdaptedPlan,
@@ -264,21 +391,164 @@ public enum SessionGenerator {
             e["noProg"] = .bool(true)
             return .object(e)
         }
-        let active: Object = [
+        var active: Object = [
             "id": .string(id),
             "d": .string(day),
             "start": .number(now),
             "routineIds": .array(plan.sourceRoutineIds.map(JSONValue.string)),
-            "adaptedFrom": .array(plan.sourceRoutineIds.map(JSONValue.string)),
             "name": .string(plan.title),
             "bw": bodyweight.map(JSONValue.number) ?? .null,
             "cur": .number(0),
             "entries": .array(isolatedEntries),
         ]
+        if plan.sourceRoutineIds.isEmpty {
+            active["generated"] = .bool(true)
+        } else {
+            active["adaptedFrom"] = .array(plan.sourceRoutineIds.map(JSONValue.string))
+        }
         var tempState = state
         tempState["active"] = .object(active)
         Gyms.tagSession(&tempState)
         return tempState["active"]?.object ?? active
+    }
+
+    private static func focusTitle(_ focus: Focus) -> String {
+        switch focus {
+        case .auto: "Quick workout"
+        case .push: "Push"
+        case .pull: "Pull"
+        case .legs: "Legs"
+        case .upper: "Upper body"
+        case .fullBody: "Full body"
+        }
+    }
+
+    private static func resolveTargetMuscles(
+        focus: Focus,
+        state: Object,
+        now: Double,
+        today: String,
+        catalog: ExerciseCatalog
+    ) -> [String] {
+        switch focus {
+        case .push: return ["chest", "deltoids", "triceps"]
+        case .pull: return ["upper-back", "biceps"]
+        case .legs: return ["quadriceps", "hamstring", "gluteal", "calves"]
+        case .upper: return ["chest", "upper-back", "deltoids", "biceps", "triceps"]
+        case .fullBody: return ["quadriceps", "chest", "upper-back", "hamstring", "deltoids"]
+        case .auto:
+            let load = Recovery.loadSummary(state, now: now, catalog: catalog)
+            let weekly = Stats.weeklyMuscleSets(state, today: today, catalog: catalog)
+            let qualifying = weekly
+                .filter { mw in
+                    let fat = load.muscles[mw.slug]?.fatigue ?? 0
+                    return fat < 0.5 && mw.sets < mw.high
+                }
+                .sorted { a, b in
+                    let aBelow = a.sets < a.low
+                    let bBelow = b.sets < b.low
+                    if aBelow != bBelow { return aBelow }
+                    let aDef = a.low > 0 ? (a.low - a.sets) / a.low : 0
+                    let bDef = b.low > 0 ? (b.low - b.sets) / b.low : 0
+                    if abs(aDef - bDef) > 1e-6 { return aDef > bDef }
+                    let aFat = load.muscles[a.slug]?.fatigue ?? 0
+                    let bFat = load.muscles[b.slug]?.fatigue ?? 0
+                    if abs(aFat - bFat) > 1e-6 { return aFat < bFat }
+                    return a.slug < b.slug
+                }
+            if qualifying.count >= 2 {
+                return Array(qualifying.prefix(3).map(\.slug))
+            }
+            // Explicit fallback to .fullBody ordered by freshest fatigue then slug.
+            let fallback = ["quadriceps", "chest", "upper-back", "hamstring", "deltoids"]
+            return fallback.sorted { a, b in
+                let af = load.muscles[a]?.fatigue ?? 0
+                let bf = load.muscles[b]?.fatigue ?? 0
+                if abs(af - bf) > 1e-6 { return af < bf }
+                return a < b
+            }
+        }
+    }
+
+    private static func isCompoundExercise(_ ex: Exercise, catalog: ExerciseCatalog) -> Bool {
+        ex.secondary.count >= 2 || catalog.muscleWeights(of: ex).count >= 3
+    }
+
+    /// Single shared strict equipment filter used by both `findSubstitute` and `generate`.
+    /// Requires non-empty equipment present in `knownEquipment`, allowed by `equipment` (or `"body weight"`),
+    /// and every accessory present in `equipment`.
+    private static func isStrictCandidate(
+        _ ex: Exercise,
+        equipment: [String],
+        knownEquipment: Set<String>
+    ) -> Bool {
+        guard let eq = ex.equipment, !eq.isEmpty,
+              knownEquipment.contains(eq),
+              eq == "body weight" || equipment.contains(eq) else { return false }
+        return ex.accessories.allSatisfy(equipment.contains)
+    }
+
+    private static func pickGeneratedExercise(
+        for slug: String,
+        equipment: [String],
+        knownEquipment: Set<String>,
+        excluding used: Set<String>,
+        trainedIds: Set<String>,
+        preferCompound: Bool,
+        catalog: ExerciseCatalog
+    ) -> Exercise? {
+        var best: (ex: Exercise, score: Double)?
+        for cand in catalog.all {
+            if used.contains(cand.id) || cand.isCardio || cand.isHold { continue }
+            guard isStrictCandidate(cand, equipment: equipment, knownEquipment: knownEquipment) else { continue }
+            let weights = catalog.muscleWeights(of: cand)
+            let w = weights[slug] ?? 0
+            let primary = catalog.primaryMuscle(of: cand) == slug
+            guard primary || w >= 0.5 else { continue }
+
+            var score = w + (primary ? 2.0 : 0.0)
+            if trainedIds.contains(cand.id) { score += 1.5 }
+            if preferCompound && isCompoundExercise(cand, catalog: catalog) { score += 0.5 }
+            if let cur = best {
+                if score > cur.score + 1e-9 || (abs(score - cur.score) <= 1e-9 && cand.id < cur.ex.id) {
+                    best = (cand, score)
+                }
+            } else {
+                best = (cand, score)
+            }
+        }
+        return best?.ex
+    }
+
+    private static func isAntagonisticPair(_ a: String?, _ b: String?) -> Bool {
+        guard let a, let b, a != b else { return false }
+        return antagonisticPairs.contains { ($0.0 == a && $0.1 == b) || ($0.0 == b && $0.1 == a) }
+    }
+
+    private static func pairAntagonisticSuperset(
+        _ slots: inout [Object],
+        equipment: [String],
+        knownEquipment: Set<String>,
+        catalog: ExerciseCatalog
+    ) {
+        let exs = slots.map { $0["id"]?.stringValue.flatMap { catalog[$0] } }
+        for i in 0..<slots.count {
+            guard let exA = exs[i], isStrictCandidate(exA, equipment: equipment, knownEquipment: knownEquipment) else { continue }
+            let primA = catalog.primaryMuscle(of: exA)
+            for j in (i + 1)..<slots.count {
+                guard let exB = exs[j], isStrictCandidate(exB, equipment: equipment, knownEquipment: knownEquipment) else { continue }
+                let primB = catalog.primaryMuscle(of: exB)
+                if isAntagonisticPair(primA, primB) {
+                    var partner = slots.remove(at: j)
+                    slots[i]["sg"] = .string("A")
+                    slots[i]["sgRest"] = .number(60)
+                    partner["sg"] = .string("A")
+                    partner["sgRest"] = .number(60)
+                    slots.insert(partner, at: i + 1)
+                    return
+                }
+            }
+        }
     }
 
     private static func trainedExerciseIds(in state: Object) -> Set<String> {
@@ -306,11 +576,7 @@ public enum SessionGenerator {
         var best: (ex: Exercise, score: Double)?
         for cand in catalog.all {
             if cand.id == orig.id || used.contains(cand.id) { continue }
-            guard let candEq = cand.equipment, !candEq.isEmpty,
-                  knownEquipment.contains(candEq),
-                  candEq == "body weight" || equipment.contains(candEq),
-                  cand.accessories.allSatisfy(equipment.contains)
-            else { continue }
+            guard isStrictCandidate(cand, equipment: equipment, knownEquipment: knownEquipment) else { continue }
             let candMode = cand.isHold ? "time" : cand.isCardio ? "cardio" : "reps"
             if candMode != mode { continue }
 

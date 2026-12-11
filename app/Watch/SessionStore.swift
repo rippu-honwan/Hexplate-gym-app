@@ -322,6 +322,8 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     @Published private(set) var askRir: Date?
     /// The numbers a set is logged with while its RIR is asked (RirView shows the reps, - and + change them).
     @Published private(set) var heldNumbers: (w: Double, r: Double)?
+    /// Display-only experimental velocity RIR hint while `askRir != nil` (never persisted or written to RIR).
+    @Published private(set) var velocityRirHint: Int?
 
     /// The reps on the RIR page, changed by hand.
     func adjustHeldReps(by d: Double) {
@@ -343,7 +345,16 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         guard let at = askRir else { return }
         rate(v)
         askRir = nil
+        velocityRirHint = nil
         completeSet(at: at, rated: true)
+    }
+
+    private func velocityPayload(from sizes: [Double]) -> [String: Any]? {
+        guard let base = SetSpeed.summary(sizes) else { return nil }
+        var out: [String: Any] = base
+        let reps = SetSpeed.normalizedReps(sizes)
+        if !reps.isEmpty { out["reps"] = reps }
+        return out
     }
 
     func startSet() {
@@ -369,6 +380,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         reps = 0
         counting = false
         fatigueWarned = false
+        velocityRirHint = nil
         autoEndAt = nil
         autoEndHeld = false
         setLog = []
@@ -671,7 +683,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             if let wt = row.w { meta["w"] = wt }
             if let wid = w.id { meta["wid"] = wid }
             if let goal = self.repGoal { meta["goal"] = goal }
-            if let v = SetSpeed.summary(self.health.motion.status().sizes) { meta["vel"] = v }
+            if let v = self.velocityPayload(from: self.health.motion.status().sizes) { meta["vel"] = v }
             meta["helpers"] = ["fatigue": self.state.settings.fatigue ?? 0, "autoEnd": self.state.settings.autoEnd ?? false, "log": self.setLog]
             for (k, v) in self.rawMeta(since: since) { meta[k] = v }
             self.health.motion.send(entry: w.entries[rs.0], set: rs.1, from: since,
@@ -805,12 +817,20 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         if !rated, heldFor == nil, asksRir(e, si) {
             lastTick = Date()
             heldNumbers = (weight, recordingSince != nil && reps == 0 ? (repGoal ?? reps) : reps)
+            if recordingSince != nil, state.settings.velRirHint == true {
+                // Main-thread snapshot of motion sizes -> pure display-only experimental hint (never persisted).
+                let sizes = health.motion.status().sizes
+                velocityRirHint = SetSpeed.experimentalRIRHint(sizes)
+            } else {
+                velocityRirHint = nil
+            }
             askRir = Date()
             Haptics.done()
             return
         }
         if rated, let h = heldNumbers { weight = h.w; reps = h.r }
         heldNumbers = nil
+        velocityRirHint = nil
         lastTick = doneAt ?? Date()
         if !auto { note("done") }
         restOverSince = nil
@@ -832,8 +852,8 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             tr = recordingSince != nil && reps == 0 ? (repGoal ?? reps) : reps
         }
         let rated = effortKind.flatMap { k in effort.map { Effort.Rating(kind: k, value: $0) } }
-        // The set's speed: best, last and loss, for the phone's set and the motion file.
-        let vel = recordingSince != nil ? SetSpeed.summary(health.motion.status().sizes) : nil
+        // The set's speed: best, last, loss, and normalized per-rep tail (<=30), for the phone's set and motion file.
+        let vel = recordingSince != nil ? velocityPayload(from: health.motion.status().sizes) : nil
         var (next, event) = SessionCore.tick(state, entry: ei, set: si, side: side, w: tw, r: tr, sec: tsec,
                                              at: now.timeIntervalSince1970 * 1000, id: UUID().uuidString, hr: hr, effort: rated)
         // Sent first, saved second: killed in between, the phone still has the tick (and the next

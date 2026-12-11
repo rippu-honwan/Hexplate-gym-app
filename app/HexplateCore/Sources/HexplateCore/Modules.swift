@@ -5,10 +5,10 @@ import Foundation
 public enum Modules {
     /// The modules Hexplate has screens for, in display order. The watch is always on and has no
     /// switch.
-    public static let ids = ["effort", "plates", "strength", "body", "health", "motivation", "videos"]
+    public static let ids = ["effort", "plates", "strength", "body", "health", "motivation", "videos", "insights"]
 
     /// Opt-in modules that stay off when their key is absent from `modules`.
-    private static let defaultOff: Set<String> = ["videos"]
+    private static let defaultOff: Set<String> = ["videos", "insights"]
 
     public static func isOn(_ s: [String: JSONValue], _ id: String) -> Bool {
         if defaultOff.contains(id) {

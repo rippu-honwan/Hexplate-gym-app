@@ -21,6 +21,7 @@ struct AnalysisView: View {
     }
 
     @Environment(AppModel.self) private var model
+    @Environment(HealthService.self) private var health
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private let ai = AIClient.shared
@@ -174,6 +175,79 @@ struct AnalysisView: View {
                 }
                 .bentoRowSurface()
 
+                // MARK: Load Balance — Muscular Load vs Cardio Strain (F12b)
+
+                if Modules.isOn(model.root, "health") {
+                    let healthEnabled = health.isEnabled(root: model.root)
+                    let dual = Recovery.dualLoad(
+                        model.root,
+                        now: model.now,
+                        today: model.today,
+                        signals: healthEnabled ? health.readinessSignals : nil,
+                        catalog: model.catalog
+                    )
+                    Section {
+                        loadBalanceCard(dual)
+                    } header: {
+                        Text("Load balance").editorialHeader()
+                    } footer: {
+                        Text("Separates strength sets from cardio and heart-rate effort. Training load zones describe recent vs 4-week volume.")
+                    }
+                    .bentoRowSurface()
+                }
+
+                // MARK: Bio-Feedback & Nutrition Phase (F10b + F10d)
+
+                if Modules.isOn(model.root, "effort") && model.root["autoRegSuggest"] != .bool(false) {
+                    let guidance = AutoRegulation.weeklyVolumeGuidance(model.root, today: model.today, catalog: model.catalog)
+                    let phase = AutoRegulation.nutritionPhase(model.root, today: model.today)
+                    Section {
+                        nutritionPhaseRow(phase)
+                        if guidance.isEmpty {
+                            Text("Log quick post-workout feel in Finish Summary to see per-muscle recovery cues.")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.Ink.secondary)
+                        } else {
+                            ForEach(guidance) { item in
+                                bioFeedbackRow(item)
+                            }
+                        }
+                    } header: {
+                        Text("Bio-feedback guidance").editorialHeader()
+                    }
+                    .bentoRowSurface()
+                }
+
+                // MARK: Personal Insights — Offline Correlations (F12a)
+
+                if Modules.isOn(model.root, "health") && Modules.isOn(model.root, "insights") {
+                    let report = Correlations.analyze(
+                        state: model.root,
+                        health: health.dailyHealthSeries,
+                        externalNutrition: health.externalByDay ?? [:],
+                        catalog: model.catalog
+                    )
+                    Section {
+                        if report.insights.isEmpty && report.collecting.isEmpty {
+                            Text("No clear links observed yet.")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.Ink.secondary)
+                        } else {
+                            ForEach(report.insights) { insight in
+                                insightRow(insight)
+                            }
+                            ForEach(report.collecting) { progress in
+                                collectingRow(progress)
+                            }
+                        }
+                    } header: {
+                        Text("Personal insights").editorialHeader()
+                    } footer: {
+                        Text("Observed associations, not causation. Day-to-day data are not independent.")
+                    }
+                    .bentoRowSurface()
+                }
+
                 // MARK: More (Existing StatsContent)
 
                 StatsContent(sheet: statsSheetBinding)
@@ -209,10 +283,199 @@ struct AnalysisView: View {
                     sheet = nil
                 }
             }
+            .task(id: "\(model.today)|\(Modules.isOn(model.root, "health"))|\(Modules.isOn(model.root, "insights"))") {
+                await health.refreshDailyHealthSeriesIfNeeded(root: model.root, today: model.today)
+            }
         }
     }
 
     // MARK: - Subviews
+
+    @ViewBuilder
+    private func loadBalanceCard(_ dual: Recovery.DualLoad) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Training load zone")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.Ink.primary)
+                Spacer()
+                StatusPill(text: zoneLabel(dual.zone), color: zoneColor(dual.zone))
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Muscular load")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Text(verbatim: "\(dual.muscularLoad) / 100")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Theme.Ink.secondary)
+                }
+                ProgressView(value: Double(dual.muscularLoad), total: 100)
+                    .tint(Theme.accent)
+                Text(tr("{0} working sets this week", dual.weeklyWorkSets))
+                    .font(.caption2)
+                    .foregroundStyle(Theme.Ink.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Cardio strain")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Text(verbatim: "\(dual.cardioStrain) / 100")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Theme.Ink.secondary)
+                }
+                ProgressView(value: Double(dual.cardioStrain), total: 100)
+                    .tint(.cyan)
+                Text(tr("{0} cardio min · vs 150 min/week reference", Format.number(dual.weeklyCardioMinutes, decimals: 0)))
+                    .font(.caption2)
+                    .foregroundStyle(Theme.Ink.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func zoneLabel(_ zone: Recovery.TrainingZone) -> LocalizedStringKey {
+        switch zone {
+        case .unknown: "Calibrating"
+        case .recovery: "Light / Recovery"
+        case .optimal: "Steady"
+        case .building: "Building"
+        case .overreaching: "High load"
+        }
+    }
+
+    private func zoneColor(_ zone: Recovery.TrainingZone) -> Color {
+        switch zone {
+        case .unknown: .secondary
+        case .recovery: .cyan
+        case .optimal: Theme.accent
+        case .building: .blue
+        case .overreaching: .orange
+        }
+    }
+
+    @ViewBuilder
+    private func nutritionPhaseRow(_ est: AutoRegulation.PhaseEstimate) -> some View {
+        let label: LocalizedStringKey = switch est.phase {
+        case .deficit: "Deficit"
+        case .maintenance: "Maintenance"
+        case .surplus: "Surplus"
+        case .unknown: "Not enough weigh-ins"
+        }
+        let detail: String = if est.isManualOverride {
+            String(localized: "Manual setting")
+        } else if let slope = est.slopeKgPerWeek {
+            tr("{0}{1} kg/wk", slope >= 0 ? "+" : "", Format.number(slope, decimals: 2))
+        } else {
+            tr("{0} / 8 weigh-in days", est.distinctDaysCount)
+        }
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Nutrition phase")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.Ink.primary)
+                Text(verbatim: detail)
+                    .font(.caption)
+                    .foregroundStyle(Theme.Ink.secondary)
+                    .monospacedDigit()
+            }
+            Spacer()
+            StatusPill(text: label, color: est.phase == .deficit ? .orange : est.phase == .surplus ? Theme.accent : .secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func insightRow(_ insight: Correlations.Insight) -> some View {
+        let sign = insight.delta >= 0 ? "+" : ""
+        let formatted = Format.number(insight.delta, decimals: 1)
+        let summary: String = switch insight.pair {
+        case .sleepToPerformance:
+            tr("Sleep ≥ 7.5 h linked to {0}{1}% session performance", sign, formatted)
+        case .proteinToHRV:
+            tr("Hitting protein goal linked to {0}{1} ms next-day HRV", sign, formatted)
+        case .proteinToPerformance:
+            tr("Hitting protein goal linked to {0}{1}% next-day performance", sign, formatted)
+        }
+        VStack(alignment: .leading, spacing: 3) {
+            Text(verbatim: summary)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.Ink.primary)
+            Text(tr("n = {0} vs {1} days", insight.nA, insight.nB))
+                .font(.caption)
+                .foregroundStyle(Theme.Ink.secondary)
+                .monospacedDigit()
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func collectingRow(_ p: Correlations.CollectingProgress) -> some View {
+        let title: LocalizedStringKey = switch p.pair {
+        case .sleepToPerformance: "Sleep → workout performance"
+        case .proteinToHRV: "Protein goal → next-day HRV"
+        case .proteinToPerformance: "Protein goal → next-day performance"
+        }
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.Ink.primary)
+                Spacer()
+                if p.missingProteinGoal {
+                    Text("No protein goal")
+                        .font(.caption)
+                        .foregroundStyle(Theme.Ink.secondary)
+                } else {
+                    Text(verbatim: "\(min(p.haveA, p.haveB)) / \(p.needed)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Theme.Ink.secondary)
+                }
+            }
+            if p.missingProteinGoal {
+                Text("Set a protein goal in Nutrition to track protein links.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.Ink.secondary)
+            } else {
+                ProgressView(value: Double(min(p.haveA, p.haveB)), total: Double(p.needed))
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func bioFeedbackRow(_ item: AutoRegulation.FeedbackGuidance) -> some View {
+        let muscle = String(localized: String.LocalizationValue(model.catalog.muscleName(item.muscle)))
+        let (icon, tint, message): (String, Color, String) = switch item.advice {
+        case .swapOrReduce:
+            ("exclamationmark.triangle.fill", .orange, tr("Repeated joint discomfort — consider swapping or easing exercises for {0}.", muscle))
+        case .monitorJoint:
+            ("exclamationmark.circle.fill", .orange, tr("Joint discomfort logged — watch comfort on {0} next session.", muscle))
+        case .reduceSets:
+            ("arrow.down.circle.fill", .yellow, tr("High soreness with low pump — consider trimming 1–2 sets for {0}.", muscle))
+        case .roomForMore:
+            ("arrow.up.circle.fill", Theme.accent, tr("Low soreness and comfortable joints — room to add 1 set for {0} if progressing.", muscle))
+        case .onTrack:
+            ("checkmark.circle.fill", Theme.accent, "")
+        }
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(LocalizedStringKey(model.catalog.muscleName(item.muscle)))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.Ink.primary)
+                Text(verbatim: message)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.Ink.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+    }
 
     @ViewBuilder
     private func undoBanner(record: AIUndoRecord, status: AIUndo.Status) -> some View {

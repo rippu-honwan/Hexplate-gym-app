@@ -361,7 +361,8 @@ public enum Session {
     static func why(_ text: String, _ args: JSONValue...) -> JSONValue { .array([.string(text)] + args) }
 
     /// What the next session of `cfg` should aim for: a `plan` object, as the original stores it.
-    public static func nextPrescription(_ s: Object, _ cfg: Object, _ routine: Object?, _ c: ExerciseCatalog) -> Object {
+    /// `extraStallTolerance` defaults to `0` so all existing callers and golden fixtures remain byte-identical.
+    public static func nextPrescription(_ s: Object, _ cfg: Object, _ routine: Object?, _ c: ExerciseCatalog, extraStallTolerance: Int = 0) -> Object {
         let m = mode(cfg, c)
         let progDefault = s["progDefault"]?.stringValue.flatMap { ["off", "linear", "greyskull", "double", "triple"].contains($0) ? $0 : nil } ?? "linear"
         let policy = policyFor(cfg, routine, m, fallback: progDefault)
@@ -438,7 +439,7 @@ public enum Session {
         }
 
         let stalls = stallCount(list, policy)
-        let deloadAt = deloadAfter[policy] ?? 3
+        let deloadAt = (deloadAfter[policy] ?? 3) + max(0, extraStallTolerance)
 
         if m == "time" {
             let goal = or(.number(last.goal), n(cfg["sec"]))
@@ -584,7 +585,7 @@ public enum Session {
             var out: Object = ["w": .number(n(o["w"])), "r": .number(n(o["r"])), "done": .bool(o["done"] == .bool(true))]
             for k in ["rir", "rpe"] where o[k] != nil && o[k] != .null { out[k] = o[k] }
             if o["weightOrigin"] == .string("manual") { out["weightOrigin"] = o["weightOrigin"] }
-            if o["type"] == .string("dropset") || o["type"] == .string("restpause") { out["type"] = o["type"] }
+            if o["type"] == .string("dropset") || o["type"] == .string("restpause") || o["type"] == .string("myorep") { out["type"] = o["type"] }
             for k in ["drops", "clusters"] where o[k]?.arrayValue != nil { out[k] = o[k] }
             return out
         }
@@ -711,13 +712,13 @@ public enum Session {
     /// The entries one routine starts with (session-start.js buildSessionEntries, rid added as in
     /// session-merge.js).
     /// `today` is the day a running programme's week is read on (Day.today() when nil).
-    public static func entries(_ s: Object, routine: Object, catalog c: ExerciseCatalog, today: String? = nil) -> [JSONValue] {
+    public static func entries(_ s: Object, routine: Object, catalog c: ExerciseCatalog, today: String? = nil, extraStallTolerance: Int = 0) -> [JSONValue] {
         let noProg = routine["excludeFromProgression"] == .bool(true)
         let fromLastSetting = s["startFrom"] == .string("last")
         let rid = routine["id"]?.stringValue
         let day = s["active"]?.object?["d"]?.stringValue ?? today ?? Day.today()
         return (routine["ex"]?.arrayValue ?? []).compactMap(\.object).map { cfg in
-            var plan: Object = noProg ? ["policy": .string("off"), "kind": .string("off")] : nextPrescription(s, cfg, routine, c)
+            var plan: Object = noProg ? ["policy": .string("off"), "kind": .string("off")] : nextPrescription(s, cfg, routine, c, extraStallTolerance: extraStallTolerance)
             let policyKind = plan["kind"]?.stringValue
             // A running programme's target replaces the policy's prescription.
             let slot = noProg ? nil : Programmes.slot(s, rid: rid, exId: cfg["id"]?.stringValue ?? "", iso: day)
@@ -746,7 +747,7 @@ public enum Session {
     }
 
     /// A new live session (`S.active`) for these routines, in order.
-    public static func begin(_ s: Object, routineIds: [String], bodyweight: Double?, id: String, now: Double, day: String, catalog: ExerciseCatalog, today: String? = nil) -> Object {
+    public static func begin(_ s: Object, routineIds: [String], bodyweight: Double?, id: String, now: Double, day: String, catalog: ExerciseCatalog, today: String? = nil, extraStallTolerance: Int = 0) -> Object {
         let routines = (s["routines"]?.arrayValue ?? []).compactMap(\.object)
         var seen = Set<String>()
         var clonedSources: [String] = []
@@ -767,7 +768,7 @@ public enum Session {
         let name = names.isEmpty ? "Freestyle" : names.count <= 3 ? names.joined(separator: " + ") : "\(names[0]) + \(names[1]) + \(names.count - 2) more"
         var out: Object = ["id": .string(id), "d": .string(day), "start": .number(now), "routineIds": .array(picked.compactMap { $0["id"] }),
                            "name": .string(name), "bw": bodyweight.map(JSONValue.number) ?? .null, "cur": .number(0),
-                           "entries": .array(picked.flatMap { entries(s, routine: $0, catalog: catalog, today: today) })]
+                           "entries": .array(picked.flatMap { entries(s, routine: $0, catalog: catalog, today: today, extraStallTolerance: extraStallTolerance) })]
         if let firstClone = clonedSources.first {
             out["clonedFrom"] = .string(firstClone)
         }
@@ -859,6 +860,7 @@ public enum Session {
         // The gym it was done at (Gyms), so History can say where.
         if let g = active["gym"]?.object, let id = g["id"], id != .null { w["gym"] = .object(["id": id, "name": .string(g["name"]?.stringValue ?? "")]) }
         if let af = active["adaptedFrom"], af != .null { w["adaptedFrom"] = af }
+        if active["generated"] == .bool(true) { w["generated"] = .bool(true) }
         w["vol"] = .number(volume(w, c))
         return w
     }
@@ -930,6 +932,19 @@ public enum Session {
         let prev = n((clusters.last?.object ?? o)["r"])
         o["type"] = .string("restpause")
         o["clusters"] = .array(clusters + [.object(["r": .number(max(1, jsRound(prev / 2))), "restSec": .number(restSec)])])
+        return .object(o)
+    }
+
+    /// Adds a Myo-Reps mini-set after a short rest.
+    /// Every mini-set targets `min(activationReps, clamp(round(activationReps / 3), 3...5))`
+    /// derived from the activation row's own `r` (not the previous mini-set).
+    public static func addingMyoRep(_ row: JSONValue, restSec: Double = 15) -> JSONValue {
+        guard case .object(var o) = row else { return row }
+        let clusters = o["clusters"]?.arrayValue ?? []
+        let activation = max(1.0, jsRound(n(o["r"])))
+        let miniTarget = min(activation, max(3.0, min(5.0, jsRound(activation / 3.0))))
+        o["type"] = .string("myorep")
+        o["clusters"] = .array(clusters + [.object(["r": .number(miniTarget), "restSec": .number(restSec)])])
         return .object(o)
     }
 

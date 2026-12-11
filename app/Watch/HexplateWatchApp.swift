@@ -1876,6 +1876,13 @@ struct RirView: View {
                     .frame(width: 36, height: 30).background(Capsule().fill(Theme.accent))
                 Text(verbatim: Effort.name(kind)).font(.headline)
                 Spacer()
+                if let hint = store.velocityRirHint {
+                    Text(verbatim: "~\(hint) RIR (exp.)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 4)

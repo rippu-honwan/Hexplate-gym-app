@@ -90,6 +90,7 @@ public enum FormVideos {
         public let rir: Double?
         public let rpe: Double?
         public let velocityLoss: Double?
+        public let repSpeeds: [Double]
         public let ref: FormVideoRef
 
         public init(
@@ -100,6 +101,7 @@ public enum FormVideos {
             rir: Double?,
             rpe: Double?,
             velocityLoss: Double?,
+            repSpeeds: [Double] = [],
             ref: FormVideoRef
         ) {
             self.id = id
@@ -109,6 +111,7 @@ public enum FormVideos {
             self.rir = rir
             self.rpe = rpe
             self.velocityLoss = velocityLoss
+            self.repSpeeds = repSpeeds
             self.ref = ref
         }
     }
@@ -150,6 +153,7 @@ public enum FormVideos {
                         rir: decoded.rir,
                         rpe: decoded.rpe,
                         velocityLoss: decoded.isWarmup ? nil : decoded.velocity?.loss,
+                        repSpeeds: decoded.isWarmup ? [] : (decoded.velocity?.reps ?? []),
                         ref: ref
                     ))
                 }

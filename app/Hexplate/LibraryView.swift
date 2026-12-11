@@ -334,6 +334,7 @@ struct ExerciseDetailView: View {
                     rir: clip.rir,
                     rpe: clip.rpe,
                     velocityLoss: clip.velocityLoss,
+                    repSpeeds: clip.repSpeeds,
                     date: clip.date
                 ),
                 onDelete: nil

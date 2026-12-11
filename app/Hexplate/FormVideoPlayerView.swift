@@ -2,14 +2,33 @@ import AVKit
 import HexplateCore
 import SwiftUI
 
-/// Static metadata shown in the corner HUD during Form Video playback (F9 v1).
+/// Metadata shown in the corner HUD during Form Video playback (F9).
 struct FormVideoHUD: Equatable, Sendable {
     let exerciseName: String
     let setLabel: String
     let rir: Double?
     let rpe: Double?
     let velocityLoss: Double?
+    let repSpeeds: [Double]
     let date: String?
+
+    init(
+        exerciseName: String,
+        setLabel: String,
+        rir: Double?,
+        rpe: Double?,
+        velocityLoss: Double?,
+        repSpeeds: [Double] = [],
+        date: String?
+    ) {
+        self.exerciseName = exerciseName
+        self.setLabel = setLabel
+        self.rir = rir
+        self.rpe = rpe
+        self.velocityLoss = velocityLoss
+        self.repSpeeds = repSpeeds
+        self.date = date
+    }
 }
 
 /// Full-screen form video player with static set-stats HUD and graceful missing-file handling.
@@ -126,6 +145,24 @@ struct FormVideoPlayerSheet: View {
             }
             .font(.caption2.weight(.medium).monospacedDigit())
             .foregroundStyle(.white.opacity(0.8))
+
+            if hud.repSpeeds.count >= 4 {
+                let tailAlert = (hud.velocityLoss ?? 0) >= 0.20
+                let count = hud.repSpeeds.count
+                HStack(alignment: .bottom, spacing: 3) {
+                    ForEach(Array(hud.repSpeeds.enumerated()), id: \.offset) { idx, speed in
+                        let clamped = min(1.0, max(0.0, speed))
+                        let isTailSlow = tailAlert && idx >= count - 2
+                        Capsule()
+                            .fill(isTailSlow ? Color.orange : Color.white.opacity(0.85))
+                            .frame(width: 4, height: max(4, 22 * clamped))
+                    }
+                }
+                .frame(height: 22, alignment: .bottom)
+                .padding(.top, 2)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(tr("Per-rep relative velocity ({0} reps)", count))
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

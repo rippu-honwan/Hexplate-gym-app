@@ -5,13 +5,58 @@ import Foundation
  * repTimes. Speeds are relative: the watch integrates its own acceleration on one wrist.
  */
 enum SetSpeed {
+    /// Maximum number of per-rep normalized speed points persisted on `vel.reps`.
+    static let maxRepSeries = 30
+
     /// { best, last, loss }: the best of the first three reps, the mean of the last two, and how
     /// much slower the last are (0.3: 30 % slower). Nil under 4 reps.
+    /// Computed from the full `sizes` array before any `normalizedReps` truncation.
     static func summary(_ sizes: [Double]) -> [String: Double]? {
         guard sizes.count >= 4, let best = sizes.prefix(3).max(), best > 0 else { return nil }
         let last = (sizes[sizes.count - 1] + sizes[sizes.count - 2]) / 2
         let r = { (v: Double) in (v * 1000).rounded() / 1000 }
         return ["best": r(best), "last": r(last), "loss": r(max(0, 1 - last / best))]
+    }
+
+    /// Per-rep relative speeds normalized against the true `best` of the first three reps (`0...1`,
+    /// 3 decimal places). When `sizes.count > maxRepSeries`, keeps the LAST `maxRepSeries` reps
+    /// against that true `best` so end-of-set fatigue remains visible without distorting the scale.
+    /// Returns empty when fewer than 4 reps were recorded or `best <= 0`.
+    static func normalizedReps(_ sizes: [Double]) -> [Double] {
+        guard sizes.count >= 4, let best = sizes.prefix(3).max(), best.isFinite, best > 0 else { return [] }
+        let tail = sizes.count > maxRepSeries ? Array(sizes.suffix(maxRepSeries)) : sizes
+        return tail.map { s in
+            let ratio = s.isFinite ? min(1.0, max(0.0, s / best)) : 0.0
+            return (ratio * 1000).rounded() / 1000
+        }
+    }
+
+    /// Display-only experimental RIR hint derived from full-set relative wrist velocity loss.
+    /// Requires at least 5 reps so short sets never produce guesses. Never persisted or written
+    /// into logged `rir`/`rpe`/`effort`.
+    static func experimentalRIRHint(_ sizes: [Double]) -> Int? {
+        guard sizes.count >= 5, let best = sizes.prefix(3).max(), best.isFinite, best > 0 else { return nil }
+        let last = (sizes[sizes.count - 1] + sizes[sizes.count - 2]) / 2
+        guard last.isFinite else { return nil }
+        let loss = max(0, 1 - last / best)
+        return rirBucket(forLoss: loss)
+    }
+
+    /// Display-only experimental RIR hint from already-normalized `vel.reps` (`0...1`).
+    static func experimentalRIRHint(normalizedReps reps: [Double]) -> Int? {
+        guard reps.count >= 5 else { return nil }
+        let last = (reps[reps.count - 1] + reps[reps.count - 2]) / 2
+        guard last.isFinite else { return nil }
+        let loss = max(0, 1 - last)
+        return rirBucket(forLoss: loss)
+    }
+
+    private static func rirBucket(forLoss loss: Double) -> Int {
+        if loss < 0.15 { return 4 }
+        if loss < 0.25 { return 3 }
+        if loss < 0.35 { return 2 }
+        if loss < 0.45 { return 1 }
+        return 0
     }
 
     /// The set is near failure: the last TWO reps each `limit`

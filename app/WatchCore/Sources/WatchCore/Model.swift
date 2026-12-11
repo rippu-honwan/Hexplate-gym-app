@@ -176,6 +176,8 @@ struct WatchSettings: Codable, Equatable {
     var autoEnd: Bool?
     /// The rest says ready once the heart rate fell this many bpm and levelled (0/nil: off).
     var hrRest: Double?
+    /// Display-only experimental velocity RIR hint on the Watch RIR screen (default off).
+    var velRirHint: Bool?
 }
 
 /// What a workout screen shows. Each nil means its default.

@@ -52,6 +52,7 @@ struct WorkoutDetailView: View {
                                     rir: row.rir,
                                     rpe: row.rpe,
                                     velocityLoss: row.velocityLoss,
+                                    repSpeeds: row.repSpeeds,
                                     date: workout.date
                                 )
                             )

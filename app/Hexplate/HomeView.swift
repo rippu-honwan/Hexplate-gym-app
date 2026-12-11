@@ -320,9 +320,9 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Label("Rest day", systemImage: "moon.fill")
                     .foregroundStyle(Theme.Ink.secondary)
-                if model.active == nil && !model.routines.isEmpty {
+                if model.active == nil {
                     Button { present(.quickAdapt) } label: {
-                        Label("Adapt today", systemImage: "slider.horizontal.3")
+                        Label(model.routines.isEmpty ? "Generate workout" : "Adapt today", systemImage: "slider.horizontal.3")
                             .font(.subheadline.weight(.medium))
                             .frame(maxWidth: .infinity)
                     }

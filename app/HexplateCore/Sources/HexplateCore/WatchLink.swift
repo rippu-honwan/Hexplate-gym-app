@@ -128,8 +128,9 @@ public enum WatchLink {
     /// Today's planned session and up to eight other routines, ready to start on the watch.
     public static func ready(_ s: Object, today: String, catalog c: ExerciseCatalog) -> JSONValue {
         let settings = ProfileSettings(s)
+        let tolerance = AutoRegulation.deficitStallTolerance(s, today: today)
         func session(_ ids: [String]) -> JSONValue? {
-            let a = Session.begin(s, routineIds: ids, bodyweight: nil, id: "", now: 0, day: today, catalog: c)
+            let a = Session.begin(s, routineIds: ids, bodyweight: nil, id: "", now: 0, day: today, catalog: c, extraStallTolerance: tolerance)
             guard let rids = a["routineIds"]?.arrayValue, !rids.isEmpty else { return nil }
             return .object(["routineIds": .array(rids), "name": a["name"] ?? .string(""),
                             "entries": .array((a["entries"]?.arrayValue ?? []).compactMap(\.object).map { watchEntry($0, s, c, settings) })])
@@ -154,6 +155,7 @@ public enum WatchLink {
         if let bw { settings["lastBw"] = .number(bw) }
         if let e = s["effort"]?.stringValue, ["rir", "rpe"].contains(e) { settings["effort"] = .string(e) }
         if s["autoHolds"] == .bool(true) { settings["autoHolds"] = .bool(true) }
+        if Modules.isOn(s, "effort") && s["velRirHint"] == .bool(true) { settings["velRirHint"] = .bool(true) }
         snap["settings"] = .object(settings)
         guard let a = s["active"]?.object, let entries = a["entries"]?.arrayValue else { return snap }
         let ps = ProfileSettings(s)
@@ -301,7 +303,8 @@ public enum WatchLink {
             // starts after 00:00 on D+1, `Day.iso(start)` resolves on D+1, finds no D pin, and
             // starts the parent routine.
             let resolvedIds = Schedule.resolvePin(s, ids: ids, day: day)
-            s["active"] = .object(Session.begin(s, routineIds: resolvedIds, bodyweight: bw, id: wid ?? newId, now: start, day: day, catalog: c))
+            let tolerance = AutoRegulation.deficitStallTolerance(s, today: day)
+            s["active"] = .object(Session.begin(s, routineIds: resolvedIds, bodyweight: bw, id: wid ?? newId, now: start, day: day, catalog: c, extraStallTolerance: tolerance))
         case "start":
             // The watch started a workout, the phone started the same one before that start reached it
             // (the phone app was asleep): one workout, not two. The phone's takes the watch's id, so
@@ -318,7 +321,17 @@ public enum WatchLink {
             if let st = n(ev["startedAt"]), st > 0, at == nil || (st <= at! && at! - st < 3_600_000) { f["startedAt"] = .number(st) }
             if case .bool? = ev["checked"] { f["checked"] = ev["checked"] }
             if let v = ev["vel"]?.object, let best = n(v["best"]), let last = n(v["last"]), let loss = n(v["loss"]),
-               best > 0, best <= 50, last >= 0, last <= 50, loss >= 0, loss <= 1 { f["vel"] = .object(["best": .number(best), "last": .number(last), "loss": .number(loss)]) }
+               best > 0, best <= 50, last >= 0, last <= 50, loss >= 0, loss <= 1 {
+                var velObj: Object = ["best": .number(best), "last": .number(last), "loss": .number(loss)]
+                if let rawReps = v["reps"]?.arrayValue,
+                   rawReps.count >= 4, rawReps.count <= WorkoutSet.Velocity.maxRepSeries {
+                    let parsed = rawReps.compactMap(n)
+                    if parsed.count == rawReps.count, parsed.allSatisfy({ $0 >= 0 && $0 <= 1 }) {
+                        velObj["reps"] = .array(parsed.map { .number(($0 * 1000).rounded() / 1000) })
+                    }
+                }
+                f["vel"] = .object(velObj)
+            }
             let target = ours ? active!["id"]?.stringValue ?? "" : wid ?? ""
             // The row as it was, to tell a new tick from one the watch sends again.
             let entries = active?["entries"]?.arrayValue ?? []

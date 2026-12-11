@@ -195,9 +195,19 @@ private struct ChallengeRow: View {
 /// Stats: the streak, its best, the freezes, the badges and how far the next one is.
 struct StreakSection: View {
     @Environment(AppModel.self) private var model
+    @Environment(HealthService.self) private var health
 
     var body: some View {
         let st = WidgetData.streak(model.root, today: model.today)
+        let trainingZone: Recovery.TrainingZone = Modules.isOn(model.root, "health")
+            ? Recovery.dualLoad(
+                model.root,
+                now: model.now,
+                today: model.today,
+                signals: health.isEnabled(root: model.root) ? health.readinessSignals : nil,
+                catalog: model.catalog
+            ).zone
+            : .unknown
         Section {
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: "flame.fill")
@@ -208,6 +218,9 @@ struct StreakSection: View {
                     .font(.system(.largeTitle, design: .rounded).weight(.bold))
                     .foregroundStyle(Theme.Ink.primary)
                     .monospacedDigit()
+                if trainingZone != .unknown {
+                    StatusPill(text: streakZoneLabel(trainingZone), color: streakZoneColor(trainingZone))
+                }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 4) {
                     Text(tr("Best: {0}", st.best))
@@ -307,6 +320,26 @@ struct StreakSection: View {
             return r == "sick" ? String(localized: "Last week: sick") : String(localized: "Last week: recovery")
         }
         return nil
+    }
+
+    private func streakZoneLabel(_ zone: Recovery.TrainingZone) -> LocalizedStringKey {
+        switch zone {
+        case .unknown: "Calibrating"
+        case .recovery: "Light / Recovery"
+        case .optimal: "Steady"
+        case .building: "Building"
+        case .overreaching: "High load"
+        }
+    }
+
+    private func streakZoneColor(_ zone: Recovery.TrainingZone) -> Color {
+        switch zone {
+        case .unknown: .secondary
+        case .recovery: .cyan
+        case .optimal: Theme.accent
+        case .building: .blue
+        case .overreaching: .orange
+        }
     }
 }
 

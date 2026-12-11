@@ -45,10 +45,16 @@ public enum SetLabel {
 
         // A rest-pause set reads as its bursts, "60×7+3+2"; bursts that do not fit the total are
         // not shown, and a planned set whose total was changed by hand reads as its plain total.
+        // A myorep set stores activation reps in `r` and mini-sets in `clusters`, reading "60×15+5+5 (Myo)".
         let planned = target?.intensifier == "restpause"
         func repsText(_ side: WorkoutSet) -> String {
             let total = side.reps ?? 0
             let bursts = side.clusters.map { $0.reps ?? 0 }.filter { $0 > 0 }
+            if side.kind == .myorep {
+                if bursts.isEmpty { return Format.plain(total) }
+                let parts = (total > 0 ? [total] + bursts : bursts).map(Format.plain).joined(separator: "+")
+                return "\(parts) (Myo)"
+            }
             let sum = bursts.reduce(0, +)
             if bursts.isEmpty || sum > total || (planned && sum != total) { return Format.plain(total) }
             return (total > sum ? [total - sum] + bursts : bursts).map(Format.plain).joined(separator: "+")

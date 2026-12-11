@@ -35,6 +35,7 @@ struct ModulesPage: View {
         "health": ("Health", "Apple Health, heart rate and recovery tips.", "heart"),
         "motivation": ("Motivation", "Streaks, challenges, badges, recaps and your year in Hexplate.", "flame"),
         "videos": ("Form videos", "Record silent form clips on any set and replay them with set stats.", "video"),
+        "insights": ("Personal insights", "Experimental offline sleep and protein links in Analysis.", "chart.xyaxis.line"),
     ]
 
     var body: some View {
@@ -345,22 +346,52 @@ struct MuscleTargetsEditor: View {
 
     var body: some View {
         let own = model.root["muscleTargets"]?.object ?? [:]
+        let hasPriority = !(model.root["musclePriority"]?.object?.isEmpty ?? true)
         Form {
             Section {
                 ForEach(Stats.defaultTargets, id: \.slug) { slug, def in
                     let range = own[slug]?.arrayValue?.compactMap(\.numberValue) ?? def
                     let lo = range.first ?? def[0], hi = range.count > 1 ? range[1] : def[1]
-                    VStack(alignment: .leading) {
-                        Text(LocalizedStringKey(model.catalog.muscleName(slug))).font(.headline)
+                    let priority = AutoRegulation.effectiveMusclePriority(model.root, slug: slug)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(LocalizedStringKey(model.catalog.muscleName(slug))).font(.headline)
+                            Spacer()
+                            if priority == nil {
+                                Text("Custom")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(Theme.Ink.secondary)
+                            }
+                        }
+                        Picker("Priority", selection: Binding<AutoRegulation.MusclePriority?>(
+                            get: { priority },
+                            set: { next in
+                                guard let next else { return }
+                                model.change { AutoRegulation.setMusclePriority(&$0, slug: slug, priority: next) }
+                            }
+                        )) {
+                            Text("Maintain").tag(Optional(AutoRegulation.MusclePriority.maintain))
+                            Text("Normal").tag(Optional(AutoRegulation.MusclePriority.normal))
+                            Text("Focus").tag(Optional(AutoRegulation.MusclePriority.focus))
+                        }
+                        .pickerStyle(.segmented)
                         Stepper(value: Binding(get: { lo }, set: { set(slug, [$0, hi], def) }), in: 0...40) { LabeledContent("Low end", value: "\(Int(lo))") }
                         Stepper(value: Binding(get: { hi }, set: { set(slug, [lo, $0], def) }), in: 0...40) { LabeledContent("High end", value: "\(Int(hi))") }
                     }
+                    .padding(.vertical, 2)
                 }
             } footer: {
-                Text("Starting points from hypertrophy research: below the low end is room for more, past the high end extra sets stop paying.")
+                Text("Starting points from hypertrophy research: below the low end is room for more, past the high end extra sets stop paying. Pick 1–2 Focus muscles for a 4–8 week mesocycle; presets write directly into your weekly bands.")
             }
-            if !own.isEmpty {
-                Section { Button("Back to the defaults", systemImage: "arrow.counterclockwise") { model.set("muscleTargets", nil) } }
+            if !own.isEmpty || hasPriority {
+                Section {
+                    Button("Back to the defaults", systemImage: "arrow.counterclockwise") {
+                        model.change {
+                            $0["muscleTargets"] = nil
+                            $0["musclePriority"] = nil
+                        }
+                    }
+                }
             }
         }
         .navigationTitle("Weekly sets per muscle")
@@ -368,6 +399,7 @@ struct MuscleTargetsEditor: View {
     }
 
     /// muscle-targets.js withTarget: kept in order, dropped again when it is the default.
+    /// Clears `musclePriority[slug]` whenever a manual edit no longer matches the stored preset band.
     private func set(_ slug: String, _ range: [Double], _ def: [Double]) {
         var r = range.map { max(0, min(40, $0.rounded())) }
         if r[1] < r[0] { r.swapAt(0, 1) }
@@ -375,6 +407,14 @@ struct MuscleTargetsEditor: View {
             var all = s["muscleTargets"]?.object ?? [:]
             all[slug] = r == def ? nil : .array(r.map { .number($0) })
             s["muscleTargets"] = all.isEmpty ? nil : .object(all)
+            if var prios = s["musclePriority"]?.object,
+               let raw = prios[slug]?.stringValue,
+               let p = AutoRegulation.MusclePriority(rawValue: raw),
+               let expected = AutoRegulation.targetBand(for: slug, priority: p),
+               r != expected {
+                prios[slug] = nil
+                s["musclePriority"] = prios.isEmpty ? nil : .object(prios)
+            }
         }
     }
 }
@@ -481,6 +521,7 @@ struct LookPage: View {
 
 /// Settings → Apple Watch: connection status, Watch Apple Health guidance, and log export.
 struct WatchSettingsPage: View {
+    @Environment(AppModel.self) private var model
     @State private var logURL: URL?
 
     private var status: WatchLinkStatus { WatchLinkStatus.shared }
@@ -532,6 +573,18 @@ struct WatchSettingsPage: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+            }
+
+            Section {
+                Toggle("Experimental velocity RIR hint", isOn: Binding(
+                    get: { model.root["velRirHint"] == .bool(true) },
+                    set: { model.set("velRirHint", $0 ? .bool(true) : nil) }
+                ))
+                .disabled(!Modules.isOn(model.root, "effort"))
+            } header: {
+                Text("Experimental")
+            } footer: {
+                Text("Shows a non-binding RIR estimate after 5+ reps using relative wrist speed. Never overwrites your logged RIR or RPE.")
             }
 
             Section {
