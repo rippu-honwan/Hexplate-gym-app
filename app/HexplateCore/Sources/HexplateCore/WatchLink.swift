@@ -284,6 +284,30 @@ public enum WatchLink {
         }
     }
 
+    /// What the phone's rest timer should do after a Watch `.tick` event.
+    public enum TickRestAction: Equatable, Sendable {
+        case start(seconds: Double)
+        case stop
+        case keep
+    }
+
+    /// Decides whether a Watch `.tick` starts a new rest, stops an already-running rest (fresh tick
+    /// with no sets left or rest disabled), or leaves the current timer untouched (stale/expired tick).
+    public static func tickRestAction(
+        entries: [Object],
+        entryIndex i: Int,
+        restSeconds: Double?,
+        now: Double,
+        tickAt: Double?
+    ) -> TickRestAction {
+        if hasRemainingSets(in: entries, entryIndex: i), let rest = restSeconds, rest > 0 {
+            let left = rest - max(0, (now - (tickAt ?? now)) / 1000)
+            return left > 0 ? .start(seconds: left) : .keep
+        }
+        let fresh = tickAt.map { now - $0 < 60_000 } ?? true
+        return fresh ? .stop : .keep
+    }
+
     /// Applies one watch event to the document; what the app must still do comes back.
     public static func apply(_ ev: Object, to s: inout Object, today: String, now: Double, newId: String, catalog c: ExerciseCatalog) -> Effect {
         let active = s["active"]?.object

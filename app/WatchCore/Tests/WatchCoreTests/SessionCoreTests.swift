@@ -192,4 +192,46 @@ final class SessionCoreTests: XCTestCase {
         after.entries[0].sets[0] = SessionCore.markSide(w.entries[0].sets[0], "L", w: 20, r: 10, at: 2000)
         XCTAssertEqual(SessionCore.phoneTicks(before, after).map(\.at), [2000])
     }
+
+    func testEditedTargetPreservesManualEditsAcrossSnapshotsAndClearsOnSetOrWorkoutChange() {
+        let key1 = EditedTarget.makeKey(workoutId: "w1", setKey: "0025#1")
+        let key2 = EditedTarget.makeKey(workoutId: "w1", setKey: "0025#2")
+        let otherWorkoutKey = EditedTarget.makeKey(workoutId: "w2", setKey: "0025#1")
+        let manual = EditedTarget(key: key1!, w: 65, r: 10, sec: 45)
+
+        // Same workout & set: manual edit survives a phone snapshot carrying old or carry-down values.
+        let kept = EditedTarget.resolve(edited: manual, key: key1, snapshot: (w: 62.5, r: 8, sec: 30))
+        XCTAssertEqual(kept.values.w, 65)
+        XCTAssertEqual(kept.values.r, 10)
+        XCTAssertEqual(kept.values.sec, 45)
+        XCTAssertEqual(kept.kept, manual)
+
+        // Advancing to the next set clears the manual edit and loads snapshot defaults.
+        let nextSet = EditedTarget.resolve(edited: kept.kept, key: key2, snapshot: (w: 62.5, r: 8, sec: 30))
+        XCTAssertEqual(nextSet.values.w, 62.5)
+        XCTAssertEqual(nextSet.values.r, 8)
+        XCTAssertEqual(nextSet.values.sec, 30)
+        XCTAssertNil(nextSet.kept)
+
+        // A new workout with the same exercise and set index does not inherit the prior workout's edit.
+        let newWorkout = EditedTarget.resolve(edited: manual, key: otherWorkoutKey, snapshot: (w: 60, r: 8, sec: 30))
+        XCTAssertEqual(newWorkout.values.w, 60)
+        XCTAssertNil(newWorkout.kept)
+    }
+
+    func testRestSyncIgnoresRecentlyEndedRestWithinToleranceAndAdoptsNewRest() {
+        let oldEnd = Date(timeIntervalSince1970: 1_090)
+        let newEnd = Date(timeIntervalSince1970: 1_130)
+
+        // Stale snapshot carrying the just-ended rest (exact or within ±1.5 s drift) is ignored.
+        XCTAssertFalse(RestSync.shouldAdopt(phoneRestEnd: oldEnd, currentRestEnd: newEnd, ignoredRestEnd: oldEnd))
+        XCTAssertFalse(RestSync.shouldAdopt(phoneRestEnd: oldEnd.addingTimeInterval(1.5), currentRestEnd: newEnd, ignoredRestEnd: oldEnd))
+        XCTAssertFalse(RestSync.shouldAdopt(phoneRestEnd: oldEnd.addingTimeInterval(-1.5), currentRestEnd: newEnd, ignoredRestEnd: oldEnd))
+
+        // Legitimate new rest (or +15 s extension) from the phone is adopted.
+        XCTAssertTrue(RestSync.shouldAdopt(phoneRestEnd: newEnd.addingTimeInterval(15), currentRestEnd: newEnd, ignoredRestEnd: oldEnd))
+
+        // Identical end time is already active: no-op.
+        XCTAssertFalse(RestSync.shouldAdopt(phoneRestEnd: newEnd, currentRestEnd: newEnd, ignoredRestEnd: nil))
+    }
 }

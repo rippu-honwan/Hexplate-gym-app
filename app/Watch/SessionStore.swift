@@ -78,11 +78,18 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     @Published private(set) var clips: [String: ClipFrames] = [:]
     /// What happened to the animations, newest last (the hidden debug screen).
     @Published private(set) var clipLog: [String] = []
-    @Published var weight: Double = 0 { didSet { if weight != oldValue { ackRestOver() } } }
+    @Published var weight: Double = 0 {
+        didSet {
+            guard weight != oldValue else { return }
+            ackRestOver()
+            recordManualEdit()
+        }
+    }
     @Published var reps: Double = 0 {
         didSet {
             guard reps != oldValue else { return }
             ackRestOver()
+            recordManualEdit()
             // A change by hand while a set is counted: the crown or - and + (the set file's log).
             if recordingSince != nil && !counting {
                 note("edit \(formatReps(oldValue))>\(formatReps(reps))")
@@ -92,8 +99,19 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     }
     /// The counter is changing `reps` (not the lifter).
     private var counting = false
+    /// Programmatic target loading is updating `weight`/`reps`/`seconds` (not the lifter).
+    private var loadingTargets = false
+    /// Last manual edit for the up-next set so phone snapshots do not clobber it during a rest.
+    private var edited: EditedTarget?
     /// The lifter looked at this set's count: changed the reps or rated the set.
     private var repsChecked = false
+
+    private var editKey: String? { EditedTarget.makeKey(workoutId: workout?.id, setKey: setKey) }
+
+    private func recordManualEdit() {
+        guard !loadingTargets && !counting && recordingSince == nil, let key = editKey else { return }
+        edited = EditedTarget(key: key, w: weight, r: reps, sec: seconds)
+    }
 
     /// Raw data for the set file: every rep [start, end, speed or null, source] in seconds
     /// from Start set, whether the reps were checked, and when the set began (ms since 1970).
@@ -105,7 +123,13 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     }
     private func formatReps(_ v: Double) -> String { v.rounded() == v ? String(Int(v)) : String(v) }
     /// A hold's seconds, for the set up next (the crown turns it).
-    @Published var seconds: Double = 0 { didSet { if seconds != oldValue { ackRestOver() } } }
+    @Published var seconds: Double = 0 {
+        didSet {
+            guard seconds != oldValue else { return }
+            ackRestOver()
+            recordManualEdit()
+        }
+    }
     /// The effort rated for the set up next (RPE or RIR, the profile's scale), nil until rated.
     /// It belongs to that one set: another set coming up starts empty again (loadTargets).
     @Published private(set) var effort: Double?
@@ -147,9 +171,11 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     private var workoutSeenAt: Date?
     /// The rest running after a set, for that rest's heart rate once it is over.
     private var restAfter: (exId: String, entryIdx: Int, setIdx: Int, wid: String, from: Date)?
-    /// A phone rest timer intentionally ignored because an exercise just finished.
+    /// A phone rest timer intentionally ignored because an exercise just finished or Done ended it.
     private var ignoredRestEndsAt: Date?
-    /// Set when an exercise (or superset) finishes without resting, so a delayed phone rest snapshot does not open RestView.
+    /// The rest end time cancelled when Done was tapped during a rest (carried across RIR into commit).
+    private var endedRestAt: Date?
+    /// Set when an exercise (or superset) finishes without resting, so a delayed phone rest snapshot does not open RestStrip.
     private var suppressPhoneRest = false
     private var restTimer: Timer?
     private var holdTimer: Timer?
@@ -508,7 +534,11 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         health.motion.stop()
         recordingSince = nil
         // Not counting any more: the plan's reps again (the next set loads its own after this).
-        if let goal = repGoal { reps = goal }
+        if let goal = repGoal {
+            loadingTargets = true
+            reps = goal
+            loadingTargets = false
+        }
         repGoal = nil
     }
 
@@ -655,6 +685,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             self.stopHold()
             self.skipRest(tell: false)
             self.ignoredRestEndsAt = nil
+            self.endedRestAt = nil
             self.suppressPhoneRest = false
         } else if next.workout != nil && next.workout?.id != before.workout?.id {
             // A workout this watch picks up (the app opened mid-workout, or the phone started one).
@@ -663,6 +694,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             self.picked = [:]
             self.summary = nil
             self.ignoredRestEndsAt = nil
+            self.endedRestAt = nil
             self.suppressPhoneRest = false
             self.health.start(workoutId: next.workout?.id, type: next.workout?.healthType, opened: opened)
         }
@@ -733,7 +765,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             if suppressRestThisSnapshot || self.suppressPhoneRest {
                 self.ignoredRestEndsAt = end
                 if self.restEndsAt != nil { self.skipRest(tell: false) }
-            } else if end != self.restEndsAt && end != self.ignoredRestEndsAt {
+            } else if RestSync.shouldAdopt(phoneRestEnd: end, currentRestEnd: self.restEndsAt, ignoredRestEnd: self.ignoredRestEndsAt) {
                 self.restAfterTick = nil
                 self.startRest(until: end, notify: true)
             }
@@ -768,7 +800,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         effortFor = v == nil ? nil : setKey
     }
 
-    /// The weight and reps the crown starts from: the set's own target.
+    /// The weight and reps the crown starts from: the set's own target (or the lifter's manual edit).
     func loadTargets() {
         // A rating stays with its set through snapshots; another set starts unrated.
         if effortFor != setKey { effort = nil; effortFor = nil }
@@ -776,14 +808,23 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         // A set being counted keeps its count and weight (a snapshot from the phone calls this too).
         guard recordingSince == nil else { return }
         let s = setIndex.map { e.sets[$0] } ?? e.sets.last
+        let snapW: Double
+        let snapR: Double
         if let row = s, let side = row.sideUp, let one = row.sides?[side] {
-            weight = one.w ?? row.w ?? 0
-            reps = one.r ?? 0
+            snapW = one.w ?? row.w ?? 0
+            snapR = one.r ?? 0
         } else {
-            weight = s?.w ?? 0
-            reps = s?.r ?? 0
+            snapW = s?.w ?? 0
+            snapR = s?.r ?? 0
         }
-        seconds = s?.sec ?? 30
+        let snapSec = s?.sec ?? 30
+        let resolved = EditedTarget.resolve(edited: edited, key: editKey, snapshot: (snapW, snapR, snapSec))
+        edited = resolved.kept
+        loadingTargets = true
+        defer { loadingTargets = false }
+        weight = resolved.values.w
+        reps = resolved.values.r
+        seconds = resolved.values.sec
     }
 
     /* ---------- what the lifter does here ---------- */
@@ -797,6 +838,13 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         let doneBefore = lastTick
         // In a superset the page flips to the partner: a slower second tap would log its set.
         if !rated, heldFor == nil, !auto, !touchAllowed { return }
+        // Done tapped during a running rest: end the rest locally before RIR/logging without sending
+        // a separate rest-cancel event (the single setDone event owns the phone's rest transition).
+        if let curRest = restEndsAt {
+            endedRestAt = curRest
+            ignoredRestEndsAt = curRest
+            skipRest(tell: false)
+        }
         // Stage E: at Done the whole set is counted again (WatchCore SetRepCount: MAE 1.48 against the
         // live count's 1.93, analysis/rep-count-results.md) and fills in the reps, unless the lifter
         // set them by hand. The RIR page shows them to correct; the file keeps both counts.
@@ -828,7 +876,12 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             Haptics.done()
             return
         }
-        if rated, let h = heldNumbers { weight = h.w; reps = h.r }
+        if rated, let h = heldNumbers {
+            loadingTargets = true
+            weight = h.w
+            reps = h.r
+            loadingTargets = false
+        }
         heldNumbers = nil
         velocityRirHint = nil
         lastTick = doneAt ?? Date()
@@ -895,10 +948,11 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         let (to, rest) = SessionCore.next(after: state, entry: ei, set: si)
         if rest {
             suppressPhoneRest = false
-            ignoredRestEndsAt = nil
+            ignoredRestEndsAt = endedRestAt
         } else if to != ei {
             suppressPhoneRest = true
         }
+        endedRestAt = nil
         if side != nil && !rest {
             Haptics.side()          // the other side now
         } else {
@@ -1392,8 +1446,6 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         restTimer = Timer.scheduledTimer(withTimeInterval: end.timeIntervalSinceNow, repeats: false) { [weak self] _ in
             DispatchQueue.main.async { self?.restOver() }
             DispatchQueue.main.async {
-                // The set page comes back under the finger: a tap meant for the rest is not a Done.
-                self?.touchLock.lock(at: Date())
                 self?.closeRest(at: Date())
                 self?.restEndsAt = nil
                 self?.restStartedAt = nil
@@ -1629,10 +1681,11 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         DispatchQueue.main.async {
             switch screen {
             case "set", "weight", "rest", "offline", "edit-weight", "edit-reps": self.picked[0] = 2
+            case "rest-warmup": self.picked[0] = 0
             case "rate": self.rateWorkout = "demo"
             case "rir": self.askRir = Date(); self.heldNumbers = (40, 10)
             case "hold": self.state.entryIndex = 1
-            case "bodyweight": self.state.entryIndex = 2
+            case "bodyweight", "rest-bodyweight": self.state.entryIndex = 2
             case "side": self.state.entryIndex = 3
             case "superset": self.state.entryIndex = 4
             case "finish": self.state.entryIndex = self.workout?.entries.count ?? 0

@@ -130,4 +130,45 @@ final class WatchEventTests: XCTestCase {
         XCTAssertFalse(WatchLink.hasRemainingSets(in: [ssADone, ssBDone], entryIndex: 1))
         XCTAssertFalse(WatchLink.hasRemainingSets(in: [singleOpen], entryIndex: 5))
     }
+
+    func testTickRestActionCoversStartStopAndStaleKeep() throws {
+        let openEntry = try object(#"{"id":"e1","sets":[{"done":true},{"done":false}]}"#)
+        let doneEntry = try object(#"{"id":"e2","sets":[{"done":true},{"done":true}]}"#)
+        let now = 1_000_000.0
+
+        // Sets remain with fresh tick: start rest minus elapsed time.
+        XCTAssertEqual(
+            WatchLink.tickRestAction(entries: [openEntry], entryIndex: 0, restSeconds: 90, now: now, tickAt: now - 5_000),
+            .start(seconds: 85)
+        )
+        // Sets remain but tick already expired past restSeconds: keep existing timer untouched.
+        XCTAssertEqual(
+            WatchLink.tickRestAction(entries: [openEntry], entryIndex: 0, restSeconds: 90, now: now, tickAt: now - 120_000),
+            .keep
+        )
+        // Fresh last-set tick: stop any running phone rest so it does not bounce back.
+        XCTAssertEqual(
+            WatchLink.tickRestAction(entries: [doneEntry], entryIndex: 0, restSeconds: 90, now: now, tickAt: now - 10_000),
+            .stop
+        )
+        // Stale (>= 60 s) last-set tick drained after offline: keep any legitimate running phone rest.
+        XCTAssertEqual(
+            WatchLink.tickRestAction(entries: [doneEntry], entryIndex: 0, restSeconds: 90, now: now, tickAt: now - 60_000),
+            .keep
+        )
+        // Fresh nil / zero restSeconds (e.g. mid-superset or rest disabled): stop running rest.
+        XCTAssertEqual(
+            WatchLink.tickRestAction(entries: [openEntry], entryIndex: 0, restSeconds: nil, now: now, tickAt: now - 2_000),
+            .stop
+        )
+        XCTAssertEqual(
+            WatchLink.tickRestAction(entries: [openEntry], entryIndex: 0, restSeconds: 0, now: now, tickAt: nil),
+            .stop
+        )
+        // Stale nil / zero restSeconds: keep.
+        XCTAssertEqual(
+            WatchLink.tickRestAction(entries: [openEntry], entryIndex: 0, restSeconds: nil, now: now, tickAt: now - 90_000),
+            .keep
+        )
+    }
 }

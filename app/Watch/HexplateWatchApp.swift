@@ -14,7 +14,8 @@ import WidgetKit
  *   set     weight × reps in big numerals, the round Done, the set strip; the crown turns
  *           the reps (or the weight, after a tap on it), marked by the crown symbol under it
  *           and, when the profile rates effort, RPE or RIR in a small disc beside Done
- *   rest    a full-screen ring around a huge countdown, +15 s and Skip as small round buttons
+ *   rest    a compact inline rest strip on the set page and exercise list (+15 s and Skip), so the
+ *           crown and tiles stay usable to edit the next set during rest
  *   hold    a timed set: the seconds on the crown, Start, then a ring counting down, Stop
  *   finish  after the last exercise, one round button
  *   summary the workout at its end: time, sets, volume, heart rate, calories, records; Done
@@ -203,8 +204,6 @@ struct RootView: View {
                 CountdownView(from: from, label: Text("Start hold"), start: { store.startHold(auto: true) }, cancel: { store.stopHoldCount() })
             } else if let end = store.holdEndsAt {
                 HoldView(end: end)
-            } else if let end = store.restEndsAt, end > Date() {
-                RestView(end: end)
             } else {
                 ExercisePager()
             }
@@ -548,6 +547,9 @@ struct ExerciseList: View {
             ScrollView {
                 VStack(spacing: 5) {
                     ListHeader(name: store.workout?.name ?? "", done: store.progress.done, total: store.progress.total)
+                    if let end = store.restEndsAt, end > Date() {
+                        RestStrip(end: end, inList: true)
+                    }
                     ForEach(Array(entries.enumerated()), id: \.offset) { pair in
                         let total = pair.element.sets.count
                         let done = pair.element.sets.filter { $0.done }.count
@@ -782,7 +784,9 @@ struct ExercisePage: View {
                         Tag(text: Text(Image(systemName: "exclamationmark.triangle.fill")) + Text(verbatim: " ") + Text("Slowing down"),
                             color: .white).padding(.bottom, 2)
                     }
-                    if let over = store.restOverSince {
+                    if let end = store.restEndsAt, end > Date() {
+                        RestStrip(end: end)
+                    } else if let over = store.restOverSince {
                         // The rest ran out and the next set has not started: how long ago, in red.
                         (Text(verbatim: "-") + Text(timerInterval: over...Date.distantFuture, countsDown: false))
                             .font(.system(size: 13, weight: .semibold).monospacedDigit())
@@ -802,6 +806,10 @@ struct ExercisePage: View {
                     Spacer(minLength: 3)
                     SetDots(entry: entry, current: si, skipped: { store.isSkipped(entry.id, $0) }) { store.pick(set: $0, in: index) }
                 } else {
+                    if let end = store.restEndsAt, end > Date() {
+                        RestStrip(end: end)
+                            .padding(.bottom, 4)
+                    }
                     let left = entry.sets.contains { !$0.done }
                     Image(systemName: left ? "forward.circle" : "checkmark.circle.fill")
                         .font(.system(size: 40))
@@ -960,12 +968,12 @@ struct ExercisePage: View {
             } else if current && store.countsSet(entry, store.setIndex(in: index)) && store.recordingSince == nil {
                 // Rep counter: the sensor records only from Start set to Done (MotionRecorder).
                 RoundButton(systemImage: "play.fill", label: Text("Start set"), size: doneSize,
-                            caption: false, doubleTap: current) { store.startSet() }
+                            caption: false, doubleTap: current && store.restEndsAt == nil) { store.startSet() }
             } else {
                 // At the accessibility sizes the word under the check goes (VoiceOver still says it):
                 // the room it takes is what pushed the page up into the clock on 41 mm.
                 RoundButton(systemImage: "checkmark", label: Text("Done"), size: doneSize,
-                            caption: false, doubleTap: current) { store.completeSet() }
+                            caption: false, doubleTap: current && store.restEndsAt == nil) { store.completeSet() }
                     // Auto-end (setting): the set ends when this ring has run out; a tap stops it.
                     .overlay {
                         if current, let at = store.autoEndAt {
@@ -1417,6 +1425,7 @@ struct CountdownRing: View {
     let start: Date
     let end: Date
     var color: Color = Theme.accent
+    var lineWidth: CGFloat = 5
     @Environment(\.isLuminanceReduced) private var dimmed
 
     var body: some View {
@@ -1424,10 +1433,10 @@ struct CountdownRing: View {
             let total = max(1, end.timeIntervalSince(start))
             let left = max(0, end.timeIntervalSince(ctx.date))
             ZStack {
-                Circle().stroke(Color.white.opacity(0.12), lineWidth: 5)
+                Circle().stroke(Color.white.opacity(0.12), lineWidth: lineWidth)
                 Circle()
                     .trim(from: 0, to: CGFloat(left / total))
-                    .stroke(color.opacity(dimmed ? 0.6 : 1), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    .stroke(color.opacity(dimmed ? 0.6 : 1), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
         }
@@ -1435,71 +1444,97 @@ struct CountdownRing: View {
     }
 }
 
-struct RestView: View {
+/// Compact inline rest bar shown on ExercisePage and ExerciseList while a rest runs so the lifter
+/// can keep adjusting the next set's weight, reps, and set dots during rest.
+struct RestStrip: View {
     @EnvironmentObject var store: SessionStore
     let end: Date
+    /// `true` on ExerciseList (framed like a row panel); `false` on ExercisePage (compact inline row).
+    var inList = false
     @Environment(\.isLuminanceReduced) private var dimmed
-    @ScaledMetric(relativeTo: .largeTitle) private var countdownSize: CGFloat = 48
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var ready: Bool { store.hrReadyAt != nil }
+    private var ringColor: Color { ready ? .green : Theme.accent }
+    private var countdownColor: Color { ready ? .green : (inList ? .white : Theme.accent) }
+    private var showRing: Bool { store.show.restRing && (inList || !typeSize.isAccessibilitySize) }
 
     var body: some View {
-        // The ring and the countdown in it take the space above the two corner buttons, so nothing
-        // overlaps on any size (it did on 46 mm when the ring filled the whole screen).
-        VStack(spacing: 2) {
-            ZStack {
-                if store.show.restRing {
-                    CountdownRing(start: store.restStartedAt ?? end.addingTimeInterval(-90), end: end,
-                                  color: store.hrReadyAt == nil ? Theme.accent : .green)
-                }
-                VStack(spacing: 1) {
-                    // The heart rate says ready (setting): the rest can end here
-                    if store.hrReadyAt != nil {
-                        Text("Ready").font(.caption2.weight(.bold)).foregroundStyle(.green)
-                    } else {
-                        Text("Rest").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    }
-                    Text(timerInterval: min(Date(), end)...end, countsDown: true)
-                        .font(.system(size: store.show.restRing ? countdownSize : countdownSize * 1.35, weight: .semibold).monospacedDigit())
-                        .minimumScaleFactor(0.5)
-                        .lineLimit(1)
-                        .multilineTextAlignment(.center)
-                    if store.show.showNext, let e = store.entry, let si = store.setIndex {
-                        Group {
-                            if let side = store.sideUp {
-                                Text("Next: \(e.name), set \(si + 1)") + Text(verbatim: " · ") + Text(side == "L" ? LocalizedStringKey("Left") : LocalizedStringKey("Right"))
-                            } else {
-                                Text("Next: \(e.name), set \(si + 1)")
-                            }
-                        }
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.5)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 12)  // the ring narrows here (42 mm)
-                    }
-                    if store.offline {
-                        Text("Saved on the watch, syncs later")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                    }
-                }
-                .padding(.horizontal, 18)
-            }
-            .aspectRatio(1, contentMode: .fit)
-            .padding(.horizontal, 6)
-            // Always On: the countdown stays, the buttons go (nothing to tap with the wrist down).
-            HStack {
-                EdgeButton(systemImage: "goforward.15", label: Text("+15s")) { store.addRest(15) }
-                Spacer()
-                EdgeButton(systemImage: "forward.end.fill", label: Text("Skip")) { store.skipRestAndGo() }
-            }
-            .clearOfCorners()
-            .opacity(dimmed ? 0 : 1)
+        if inList {
+            content
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .modifier(Panel(active: !dimmed, bar: !dimmed))
+        } else {
+            content
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity)
+                .frame(height: 19)
         }
-        .ignoresSafeArea(edges: .bottom)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+
+    private var content: some View {
+        HStack(spacing: 5) {
+            if showRing {
+                CountdownRing(start: store.restStartedAt ?? end.addingTimeInterval(-90), end: end,
+                              color: ringColor, lineWidth: inList ? 2.5 : 2)
+                    .frame(width: inList ? 16 : 12, height: inList ? 16 : 12)
+            }
+            HStack(spacing: 3) {
+                if ready {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.green)
+                        .accessibilityHidden(true)
+                }
+                Text(timerInterval: min(Date(), end)...end, countsDown: true)
+                    .font(.system(size: inList ? 14 : 13, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(countdownColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(ready ? Text("Ready") : Text("Rest"))
+
+            Spacer(minLength: 4)
+
+            // Keep buttons in hierarchy during Always On so wrist raise causes zero layout reflow.
+            HStack(spacing: 8) {
+                Button { store.addRest(15) } label: {
+                    Image(systemName: "goforward.15")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: inList ? 30 : 26, height: inList ? 24 : 18)
+                        .background(Capsule().fill(Theme.dim))
+                        .padding(.vertical, inList ? 4 : 7)
+                        .padding(.horizontal, 3)
+                        .contentShape(Rectangle())
+                        .padding(.vertical, inList ? -4 : -7)
+                        .padding(.horizontal, -3)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("+15s"))
+
+                Button { store.skipRestAndGo() } label: {
+                    Image(systemName: "forward.end.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: inList ? 30 : 26, height: inList ? 24 : 18)
+                        .background(Capsule().fill(Theme.dim))
+                        .padding(.vertical, inList ? 4 : 7)
+                        .padding(.horizontal, 3)
+                        .contentShape(Rectangle())
+                        .padding(.vertical, inList ? -4 : -7)
+                        .padding(.horizontal, -3)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("Skip"))
+            }
+            .opacity(dimmed ? 0 : 1)
+            .allowsHitTesting(!dimmed)
+        }
+        .dynamicTypeSize(...DynamicTypeSize.large)
     }
 }
 

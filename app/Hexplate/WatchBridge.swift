@@ -409,11 +409,16 @@ extension AppModel {
                 timer.stop()
             }
         case .tick(let i, let at):
-            // The rest runs from when the set was done on the watch, only while the exercise (or superset) has sets left.
-            guard let timer, WatchLink.hasRemainingSets(in: activeEntries, entryIndex: i), let rest = restSeconds(after: i) else { return }
-            let left = rest - max(0, (now - (at ?? now)) / 1000)
-            let alerts = RestTimer.Alerts(root)
-            if left > 0 { timer.start(left, alerts: alerts) }
+            // Start a new rest while sets remain; stop any running rest on a fresh last-set / no-rest tick.
+            guard let timer else { return }
+            switch WatchLink.tickRestAction(entries: activeEntries, entryIndex: i, restSeconds: restSeconds(after: i), now: now, tickAt: at) {
+            case .start(let left):
+                timer.start(left, alerts: RestTimer.Alerts(root))
+            case .stop:
+                if timer.kind == .rest { timer.stop() }
+            case .keep:
+                break
+            }
         case .none:
             break
         }

@@ -423,6 +423,53 @@ struct TouchLock: Equatable {
     func allows(at t: Date) -> Bool { t >= until }
 }
 
+/// Single-slot guard for manual target edits (weight, reps, seconds) on the up-next set so
+/// incoming phone snapshots do not clobber the lifter's Crown or editor changes during a rest.
+struct EditedTarget: Equatable {
+    var key: String
+    var w: Double
+    var r: Double
+    var sec: Double
+
+    /// Scopes the key by workout id so a new workout never inherits a previous workout's edit.
+    static func makeKey(workoutId: String?, setKey: String?) -> String? {
+        guard let setKey else { return nil }
+        return "\(workoutId ?? "")|\(setKey)"
+    }
+
+    /// Preserves manual values while `key` still matches; returns snapshot defaults otherwise.
+    static func resolve(
+        edited: EditedTarget?,
+        key: String?,
+        snapshot: (w: Double, r: Double, sec: Double)
+    ) -> (values: (w: Double, r: Double, sec: Double), kept: EditedTarget?) {
+        if let e = edited, let key, e.key == key {
+            return ((e.w, e.r, e.sec), e)
+        }
+        return (snapshot, nil)
+    }
+}
+
+/// Reconciles incoming phone rest end times against the watch's current and recently ended rests.
+enum RestSync {
+    static let ignoreTolerance: TimeInterval = 2.0
+
+    static func isIgnored(_ end: Date, ignored: Date?, tolerance: TimeInterval = ignoreTolerance) -> Bool {
+        guard let ignored else { return false }
+        return abs(end.timeIntervalSince(ignored)) <= tolerance
+    }
+
+    /// Whether a phone snapshot's `rest.endsAt` should be adopted when rest is not suppressed.
+    static func shouldAdopt(
+        phoneRestEnd: Date,
+        currentRestEnd: Date?,
+        ignoredRestEnd: Date?,
+        tolerance: TimeInterval = ignoreTolerance
+    ) -> Bool {
+        phoneRestEnd != currentRestEnd && !isIgnored(phoneRestEnd, ignored: ignoredRestEnd, tolerance: tolerance)
+    }
+}
+
 /// The 3-2-1 before a workout started on the watch: the heart-rate sensor warms up meanwhile (it
 /// needs a few seconds to lock on), so the first set has its heart rate. One second a number.
 enum Countdown {
