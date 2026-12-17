@@ -351,6 +351,47 @@ enum SessionCore {
         return (all.filter { $0.done }.count, all.count)
     }
 
+    /// Whether "Taken to failure" is valid for `row` on `entry`.
+    static func canSetFailure(entry: Entry, row: SetRow) -> Bool {
+        !entry.isCardio && !row.warmup
+    }
+
+    /// Whether warm-up/work conversion is allowed at `setIdx` without shifting any other row index:
+    /// `on` (work -> warmup) only at the first non-warmup row when another working set remains;
+    /// `off` (warmup -> work) only at the last warmup row.
+    static func canSetWarmup(entry: Entry, setIdx: Int) -> Bool {
+        guard entry.mode == "reps", entry.sets.indices.contains(setIdx) else { return false }
+        let row = entry.sets[setIdx]
+        guard !row.done else { return false }
+        if row.warmup {
+            return setIdx == entry.sets.lastIndex(where: { $0.warmup })
+        }
+        guard setIdx == entry.sets.firstIndex(where: { !$0.warmup }),
+              row.type == nil,
+              entry.sets.indices.contains(where: { $0 != setIdx && !entry.sets[$0].warmup }) else { return false }
+        return true
+    }
+
+    /// Builds a phone-confirmed structural `edit` event for Watch -> iPhone delivery.
+    static func editEvent(
+        id: String,
+        wid: String,
+        op: String,
+        exId: String,
+        entryIdx: Int,
+        setIdx: Int? = nil,
+        on: Bool? = nil,
+        at: Double
+    ) -> Event {
+        var ev: Event = [
+            "id": id, "type": "edit", "wid": wid, "op": op,
+            "exId": exId, "entryIdx": entryIdx, "at": at,
+        ]
+        if let setIdx { ev["setIdx"] = setIdx }
+        if let on { ev["on"] = on }
+        return ev
+    }
+
     /// The workout as the summary shows it at its end (here, or on the phone).
     static func summary(_ w: ActiveWorkout, end: Double, startedAt: Double? = nil, endedOnPhone: Bool = false) -> WorkoutSummary {
         var sets = 0, volume = 0.0

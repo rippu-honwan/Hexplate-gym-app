@@ -256,4 +256,64 @@ final class SessionCoreTests: XCTestCase {
         XCTAssertEqual(CrownTarget.resolved(recording: true, isBodyweight: false, preferred: .weight), .reps)
         XCTAssertEqual(CrownTarget.resolved(recording: true, isBodyweight: false, preferred: nil), .reps)
     }
+
+    func testPhase3OptionalFieldsDecodeLegacyAndNewPayloads() throws {
+        // Legacy snapshot without failure, type, edits, or lastEditId still decodes cleanly.
+        let legacyJSON = #"{"v":1,"active":{"id":"p1","name":"Push","unit":"kg","cur":0,"restSec":90,"entries":[{"id":"0025","name":"Bench","mode":"reps","sets":[{"w":60,"r":8,"done":false,"warmup":false}]}]},"settings":{"health":true}}"#
+        let legacy = try JSONDecoder().decode(Snapshot.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(legacy.settings?.edits)
+        XCTAssertNil(legacy.active?.lastEditId)
+        XCTAssertNil(legacy.active?.entries.first?.sets.first?.failure)
+        XCTAssertNil(legacy.active?.entries.first?.sets.first?.type)
+
+        // New snapshot fields decode cleanly.
+        let modernJSON = #"{"v":1,"active":{"id":"p1","name":"Push","unit":"kg","cur":0,"restSec":90,"lastEditId":"ed-1","entries":[{"id":"0025","name":"Bench","mode":"reps","sets":[{"w":60,"r":8,"done":false,"warmup":false,"failure":true,"type":"dropset"}]}]},"settings":{"health":true,"edits":true}}"#
+        let modern = try JSONDecoder().decode(Snapshot.self, from: Data(modernJSON.utf8))
+        XCTAssertEqual(modern.settings?.edits, true)
+        XCTAssertEqual(modern.active?.lastEditId, "ed-1")
+        XCTAssertEqual(modern.active?.entries.first?.sets.first?.failure, true)
+        XCTAssertEqual(modern.active?.entries.first?.sets.first?.type, "dropset")
+    }
+
+    func testSetOptionGuardsEnforceBoundaryWarmupAndFailureRules() {
+        let warm1 = SetRow(w: 40, r: 10, sec: nil, done: false, warmup: true)
+        let warm2 = SetRow(w: 50, r: 6, sec: nil, done: false, warmup: true)
+        let work1 = SetRow(w: 60, r: 8, sec: nil, done: false, warmup: false)
+        let work2 = SetRow(w: 60, r: 8, sec: nil, done: false, warmup: false)
+        let entry = Entry(id: "0025", name: "Bench", mode: "reps", restSec: nil, last: nil, sets: [warm1, warm2, work1, work2])
+
+        // Failure allowed on working reps/timed sets, disallowed on warm-ups and cardio.
+        XCTAssertFalse(SessionCore.canSetFailure(entry: entry, row: warm1))
+        XCTAssertTrue(SessionCore.canSetFailure(entry: entry, row: work1))
+        let cardio = Entry(id: "run", name: "Run", mode: "cardio", restSec: nil, last: nil, sets: [work1])
+        XCTAssertFalse(SessionCore.canSetFailure(entry: cardio, row: work1))
+
+        // Boundary-only warm-up conversion:
+        // warm1 (index 0) is NOT the last warm-up -> disallowed; warm2 (index 1) IS -> allowed.
+        XCTAssertFalse(SessionCore.canSetWarmup(entry: entry, setIdx: 0))
+        XCTAssertTrue(SessionCore.canSetWarmup(entry: entry, setIdx: 1))
+        // work1 (index 2) IS first work row with another work row -> allowed; work2 (index 3) is NOT -> disallowed.
+        XCTAssertTrue(SessionCore.canSetWarmup(entry: entry, setIdx: 2))
+        XCTAssertFalse(SessionCore.canSetWarmup(entry: entry, setIdx: 3))
+
+        // Done row, sole working set, and special set types are disallowed.
+        var doneEntry = entry
+        doneEntry.sets[2].done = true
+        XCTAssertFalse(SessionCore.canSetWarmup(entry: doneEntry, setIdx: 2))
+
+        let soleWork = Entry(id: "0025", name: "Bench", mode: "reps", restSec: nil, last: nil, sets: [warm1, work1])
+        XCTAssertFalse(SessionCore.canSetWarmup(entry: soleWork, setIdx: 1))
+
+        var dropWork = work1
+        dropWork.type = "dropset"
+        let specialEntry = Entry(id: "0025", name: "Bench", mode: "reps", restSec: nil, last: nil, sets: [dropWork, work2])
+        XCTAssertFalse(SessionCore.canSetWarmup(entry: specialEntry, setIdx: 0))
+
+        // editEvent encodes expected keys.
+        let ev = SessionCore.editEvent(id: "e1", wid: "w1", op: "setFailure", exId: "0025", entryIdx: 0, setIdx: 2, on: true, at: 1234)
+        XCTAssertEqual(ev["type"] as? String, "edit")
+        XCTAssertEqual(ev["op"] as? String, "setFailure")
+        XCTAssertEqual(ev["on"] as? Bool, true)
+        XCTAssertEqual(ev["setIdx"] as? Int, 2)
+    }
 }

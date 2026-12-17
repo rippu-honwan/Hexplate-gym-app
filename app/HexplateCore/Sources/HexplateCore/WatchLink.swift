@@ -72,6 +72,8 @@ public enum WatchLink {
         let o = s.object ?? [:]
         var out: Object = ["w": num(o["w"]), "r": num(o["r"]), "sec": num(o["sec"]), "done": .bool(Session.truthy(o["done"])), "warmup": .bool(Session.isWarmup(s))]
         if let at = n(o["at"]), at != 0 { out["at"] = .number(at) }
+        if SetEdit.isFailure(s) { out["failure"] = .bool(true) }
+        if let t = o["type"]?.stringValue, !t.isEmpty { out["type"] = .string(t) }
         if Session.isSideSet(s), let sides = o["sides"]?.object {
             func row(_ v: JSONValue?) -> JSONValue {
                 let x = v?.object ?? [:]
@@ -146,12 +148,13 @@ public enum WatchLink {
 
     /// What the watch shows and runs; `restEndsAt` in ms.
     /// `startSet`: the Start set pressed on the phone ({entryIdx, setIdx, at}), sent while fresh.
-    public static func snapshot(_ s: Object, today: String, restEndsAt: Double?, health: Bool, lang: String = "en", startSet: Object? = nil, doneSet: Object? = nil, catalog c: ExerciseCatalog) -> Object {
+    /// `lastEditId`: transient in-memory echo of the last applied Watch `edit` event id (never persisted).
+    public static func snapshot(_ s: Object, today: String, restEndsAt: Double?, health: Bool, lang: String = "en", startSet: Object? = nil, doneSet: Object? = nil, lastEditId: String? = nil, catalog c: ExerciseCatalog) -> Object {
         let unit = s["unit"] == .string("lb") ? "lb" : "kg"
         let restSec = n(s["restSec"]) ?? 0
         var snap: Object = ["v": .number(1), "unit": .string(unit), "restSec": .number(restSec), "ready": ready(s, today: today, catalog: c), "active": .null]
         let bw = BodyData.weights(s).last?.weight
-        var settings: Object = ["health": .bool(health), "lang": .string(lang), "weighIn": .bool(s["weighIn"] != .bool(false))]
+        var settings: Object = ["health": .bool(health), "lang": .string(lang), "weighIn": .bool(s["weighIn"] != .bool(false)), "edits": .bool(true)]
         if let bw { settings["lastBw"] = .number(bw) }
         if let e = s["effort"]?.stringValue, ["rir", "rpe"].contains(e) { settings["effort"] = .string(e) }
         if s["autoHolds"] == .bool(true) { settings["autoHolds"] = .bool(true) }
@@ -169,15 +172,50 @@ public enum WatchLink {
         if let start = n(a["start"]), start != 0 { active["start"] = .number(start) }
         if let startSet { active["startSet"] = .object(startSet) }
         if let doneSet { active["doneSet"] = .object(doneSet) }
+        if let lastEditId, !lastEditId.isEmpty { active["lastEditId"] = .string(lastEditId) }
         snap["active"] = .object(active)
         return snap
     }
 
     // MARK: Events
 
+    /// Maximum age for phone-confirmed Watch `edit` events (ms); Watch busy timeout is strictly larger.
+    public static let editTTLMs: Double = 8_000
+
+    /// Returns events with a non-empty `id` not yet in `applied`, deduplicating within the batch too.
+    public static func unseenEvents(_ events: [Object], applied: [String]) -> [Object] {
+        var seen = Set(applied)
+        var out: [Object] = []
+        for ev in events {
+            guard let id = ev["id"]?.stringValue, !id.isEmpty, seen.insert(id).inserted else { continue }
+            out.append(ev)
+        }
+        return out
+    }
+
+    /// Appends newly applied event ids while keeping at most the last `cap` entries.
+    public static func recordApplied(_ applied: [String], adding ids: [String], cap: Int = 300) -> [String] {
+        guard !ids.isEmpty else { return Array(applied.suffix(cap)) }
+        return Array((applied + ids).suffix(cap))
+    }
+
+    /// Resolves a target exercise entry by `exId` + `entryIdx` hint (including swapped `was` history).
+    static func resolveEntryIndex(in entries: [JSONValue], exId: String, entryIdx: Int) -> Int? {
+        func wasContains(_ entry: JSONValue) -> Bool {
+            guard !exId.isEmpty, let was = entry.object?["was"] else { return false }
+            if let s = was.stringValue { return s == exId }
+            return (was.arrayValue ?? []).contains { $0.stringValue == exId }
+        }
+        if entries.indices.contains(entryIdx), entries[entryIdx].object?["id"]?.stringValue == exId { return entryIdx }
+        if let direct = entries.firstIndex(where: { $0.object?["id"]?.stringValue == exId }) { return direct }
+        if entries.indices.contains(entryIdx), wasContains(entries[entryIdx]) { return entryIdx }
+        return entries.firstIndex(where: wasContains)
+    }
+
     /// `tick`: a work set of the running session was done on the watch; the phone starts its rest
     /// as a tick there does (the watch follows the phone's rest and would end its own otherwise).
-    public enum Effect: Equatable, Sendable { case none, finish, discard, rest(endsAt: Double?), tick(entryIdx: Int, at: Double?) }
+    /// `edited`: a Watch `edit` event applied cleanly to `active`; `WatchBridge` echoes `id` in memory.
+    public enum Effect: Equatable, Sendable { case none, finish, discard, rest(endsAt: Double?), tick(entryIdx: Int, at: Double?), edited(id: String) }
 
     static func hr(_ v: JSONValue?) -> JSONValue? {
         guard let o = v?.object, let a = n(o["avg"]), let m = n(o["max"]) else { return nil }
@@ -216,19 +254,8 @@ public enum WatchLink {
                 set.merge(f) { $1 }
             }
         }
-        func wasContains(_ entry: JSONValue, _ exId: String) -> Bool {
-            guard !exId.isEmpty, let was = entry.object?["was"] else { return false }
-            if let s = was.stringValue { return s == exId }
-            return (was.arrayValue ?? []).contains { $0.stringValue == exId }
-        }
-        func index(_ entries: [JSONValue]) -> Int? {
-            if entries.indices.contains(entryIdx), entries[entryIdx].object?["id"]?.stringValue == exId { return entryIdx }
-            if let direct = entries.firstIndex(where: { $0.object?["id"]?.stringValue == exId }) { return direct }
-            if entries.indices.contains(entryIdx), wasContains(entries[entryIdx], exId) { return entryIdx }
-            return entries.firstIndex { wasContains($0, exId) }
-        }
         func patch(_ w: inout Object, saved: Bool) -> Bool {
-            guard var entries = w["entries"]?.arrayValue, let i = index(entries), var e = entries[i].object,
+            guard var entries = w["entries"]?.arrayValue, let i = resolveEntryIndex(in: entries, exId: exId, entryIdx: entryIdx), var e = entries[i].object,
                   var sets = e["sets"]?.arrayValue, sets.indices.contains(setIdx), var set = sets[setIdx].object else { return false }
             var f = fields
             if saved, let ifNewer, set["done"] == .bool(true), (n(set["at"]) ?? 0) > ifNewer {
@@ -359,20 +386,7 @@ public enum WatchLink {
             let target = ours ? active!["id"]?.stringValue ?? "" : wid ?? ""
             // The row as it was, to tell a new tick from one the watch sends again.
             let entries = active?["entries"]?.arrayValue ?? []
-            let wasMatches = { (e: JSONValue) -> Bool in
-                guard !ref.exId.isEmpty, let was = e.object?["was"] else { return false }
-                if let s = was.stringValue { return s == ref.exId }
-                return (was.arrayValue ?? []).contains { $0.stringValue == ref.exId }
-            }
-            let i: Int? = if entries.indices.contains(ref.entryIdx) && entries[ref.entryIdx].object?["id"]?.stringValue == ref.exId {
-                ref.entryIdx
-            } else if let direct = entries.firstIndex(where: { $0.object?["id"]?.stringValue == ref.exId }) {
-                direct
-            } else if entries.indices.contains(ref.entryIdx) && wasMatches(entries[ref.entryIdx]) {
-                ref.entryIdx
-            } else {
-                entries.firstIndex(where: wasMatches)
-            }
+            let i = resolveEntryIndex(in: entries, exId: ref.exId, entryIdx: ref.entryIdx)
             let row = i.flatMap { i in entries[i].object?["sets"]?.arrayValue.flatMap { $0.indices.contains(ref.setIdx) ? $0[ref.setIdx] : nil } }
             let wasDone = side.flatMap { row?.object?["sides"]?.object?[$0] }.map(Session.done) ?? Session.done(row)
             let ok = patchSet(&s, wid: target, exId: ref.exId, entryIdx: ref.entryIdx, setIdx: ref.setIdx, side: side, f, ifNewer: ours ? nil : at)
@@ -390,6 +404,52 @@ public enum WatchLink {
         case "effort":
             // How hard the whole workout was (1-5), asked on the watch once it ended.
             if let wid, let v = n(ev["effort"]), (1...5).contains(v), v == v.rounded() { setEffort(&s, wid: wid, v) }
+        case "edit" where ours:
+            guard let evId = ev["id"]?.stringValue, !evId.isEmpty,
+                  let op = ev["op"]?.stringValue,
+                  let at, abs(now - at) <= editTTLMs,
+                  var a = active,
+                  var entries = a["entries"]?.arrayValue,
+                  let i = resolveEntryIndex(in: entries, exId: ref.exId, entryIdx: ref.entryIdx),
+                  var entry = entries[i].object,
+                  let sets = entry["sets"]?.arrayValue else { return .none }
+            let id = entry["id"]?.stringValue ?? ""
+            var cfg = entry["target"]?.object ?? [:]
+            cfg["id"] = .string(id)
+            let mode = Session.mode(cfg, c)
+            let nextSets: [JSONValue]
+            switch op {
+            case "addSet":
+                guard !sets.isEmpty else { return .none }
+                nextSets = SetEdit.addSet(sets)
+            case "setFailure":
+                guard case .bool(let on)? = ev["on"],
+                      sets.indices.contains(ref.setIdx),
+                      mode != "cardio",
+                      !Recovery.isWarmupRow(sets[ref.setIdx].object) else { return .none }
+                nextSets = SetEdit.setFailure(sets, ref.setIdx, on: on)
+            case "setWarmup":
+                guard case .bool(let on)? = ev["on"],
+                      sets.indices.contains(ref.setIdx),
+                      mode == "reps",
+                      !Session.done(sets[ref.setIdx]) else { return .none }
+                if on {
+                    guard ref.setIdx == sets.firstIndex(where: { !Recovery.isWarmupRow($0.object) }),
+                          SetEdit.canBeWarmup(sets[ref.setIdx]),
+                          sets.indices.contains(where: { $0 != ref.setIdx && !Recovery.isWarmupRow(sets[$0].object) }) else { return .none }
+                    nextSets = SetEdit.makeWarmup(sets, ref.setIdx)
+                } else {
+                    guard ref.setIdx == sets.lastIndex(where: { Recovery.isWarmupRow($0.object) }) else { return .none }
+                    nextSets = SetEdit.makeWork(sets, ref.setIdx)
+                }
+            default:
+                return .none
+            }
+            entry["sets"] = .array(nextSets)
+            entries[i] = .object(entry)
+            a["entries"] = .array(entries)
+            s["active"] = .object(a)
+            return .edited(id: evId)
         case "rest" where ours: return .rest(endsAt: n(ev["endsAt"]))
         case "finish" where ours: return .finish
         case "discard" where ours: return .discard

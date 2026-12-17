@@ -979,9 +979,7 @@ struct EntrySection: View {
     }
 
     private func addSet(_ sets: inout [JSONValue]) {
-        guard var last = sets.last(where: { !Session.isWarmup($0) })?.object else { return }
-        for k in ["drops", "clusters", "type", "at", "rir", "rpe", "vel", "video"] { last[k] = nil }
-        sets.append(Session.settingDone(.object(last), false, at: 0))
+        sets = SetEdit.addSet(sets)
     }
 
     @ViewBuilder private func autoRegBanner(_ s: AutoRegulation.Suggestion) -> some View {

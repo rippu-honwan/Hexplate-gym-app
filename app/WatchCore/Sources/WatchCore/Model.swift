@@ -54,6 +54,8 @@ struct ActiveWorkout: Codable, Equatable {
     /// When it was last worked on on the phone (ms): a set ticked, an edit, the app opened with it
     /// (#904). The forgotten-workout check counts from it as from a set logged here.
     var activeAt: Double? = nil
+    /// Transient in-memory echo of the last applied Watch `edit` event id (nil when none).
+    var lastEditId: String? = nil
 }
 
 struct RestInfo: Codable, Equatable {
@@ -140,6 +142,10 @@ struct SetRow: Codable, Equatable {
     var at: Double?
     /// A per-side set's two sides; `done` is both of them.
     var sides: Sides?
+    /// Taken to failure (working sets only; optional for backwards-compatible decode).
+    var failure: Bool? = nil
+    /// Special set type ("dropset", "restpause", "myorep"; optional for backwards-compatible decode).
+    var type: String? = nil
 
     /// The side up next on a per-side set ("L", then "R"), or nil.
     var sideUp: String? {
@@ -178,6 +184,8 @@ struct WatchSettings: Codable, Equatable {
     var hrRest: Double?
     /// Display-only experimental velocity RIR hint on the Watch RIR screen (default off).
     var velRirHint: Bool?
+    /// Phone advertises support for Watch `edit` events (nil/false on older phones).
+    var edits: Bool? = nil
 }
 
 /// What a workout screen shows. Each nil means its default.

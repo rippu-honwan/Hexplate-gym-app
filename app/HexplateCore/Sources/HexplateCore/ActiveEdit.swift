@@ -318,6 +318,19 @@ public enum SetEdit {
         row.object?["failure"] == .bool(true) && !Recovery.isWarmupRow(row.object)
     }
 
+    /// Sets failure on or off idempotently for the whole set (no-op for warm-ups).
+    public static func setFailure(_ rows: [JSONValue], _ i: Int, on: Bool) -> [JSONValue] {
+        guard rows.indices.contains(i), !Recovery.isWarmupRow(rows[i].object) else { return rows }
+        var next = rows
+        let s = span(rows, i)
+        for j in s.start..<(s.start + s.count) {
+            guard var r = next[j].object, !Recovery.isWarmupRow(r) else { continue }
+            r["failure"] = on ? .bool(true) : nil
+            next[j] = .object(r)
+        }
+        return next
+    }
+
     /// Taken to failure, on or off for the whole set.
     public static func toggleFailure(_ rows: [JSONValue], _ i: Int) -> [JSONValue] {
         guard rows.indices.contains(i) else { return rows }
@@ -407,7 +420,29 @@ public enum SetEdit {
     }
 
     static let notCopied = ["done", "at", "planSec", "weightOrigin", "type", "drops", "clusters", "media", "vel", "video"]
+    static let addSetStrip = Set(notCopied + ["warmup", "phase", "failure", "note", "edited", "restSec", "rir", "rpe", "hr", "restHr", "startedAt", "checked"])
     static func bare(_ r: Object) -> Object { r.filter { !notCopied.contains($0.key) } }
+
+    /// Appends a fresh unticked working set at the end, copying the last working set (or last warm-up
+    /// if all rows are warm-ups), preserving timed per-side L+R spans and stripping logged-set metadata.
+    public static func addSet(_ rows: [JSONValue]) -> [JSONValue] {
+        guard let idx = rows.lastIndex(where: { !Recovery.isWarmupRow($0.object) }) ?? rows.indices.last else { return rows }
+        let s = span(rows, idx)
+        let copies: [JSONValue] = rows[s.start..<(s.start + s.count)].map { row in
+            let src = row.object ?? [:]
+            var out = src.filter { !addSetStrip.contains($0.key) }
+            if Session.isSideSet(row), let sides = src["sides"]?.object {
+                func cleanSide(_ v: JSONValue?) -> JSONValue {
+                    let s = (v?.object ?? [:]).filter { !addSetStrip.contains($0.key) }
+                    return .object(s)
+                }
+                out["sides"] = .object(["L": cleanSide(sides["L"]), "R": cleanSide(sides["R"])])
+                return Session.settingDone(Session.syncSides(out), false, at: 0)
+            }
+            return Session.settingDone(.object(out), false, at: 0)
+        }
+        return rows + copies
+    }
 
     /// "One more like this one": an unticked copy right below (copyRowAt).
     public static func copy(_ rows: [JSONValue], _ i: Int) -> [JSONValue] {

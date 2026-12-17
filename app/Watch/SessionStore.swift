@@ -147,6 +147,11 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     /// Whether the phone is in reach now, and how many of this watch's events still wait for it.
     @Published private(set) var reachable = true
     @Published private(set) var queued = 0
+    /// Phone-confirmed structural edit busy id and timeout flag (Watch timeout > phone 8 s TTL).
+    static let editTimeoutSeconds: TimeInterval = 10
+    @Published private(set) var pendingEditId: String?
+    @Published private(set) var editTimedOut = false
+    private var editTimeout: DispatchWorkItem?
     /// Whether a snapshot from the phone ever arrived on this watch. The phone sends only while
     /// Hexplate runs there, so until then the start screen says to open it once.
     @Published private(set) var heardFromPhone = UserDefaults.standard.bool(forKey: SessionStore.heardKey)
@@ -314,6 +319,45 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
 
     /// Events wait on the watch for a phone out of reach: "Saved on the watch, syncs later".
     var offline: Bool { queued > 0 && !reachable }
+    /// Capability flag advertised by the phone so older phone builds hide Watch edit controls.
+    var supportsEdits: Bool { state.settings.edits == true }
+    /// Structural edits require a live, reachable phone connection.
+    var canEditNow: Bool { reachable && !offline }
+
+    func clearEditError() {
+        editTimedOut = false
+    }
+
+    private func clearPendingEdit() {
+        editTimeout?.cancel()
+        editTimeout = nil
+        pendingEditId = nil
+        editTimedOut = false
+    }
+
+    /// Sends a phone-confirmed structural `edit` event and waits for the phone's `lastEditId` echo.
+    func sendEdit(op: String, entryIdx: Int, setIdx: Int? = nil, on: Bool? = nil) {
+        guard !isDemo, supportsEdits, canEditNow, pendingEditId == nil,
+              let w = workout, let wid = w.id, w.entries.indices.contains(entryIdx) else { return }
+        let id = UUID().uuidString
+        let ev = SessionCore.editEvent(
+            id: id, wid: wid, op: op, exId: w.entries[entryIdx].id,
+            entryIdx: entryIdx, setIdx: setIdx, on: on,
+            at: Date().timeIntervalSince1970 * 1000
+        )
+        pendingEditId = id
+        editTimedOut = false
+        send(event: ev)
+        editTimeout?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.pendingEditId == id else { return }
+            self.pendingEditId = nil
+            self.editTimeout = nil
+            self.editTimedOut = true
+        }
+        editTimeout = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + SessionStore.editTimeoutSeconds, execute: item)
+    }
 
     func isSkipped(_ exId: String, _ si: Int) -> Bool { SessionCore.isSkipped(state, exId, si) }
 
@@ -687,6 +731,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             self.ignoredRestEndsAt = nil
             self.endedRestAt = nil
             self.suppressPhoneRest = false
+            self.clearPendingEdit()
         } else if next.workout != nil && next.workout?.id != before.workout?.id {
             // A workout this watch picks up (the app opened mid-workout, or the phone started one).
             self.setStartedAt = Date()
@@ -696,7 +741,12 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             self.ignoredRestEndsAt = nil
             self.endedRestAt = nil
             self.suppressPhoneRest = false
+            self.clearPendingEdit()
             self.health.start(workoutId: next.workout?.id, type: next.workout?.healthType, opened: opened)
+        }
+        if let pending = self.pendingEditId, snap.active?.lastEditId == pending {
+            self.clearPendingEdit()
+            WKInterfaceDevice.current().play(.click)
         }
         if next.workout != nil && next.workout != before.workout { self.noteActivity(opened: opened) }
         // Sets ticked on the phone: their heart rate from this watch's readings (Discord fuckdv).
@@ -1680,8 +1730,9 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         if screen != "empty" { apply(json: screen == "idle" ? SessionStore.demoReadyJSON : SessionStore.demoJSON) }
         DispatchQueue.main.async {
             switch screen {
-            case "set", "weight", "rest", "offline", "edit-weight", "edit-reps", "nowplaying", "actions": self.picked[0] = 2
+            case "set", "weight", "rest", "offline", "edit-weight", "edit-reps", "nowplaying", "actions", "actions-offline", "actions-oldphone": self.picked[0] = 2
             case "rest-warmup": self.picked[0] = 0
+            case "failure-tags": self.state.entryIndex = 4
             case "rate": self.rateWorkout = "demo"
             case "rir": self.askRir = Date(); self.heldNumbers = (40, 10)
             case "hold": self.state.entryIndex = 1
@@ -1705,7 +1756,15 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             self.loadTargets()
             if screen == "rest" { self.startRest(until: Date().addingTimeInterval(83), notify: false) }
             if screen == "hold" { self.startHold() }
-            if screen == "offline" { self.reachable = false; self.queued = 3 }
+            if screen == "offline" || screen == "actions-offline" { self.reachable = false; self.queued = 3 }
+            if screen == "actions-oldphone" { self.state.settings.edits = nil }
+            if screen == "failure-tags" {
+                self.state.workout?.entries[4].sets[0].failure = true
+                self.state.workout?.entries[4].sets[0].sides = Sides(
+                    L: SideRow(w: 12, r: 10, done: true),
+                    R: SideRow(w: 12, r: 10, done: false)
+                )
+            }
             if screen == "summary" || screen == "summary-end" || screen == "ended" {
                 self.summary = WorkoutSummary(name: "Push day", unit: "kg", duration: 52 * 60 + 13, sets: 17, volume: 4320,
                                               prs: ["Bench Press", "Plank"], hrAvg: 118, hrMax: 156, calories: 312,
@@ -1725,7 +1784,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     """
 
     static let demoJSON = """
-    {"v":1,"unit":"kg","restSec":90,"ready":null,"active":{"id":"demo","name":"Push day","unit":"kg","cur":0,"restSec":90,"rest":null,"start":0,"entries":[
+    {"v":1,"unit":"kg","restSec":90,"ready":null,"settings":{"edits":true},"active":{"id":"demo","name":"Push day","unit":"kg","cur":0,"restSec":90,"rest":null,"start":0,"entries":[
     {"id":"0025","name":"Bench Press","mode":"reps","restSec":120,"last":"60 kg × 8, 60 kg × 8, 60 kg × 7","best":{"w":62.5,"r":8},"step":2.5,"sets":[
     {"w":40,"r":10,"sec":null,"done":false,"warmup":true},{"w":60,"r":8,"sec":null,"done":true,"warmup":false,"at":1},{"w":62.5,"r":8,"sec":null,"done":false,"warmup":false},{"w":62.5,"r":8,"sec":null,"done":false,"warmup":false}]},
     {"id":"plank","name":"Plank","mode":"time","restSec":60,"last":null,"best":{"sec":60},"sets":[

@@ -171,4 +171,165 @@ final class WatchEventTests: XCTestCase {
             .keep
         )
     }
+
+    func testSetEditAddSetStripsTelemetryHandlesWarmupOnlyAndPreservesSpans() throws {
+        // 1. Normal logged set: strips all logged-set metadata including rir, rpe, hr, restHr, startedAt, checked.
+        let logged: JSONValue = .object([
+            "w": .number(80), "r": .number(8), "done": .bool(true), "at": .number(1000),
+            "failure": .bool(true), "note": .string("tough"), "edited": .bool(true), "restSec": .number(120),
+            "rir": .number(1), "rpe": .number(9), "hr": .object(["avg": .number(140), "max": .number(160)]),
+            "restHr": .object(["avg": .number(110), "max": .number(120)]), "startedAt": .number(900),
+            "checked": .bool(true), "type": .string("dropset"), "drops": .array([.object(["w": .number(60), "r": .number(8)])]),
+            "vel": .object(["best": .number(1), "last": .number(0.8), "loss": .number(0.2)]), "video": .string("v1")
+        ])
+        let added = SetEdit.addSet([logged])
+        XCTAssertEqual(added.count, 2)
+        let copy = try XCTUnwrap(added[1].object)
+        XCTAssertEqual(copy["w"], .number(80))
+        XCTAssertEqual(copy["r"], .number(8))
+        XCTAssertEqual(copy["done"], .bool(false))
+        for k in ["at", "failure", "note", "edited", "restSec", "rir", "rpe", "hr", "restHr", "startedAt", "checked", "type", "drops", "vel", "video", "warmup", "phase"] {
+            XCTAssertNil(copy[k], "expected \(k) to be stripped")
+        }
+
+        // 2. All-warmup exercise: creates a working set copied from the last warm-up.
+        let warmOnly: [JSONValue] = [.object(["w": .number(40), "r": .number(10), "done": .bool(true), "warmup": .bool(true), "phase": .string("warmup")])]
+        let fromWarm = SetEdit.addSet(warmOnly)
+        XCTAssertEqual(fromWarm.count, 2)
+        XCTAssertFalse(Recovery.isWarmupRow(fromWarm[1].object))
+        XCTAssertEqual(fromWarm[1].object?["w"], .number(40))
+        XCTAssertEqual(fromWarm[1].object?["done"], .bool(false))
+
+        // 3. Timed per-side hold span (L + R): copies both rows.
+        let timedSpan: [JSONValue] = [
+            .object(["sec": .number(30), "side": .string("L"), "done": .bool(true), "at": .number(100)]),
+            .object(["sec": .number(30), "side": .string("R"), "done": .bool(true), "at": .number(200)])
+        ]
+        let addedSpan = SetEdit.addSet(timedSpan)
+        XCTAssertEqual(addedSpan.count, 4)
+        XCTAssertEqual(addedSpan[2].object?["side"], .string("L"))
+        XCTAssertEqual(addedSpan[2].object?["done"], .bool(false))
+        XCTAssertEqual(addedSpan[3].object?["side"], .string("R"))
+        XCTAssertEqual(addedSpan[3].object?["done"], .bool(false))
+
+        // 4. Per-side reps set: strips telemetry inside sides.L / sides.R and resets done flags.
+        let sideReps: JSONValue = .object([
+            "w": .number(20), "r": .number(16), "done": .bool(true),
+            "sides": .object([
+                "L": .object(["w": .number(20), "r": .number(8), "done": .bool(true), "rir": .number(2), "hr": .object(["avg": .number(130)])]),
+                "R": .object(["w": .number(20), "r": .number(8), "done": .bool(true), "rpe": .number(8.5), "checked": .bool(true)])
+            ])
+        ])
+        let addedSide = SetEdit.addSet([sideReps])
+        XCTAssertEqual(addedSide.count, 2)
+        let newSides = try XCTUnwrap(addedSide[1].object?["sides"]?.object)
+        XCTAssertEqual(newSides["L"]?.object?["done"], .bool(false))
+        XCTAssertNil(newSides["L"]?.object?["rir"])
+        XCTAssertNil(newSides["L"]?.object?["hr"])
+        XCTAssertEqual(newSides["R"]?.object?["done"], .bool(false))
+        XCTAssertNil(newSides["R"]?.object?["rpe"])
+        XCTAssertNil(newSides["R"]?.object?["checked"])
+    }
+
+    func testSetEditSetFailureIsIdempotentAndSkipsWarmups() {
+        let rows: [JSONValue] = [
+            .object(["w": .number(40), "r": .number(10), "warmup": .bool(true), "phase": .string("warmup")]),
+            .object(["w": .number(80), "r": .number(8), "done": .bool(false)])
+        ]
+        // Warmup is a no-op.
+        XCTAssertEqual(SetEdit.setFailure(rows, 0, on: true)[0].object?["failure"], nil)
+        // Setting true twice is idempotent.
+        let once = SetEdit.setFailure(rows, 1, on: true)
+        let twice = SetEdit.setFailure(once, 1, on: true)
+        XCTAssertEqual(once[1].object?["failure"], .bool(true))
+        XCTAssertEqual(twice[1].object?["failure"], .bool(true))
+        // Setting false clears it.
+        let cleared = SetEdit.setFailure(twice, 1, on: false)
+        XCTAssertNil(cleared[1].object?["failure"])
+    }
+
+    func testWatchEditEventsApplyDedupeFreshnessAndBoundaryWarmup() throws {
+        let now = 1_797_400_000_000.0
+        var s = try object(#"""
+        {
+          "unit": "kg",
+          "active": {
+            "id": "w1",
+            "name": "Push",
+            "cur": 0,
+            "entries": [
+              {
+                "id": "0025",
+                "target": {"sets": 3, "reps": 8},
+                "sets": [
+                  {"w": 40, "r": 10, "done": false, "warmup": true, "phase": "warmup"},
+                  {"w": 60, "r": 8, "done": false},
+                  {"w": 60, "r": 8, "done": false}
+                ]
+              }
+            ]
+          },
+          "workouts": []
+        }
+        """#)
+
+        // 1. Snapshot advertises edits capability and echoes in-memory lastEditId + failure/type on watchSet.
+        let snap0 = WatchLink.snapshot(s, today: "2026-12-17", restEndsAt: nil, health: false, lastEditId: "ed-0", catalog: .builtIn)
+        XCTAssertEqual(snap0["settings"]?.object?["edits"], .bool(true))
+        XCTAssertEqual(snap0["active"]?.object?["lastEditId"], .string("ed-0"))
+
+        // 2. Stale (> 8 s) and missing-`at` addSet edits are rejected with .none (no echo, no change).
+        let staleAdd = try object(#"{"id":"ed-stale","type":"edit","wid":"w1","op":"addSet","exId":"0025","entryIdx":0,"at":\#(now - 9_000)}"#)
+        let noAtAdd = try object(#"{"id":"ed-noat","type":"edit","wid":"w1","op":"addSet","exId":"0025","entryIdx":0}"#)
+        XCTAssertEqual(WatchLink.apply(staleAdd, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .none)
+        XCTAssertEqual(WatchLink.apply(noAtAdd, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .none)
+        XCTAssertEqual(s["active"]?.object?["entries"]?.arrayValue?[0].object?["sets"]?.arrayValue?.count, 3)
+
+        // 3. Fresh addSet with shifted entryIdx resolves via exId and applies once via unseenEvents dedupe.
+        let addEv = try object(#"{"id":"ed-1","type":"edit","wid":"w1","op":"addSet","exId":"0025","entryIdx":5,"at":\#(now - 500)}"#)
+        var applied: [String] = []
+        let batch = WatchLink.unseenEvents([addEv, addEv], applied: applied)
+        XCTAssertEqual(batch.count, 1)
+        for ev in batch {
+            XCTAssertEqual(WatchLink.apply(ev, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .edited(id: "ed-1"))
+            applied = WatchLink.recordApplied(applied, adding: [ev["id"]!.stringValue!])
+        }
+        // Replaying the same event id is filtered out.
+        XCTAssertTrue(WatchLink.unseenEvents([addEv], applied: applied).isEmpty)
+        XCTAssertEqual(s["active"]?.object?["entries"]?.arrayValue?[0].object?["sets"]?.arrayValue?.count, 4)
+
+        // 4. setFailure on/off round-trip reflected in watchSet.
+        let failOn = try object(#"{"id":"ed-2","type":"edit","wid":"w1","op":"setFailure","exId":"0025","entryIdx":0,"setIdx":1,"on":true,"at":\#(now)}"#)
+        XCTAssertEqual(WatchLink.apply(failOn, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .edited(id: "ed-2"))
+        let snapFail = WatchLink.snapshot(s, today: "2026-12-17", restEndsAt: nil, health: false, lastEditId: "ed-2", catalog: .builtIn)
+        let watchSets = snapFail["active"]?.object?["entries"]?.arrayValue?[0].object?["sets"]?.arrayValue
+        XCTAssertEqual(watchSets?[1].object?["failure"], .bool(true))
+
+        // 5. Non-boundary setWarmup(on: true) on index 2 (index 1 is first work row) is rejected.
+        let badWarm = try object(#"{"id":"ed-3","type":"edit","wid":"w1","op":"setWarmup","exId":"0025","entryIdx":0,"setIdx":2,"on":true,"at":\#(now)}"#)
+        XCTAssertEqual(WatchLink.apply(badWarm, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .none)
+
+        // 6. Boundary setWarmup(on: true) on index 1 converts in place without shifting other rows.
+        let okWarm = try object(#"{"id":"ed-4","type":"edit","wid":"w1","op":"setWarmup","exId":"0025","entryIdx":0,"setIdx":1,"on":true,"at":\#(now)}"#)
+        XCTAssertEqual(WatchLink.apply(okWarm, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .edited(id: "ed-4"))
+        let afterWarm = try XCTUnwrap(s["active"]?.object?["entries"]?.arrayValue?[0].object?["sets"]?.arrayValue)
+        XCTAssertTrue(Recovery.isWarmupRow(afterWarm[0].object))
+        XCTAssertTrue(Recovery.isWarmupRow(afterWarm[1].object))
+        XCTAssertFalse(Recovery.isWarmupRow(afterWarm[2].object))
+
+        // 7. Non-boundary setWarmup(on: false) on index 0 (index 1 is last warmup) is rejected.
+        let badWork = try object(#"{"id":"ed-5","type":"edit","wid":"w1","op":"setWarmup","exId":"0025","entryIdx":0,"setIdx":0,"on":false,"at":\#(now)}"#)
+        XCTAssertEqual(WatchLink.apply(badWork, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .none)
+
+        // 8. Boundary setWarmup(on: false) on index 1 converts back to work in place.
+        let okWork = try object(#"{"id":"ed-6","type":"edit","wid":"w1","op":"setWarmup","exId":"0025","entryIdx":0,"setIdx":1,"on":false,"at":\#(now)}"#)
+        XCTAssertEqual(WatchLink.apply(okWork, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .edited(id: "ed-6"))
+        let afterWork = try XCTUnwrap(s["active"]?.object?["entries"]?.arrayValue?[0].object?["sets"]?.arrayValue)
+        XCTAssertTrue(Recovery.isWarmupRow(afterWork[0].object))
+        XCTAssertFalse(Recovery.isWarmupRow(afterWork[1].object))
+
+        // 9. Wrong workout id (ours == false) is rejected.
+        let otherW = try object(#"{"id":"ed-7","type":"edit","wid":"other","op":"addSet","exId":"0025","entryIdx":0,"at":\#(now)}"#)
+        XCTAssertEqual(WatchLink.apply(otherW, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .none)
+    }
 }

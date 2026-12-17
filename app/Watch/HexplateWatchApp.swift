@@ -185,13 +185,13 @@ func formatNumber(_ v: Double) -> String {
 
 struct RootView: View {
     @EnvironmentObject var store: SessionStore
+    @State private var workoutTab = 0
 
     var body: some View {
         Group {
             if store.rateWorkout != nil {
                 EffortRatingView()
             } else if store.askRir != nil {
-    @State private var workoutTab = 0
                 RirView()
             } else if store.weighInFor != nil {
                 WeighInView()
@@ -229,6 +229,7 @@ struct RootView: View {
             Button("Continue workout", role: .cancel) { store.keepGoing() }
             Button("Finish workout") {
                 store.keepGoing()
+                workoutTab = 0
                 store.open(entry: store.workout?.entries.count ?? 0)
             }
         }
@@ -250,12 +251,12 @@ struct RootView: View {
         }
     }
 }
-                workoutTab = 0
 
 /// A word in a small framed label: "Warm-up", "Left", "Superset".
 struct Tag: View {
     let text: Text
     let color: Color
+    var horizontalPadding: CGFloat = 7
 
     var body: some View {
         text
@@ -264,7 +265,7 @@ struct Tag: View {
             .foregroundStyle(color)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            .padding(.horizontal, 7)
+            .padding(.horizontal, horizontalPadding)
             .padding(.vertical, 2)
             .background(RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.14)))
             .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(color.opacity(0.45), lineWidth: 0.5))
@@ -488,6 +489,7 @@ struct IdleView: View {
 /// its page the crown turns the numbers and never moves to another exercise.
 struct ExercisePager: View {
     @EnvironmentObject var store: SessionStore
+    var isActiveTab = true
 
     var body: some View {
         let count = store.workout?.entries.count ?? 0
@@ -514,7 +516,6 @@ struct ListHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-    var isActiveTab = true
             Text(verbatim: name)
                 .font(.system(.title3).weight(.bold))
                 .lineLimit(1)
@@ -761,8 +762,10 @@ enum EditField: String, Identifiable {
 struct ExercisePage: View {
     @EnvironmentObject var store: SessionStore
     let index: Int
+    var isActiveTab = true
     @State private var editing: EditField?
     @State private var confirmSkip = false
+    @State private var showActions = false
     /// The number the crown turns: the weight first, a tap on Reps hands it over.
     @FocusState private var crown: CrownTarget?
     @State private var preferredCrown: CrownTarget?
@@ -770,6 +773,13 @@ struct ExercisePage: View {
     @ScaledMetric(relativeTo: .title) private var doneSizeScaled: CGFloat = 58
     /// Large enough to hit, small enough to leave room for the numbers at the largest text sizes.
     private var doneSize: CGFloat { min(doneSizeScaled, typeSize.isAccessibilitySize ? 56 : 66) }
+
+    private var modalOpen: Bool { editing != nil || confirmSkip || showActions }
+
+    private func restoreCrown(_ entry: Entry, current: Bool) {
+        guard current, isActiveTab, editing == nil, !showActions else { return }
+        crown = CrownTarget.resolved(recording: store.recordingSince != nil, isBodyweight: entry.isBodyweight, preferred: preferredCrown)
+    }
 
     var body: some View {
         if let w = store.workout, w.entries.indices.contains(index) {
@@ -788,11 +798,9 @@ struct ExercisePage: View {
                     let row = entry.sets[si]
                     tags(entry, row)
                     if entry.isCardio {
-    var isActiveTab = true
                         Text("Log this one on your iPhone.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-    @State private var showActions = false
                             .multilineTextAlignment(.center)
                             .minimumScaleFactor(0.7)
                     } else if entry.isTimed {
@@ -802,13 +810,6 @@ struct ExercisePage: View {
                         numbers(entry, row, unit: entry.weightUnit(w.unit), current: current)
                     }
                     if current && store.fatigueWarned {
-    private var modalOpen: Bool { editing != nil || confirmSkip || showActions }
-
-    private func restoreCrown(_ entry: Entry, current: Bool) {
-        guard current, isActiveTab, editing == nil, !showActions else { return }
-        crown = CrownTarget.resolved(recording: store.recordingSince != nil, isBodyweight: entry.isBodyweight, preferred: preferredCrown)
-    }
-
                         Tag(text: Text(Image(systemName: "exclamationmark.triangle.fill")) + Text(verbatim: " ") + Text("Slowing down"),
                             color: .white).padding(.bottom, 2)
                     }
@@ -853,23 +854,50 @@ struct ExercisePage: View {
                 }
             }
             .padding(.horizontal, 4)
+            .contentShape(Rectangle())
             // The set's layout is fixed (numbers, Done, dots on one screen): text grows up to a size
             // that still fits on 41 mm; the start screen and the summary scroll and grow all the way.
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
+                if CardSwipe.opensActions(dx: value.translation.width, dy: value.translation.height, modalOpen: modalOpen) {
+                    showActions = true
+                }
+            })
+            .accessibilityAction(named: Text("Set options")) {
+                if !modalOpen { showActions = true }
+            }
             .onAppear {
                 restoreCrown(entry, current: current)
                 if current, SessionStore.demoScreen == "edit-weight" { editing = .weight }
                 if current, SessionStore.demoScreen == "edit-reps" { editing = .reps }
+                if current, SessionStore.demoScreen == "actions" || SessionStore.demoScreen == "actions-offline" || SessionStore.demoScreen == "actions-oldphone" { showActions = true }
+            }
+            .onChange(of: crown) { _, next in
+                if let next, store.recordingSince == nil { preferredCrown = next }
+            }
+            // Returning from Now Playing: restore the preferred tile (or reps while counting).
+            .task(id: isActiveTab) {
+                guard current, isActiveTab, editing == nil, !showActions else { return }
+                restoreCrown(entry, current: current)
+                try? await Task.sleep(for: .milliseconds(250))
+                restoreCrown(entry, current: current)
+            }
+            .onChange(of: editing == nil && !showActions) { _, closed in
+                if closed { restoreCrown(entry, current: current) }
             }
             // Counting: the crown is on the reps, to put the count right without a tap first.
             // ponytail: a short wait, as focus set while the page appears (phone Start) is dropped.
             .task(id: store.recordingSince) {
                 guard current, isActiveTab, store.recordingSince != nil else { return }
                 try? await Task.sleep(for: .milliseconds(400))
+                guard isActiveTab, store.recordingSince != nil, editing == nil, !showActions else { return }
                 crown = .reps
             }
             .sheet(item: $editing) { field in
                 ValueEditor(field: field, entry: entry, unit: entry.weightUnit(w.unit))
+            }
+            .sheet(isPresented: $showActions) {
+                ExerciseActionsSheet(entryIndex: index)
             }
             .confirmationDialog(Text("Skip this set?"), isPresented: $confirmSkip) {
                 Button("Skip set") { store.skipSet() }
@@ -889,19 +917,10 @@ struct ExercisePage: View {
                           field: CrownTarget.reps, focus: $crown)
                 Button { if current { editing = .weight } } label: {
                     Group {
-            .contentShape(Rectangle())
                         if weight > 0 { Text(verbatim: "+\(formatNumber(weight)) \(unit)") } else { Text("Bodyweight") }
                     }
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
-            .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
-                if CardSwipe.opensActions(dx: value.translation.width, dy: value.translation.height, modalOpen: modalOpen) {
-                    showActions = true
-                }
-            })
-            .accessibilityAction(named: Text("Set options")) {
-                if !modalOpen { showActions = true }
-            }
                     .padding(.horizontal, 8)
                     .frame(minHeight: 22)
                     .background(Capsule().fill(Theme.dim))
@@ -914,20 +933,6 @@ struct ExercisePage: View {
             HStack(spacing: 6) {
                 CrownTile(value: $store.weight, step: weightStep(unit), upper: unit == "lb" ? 1500 : 700, unit: unit,
                           label: Text("Weight"), tint: tint, field: CrownTarget.weight, focus: $crown)
-                if current, SessionStore.demoScreen == "actions" { showActions = true }
-            }
-            .onChange(of: crown) { _, next in
-                if let next, store.recordingSince == nil { preferredCrown = next }
-            }
-            // Returning from Now Playing: restore the preferred tile (or reps while counting).
-            .task(id: isActiveTab) {
-                guard current, isActiveTab, editing == nil, !showActions else { return }
-                restoreCrown(entry, current: current)
-                try? await Task.sleep(for: .milliseconds(250))
-                restoreCrown(entry, current: current)
-            }
-            .onChange(of: editing == nil && !showActions) { _, closed in
-                if closed { restoreCrown(entry, current: current) }
                 CrownTile(value: $store.reps, step: 1, upper: 200, unit: nil, label: repsLabel, tint: tint,
                           field: CrownTarget.reps, focus: $crown)
             }
@@ -948,15 +953,11 @@ struct ExercisePage: View {
                     .font(.system(size: 12, weight: .bold))
                     .frame(width: 28, height: 28)
                     .modifier(GlassDisc())
-                guard isActiveTab, store.recordingSince != nil, editing == nil, !showActions else { return }
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text("Exercises"))
             if store.show.showClip, let clip = store.clips[entry.id] {
                 ClipView(clip: clip, animating: index == store.entryIndex).frame(width: 30, height: 30)
-            }
-            .sheet(isPresented: $showActions) {
-                ExerciseActionsSheet(entryName: entry.name)
             }
             Button { if !modalOpen { showActions = true } } label: {
                 VStack(alignment: .leading, spacing: 0) {
@@ -984,18 +985,49 @@ struct ExercisePage: View {
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 
-    /// Warm-up, the side up next, superset: what kind of set this is, above the numbers.
+    /// Warm-up, the side up next, superset, failure: what kind of set this is, above the numbers.
     @ViewBuilder private func tags(_ entry: Entry, _ row: SetRow) -> some View {
         let side = row.sideUp
-        if row.warmup || side != nil || entry.group != nil {
-            HStack(spacing: 4) {
-                if row.warmup { Tag(text: Text("Warm-up"), color: Theme.warmup) }
-                if side == "L" { Tag(text: Text("Left"), color: .white) }
-                if side == "R" { Tag(text: Text("Right"), color: .white) }
-                if entry.group != nil { Tag(text: Text("Superset"), color: Theme.superset) }
+        let superset = entry.group != nil
+        let fail = row.failure == true && !row.warmup
+        if row.warmup || side != nil || superset || fail {
+            ViewThatFits(in: .horizontal) {
+                tagRow(warmup: row.warmup, side: side, superset: superset, fail: fail, compactFailure: false, compactSuperset: false, tight: false)
+                tagRow(warmup: row.warmup, side: side, superset: superset, fail: fail, compactFailure: false, compactSuperset: false, tight: true)
+                if fail {
+                    tagRow(warmup: row.warmup, side: side, superset: superset, fail: true, compactFailure: true, compactSuperset: false, tight: true)
+                }
+                if superset {
+                    tagRow(warmup: row.warmup, side: side, superset: true, fail: fail, compactFailure: fail, compactSuperset: true, tight: true)
+                }
             }
             .padding(.bottom, 2)
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        }
+    }
+
+    private func tagRow(warmup: Bool, side: String?, superset: Bool, fail: Bool, compactFailure: Bool, compactSuperset: Bool, tight: Bool) -> some View {
+        let pad: CGFloat = tight ? 4 : 7
+        return HStack(spacing: tight ? 3 : 4) {
+            if warmup { Tag(text: Text("Warm-up"), color: Theme.warmup, horizontalPadding: pad) }
+            if side == "L" { Tag(text: Text("Left"), color: .white, horizontalPadding: pad) }
+            if side == "R" { Tag(text: Text("Right"), color: .white, horizontalPadding: pad) }
+            if superset {
+                if compactSuperset {
+                    Tag(text: Text(Image(systemName: "link")), color: Theme.superset, horizontalPadding: pad)
+                        .accessibilityLabel(Text("Superset"))
+                } else {
+                    Tag(text: Text("Superset"), color: Theme.superset, horizontalPadding: pad)
+                }
+            }
+            if fail {
+                if compactFailure {
+                    Tag(text: Text(Image(systemName: "gauge.with.dots.needle.100percent")), color: .white, horizontalPadding: pad)
+                        .accessibilityLabel(Text("Failure"))
+                } else {
+                    Tag(text: Text("Failure"), color: .white, horizontalPadding: pad)
+                }
+            }
         }
     }
 
@@ -1058,6 +1090,136 @@ struct ExercisePage: View {
         // A long press: skip this set instead (VoiceOver: an action of its own).
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.8).onEnded { _ in if current { confirmSkip = true } })
         .accessibilityAction(named: Text("Skip set")) { store.skipSet() }
+    }
+}
+
+/// Action-list sheet opened from ExercisePage (tappable name header, VoiceOver action, or upward swipe).
+/// Set options are phone-confirmed edits (Phase 3); Exercise options land in Phase 4.
+struct ExerciseActionsSheet: View {
+    @EnvironmentObject var store: SessionStore
+    let entryIndex: Int
+
+    var body: some View {
+        if let w = store.workout, w.entries.indices.contains(entryIndex) {
+            let entry = w.entries[entryIndex]
+            let si = store.setIndex(in: entryIndex)
+            let busy = store.pendingEditId != nil
+            let enabled = store.canEditNow && !busy
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(verbatim: entry.name)
+                        .font(.system(.headline).weight(.semibold))
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.75)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Set options")
+                            .font(.system(.caption2).weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+
+                        if store.supportsEdits {
+                            if !store.canEditNow {
+                                Label { Text("Needs your iPhone") } icon: { Image(systemName: "iphone.slash") }
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            actionRow(
+                                title: Text("Add set"),
+                                systemImage: "plus.circle",
+                                active: false,
+                                busy: busy,
+                                disabled: !enabled || entry.sets.isEmpty
+                            ) {
+                                store.sendEdit(op: "addSet", entryIdx: entryIndex)
+                            }
+                            if let si, entry.sets.indices.contains(si) {
+                                let row = entry.sets[si]
+                                if SessionCore.canSetFailure(entry: entry, row: row) {
+                                    let isFail = row.failure == true
+                                    actionRow(
+                                        title: Text("Taken to failure"),
+                                        systemImage: "gauge.with.dots.needle.100percent",
+                                        active: isFail,
+                                        busy: busy,
+                                        disabled: !enabled
+                                    ) {
+                                        store.sendEdit(op: "setFailure", entryIdx: entryIndex, setIdx: si, on: !isFail)
+                                    }
+                                }
+                                if entry.mode == "reps" && !row.done {
+                                    let canToggleWarmup = SessionCore.canSetWarmup(entry: entry, setIdx: si)
+                                    actionRow(
+                                        title: Text("Warm-up"),
+                                        systemImage: "sunrise",
+                                        active: row.warmup,
+                                        busy: busy,
+                                        disabled: !enabled || !canToggleWarmup
+                                    ) {
+                                        store.sendEdit(op: "setWarmup", entryIdx: entryIndex, setIdx: si, on: !row.warmup)
+                                    }
+                                }
+                            }
+                            if store.editTimedOut {
+                                Text("Didn't reach your iPhone")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Exercise options")
+                            .font(.system(.caption2).weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 6)
+                .padding(.top, 4)
+            }
+            .onAppear { store.clearEditError() }
+            .onDisappear { store.clearEditError() }
+        }
+    }
+
+    private func actionRow(title: Text, systemImage: String, active: Bool, busy: Bool, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(active ? Theme.accent : .white)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
+                title
+                    .font(.system(.footnote).weight(.medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                if busy {
+                    ProgressView()
+                        .frame(width: 16, height: 16)
+                } else if active {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Theme.accent)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, minHeight: Theme.tap)
+            .modifier(Panel(active: active, bar: active))
+            .contentShape(Rectangle())
+            .opacity(disabled ? 0.45 : 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
@@ -1133,41 +1295,6 @@ struct CaloriesText: View {
 /// small beside it and what it is in words under it.
 struct ValueTile: View {
     let value: String
-/// Action-list sheet opened from ExercisePage (tappable name header, VoiceOver action, or upward swipe).
-/// Phase 2 shell with section headers; set and exercise actions land in Phases 3 and 4.
-struct ExerciseActionsSheet: View {
-    let entryName: String
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(verbatim: entryName)
-                    .font(.system(.headline).weight(.semibold))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.75)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Set options")
-                        .font(.system(.caption2).weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Exercise options")
-                        .font(.system(.caption2).weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 6)
-            .padding(.top, 4)
-        }
-    }
-}
-
     let unit: String?
     let label: Text
     var tint: Color = .white

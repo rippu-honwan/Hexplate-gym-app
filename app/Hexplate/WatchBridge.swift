@@ -48,6 +48,8 @@ final class WatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
     @MainActor private weak var timer: RestTimer?
     @MainActor private var pendingWatchOpen: WatchLink.PendingOpen?
     @MainActor private var lastWatchStatusMs: Double = 0
+    /// In-memory echo of the last applied Watch `edit` event id for the active workout (never persisted).
+    @MainActor private var lastEdit: (wid: String, id: String)?
 
     private static var eventsFile: URL { URL.applicationSupportDirectory.appending(path: "Hexplate/watch-events.json") }
     private static let appliedKey = "watchApplied"
@@ -135,9 +137,12 @@ final class WatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
             x.flatMap { model.now - $0.at < 60_000 ? $0 : nil }
                 .map { ["entryIdx": .number(Double($0.entryIdx)), "setIdx": .number(Double($0.setIdx)), "at": .number($0.at)] }
         }
+        let activeWid = model.active?["id"]?.stringValue
+        if lastEdit?.wid != activeWid { lastEdit = nil }
         // The watch takes the name packs' codes ("zh-TW", "ja"); English stays "en".
         var snap = WatchLink.snapshot(model.root, today: model.today, restEndsAt: ends, health: UserDefaults.standard.bool(forKey: "health"),
-                                      lang: ExerciseNames.packKey[Theme.language] ?? Theme.language, startSet: fresh(model.watchStart), doneSet: fresh(model.watchDone), catalog: model.catalog)
+                                      lang: ExerciseNames.packKey[Theme.language] ?? Theme.language, startSet: fresh(model.watchStart), doneSet: fresh(model.watchDone),
+                                      lastEditId: lastEdit?.id, catalog: model.catalog)
         if let gone = UserDefaults.standard.stringArray(forKey: "watchDiscarded") { snap["discarded"] = .array(gone.map { .string($0) }) }
         guard let data = try? JSONEncoder().encode(JSONValue.object(snap)), let json = String(data: data, encoding: .utf8), json != lastSent else { return }
         let a = snap["active"]?.object
@@ -288,27 +293,32 @@ final class WatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
         let events = queue.sync { Self.readEvents() }
         guard !events.isEmpty else { return }
         var applied = UserDefaults.standard.stringArray(forKey: Self.appliedKey) ?? []
-        for ev in events.compactMap(\.object) {
-            guard let id = ev["id"]?.stringValue, !applied.contains(id) else { continue }
+        var newlyApplied: [String] = []
+        for ev in WatchLink.unseenEvents(events.compactMap(\.object), applied: applied) {
+            guard let id = ev["id"]?.stringValue else { continue }
             if ev["type"] == .string("watchStatus") {
                 let health = ev["health"]?.stringValue ?? "unknown"
                 let version = ev["version"]?.stringValue ?? ""
                 let at = ev["at"]?.numberValue ?? (Date().timeIntervalSince1970 * 1000)
                 recordWatchStatus(health: health, version: version, at: at)
                 note("watchStatus <- health=\(health) version=\(version.isEmpty ? "-" : version)")
-                applied.append(id)
+                newlyApplied.append(id)
                 continue
             }
             let before = model.active?["id"]?.stringValue
-            model.applyWatch(ev, timer: timer)
+            let effect = model.applyWatch(ev, timer: timer)
             let wid = ev["wid"]?.stringValue
             if let wid { cancelPendingWatchOpen(workoutId: wid) }
             let after = model.active?["id"]?.stringValue
+            if case .edited(let editId) = effect, let activeWid = after {
+                lastEdit = (activeWid, editId)
+            }
             // A set for a workout the phone does not run is the case that lost a whole workout once.
             note("applied \(ev["type"]?.stringValue ?? "?") w=\(wid ?? "-") phone=\(before ?? "none")\(after != before ? " -> \(after ?? "none")" : "")\(wid != nil && wid != before && wid != after ? " NOT OURS" : "")")
-            applied.append(id)
+            newlyApplied.append(id)
         }
-        UserDefaults.standard.set(Array(applied.suffix(300)), forKey: Self.appliedKey)
+        applied = WatchLink.recordApplied(applied, adding: newlyApplied)
+        UserDefaults.standard.set(applied, forKey: Self.appliedKey)
         let ids = Set(events.compactMap { $0.object?["id"]?.stringValue })
         queue.sync { Self.writeEvents(Self.readEvents().filter { !ids.contains($0.object?["id"]?.stringValue ?? "") }) }
         send()
@@ -379,7 +389,8 @@ final class WatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
 
 extension AppModel {
     /// One event from the watch: into the document, then what the phone must still do.
-    func applyWatch(_ ev: [String: JSONValue], timer: RestTimer?) {
+    @discardableResult
+    func applyWatch(_ ev: [String: JSONValue], timer: RestTimer?) -> WatchLink.Effect {
         // The watch started (on) or stopped recording a set: the Start set bar shows it.
         if ev["type"] == .string("recording") {
             let e = ev["entryIdx"]?.numberValue, i = ev["setIdx"]?.numberValue
@@ -400,7 +411,7 @@ extension AppModel {
             discardWorkout()
             showWorkout = false
         case .rest(let endsAt):
-            guard let timer, timer.end != nil, timer.kind == .rest else { return }
+            guard let timer, timer.end != nil, timer.kind == .rest else { return effect }
             let alerts = RestTimer.Alerts(root)
             if let endsAt, let end = timer.end {
                 let sec = ((endsAt / 1000 - end.timeIntervalSince1970)).rounded()
@@ -410,7 +421,7 @@ extension AppModel {
             }
         case .tick(let i, let at):
             // Start a new rest while sets remain; stop any running rest on a fresh last-set / no-rest tick.
-            guard let timer else { return }
+            guard let timer else { return effect }
             switch WatchLink.tickRestAction(entries: activeEntries, entryIndex: i, restSeconds: restSeconds(after: i), now: now, tickAt: at) {
             case .start(let left):
                 timer.start(left, alerts: RestTimer.Alerts(root))
@@ -419,8 +430,9 @@ extension AppModel {
             case .keep:
                 break
             }
-        case .none:
+        case .edited, .none:
             break
         }
+        return effect
     }
 }
