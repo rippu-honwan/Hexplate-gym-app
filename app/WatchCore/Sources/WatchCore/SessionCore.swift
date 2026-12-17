@@ -470,6 +470,31 @@ enum RestSync {
     }
 }
 
+/// Classifies vertical swipe-up gestures on ExercisePage so horizontal TabView paging
+/// and small accidental drags never open the action sheet.
+enum CardSwipe {
+    static let minUpwardDistance: Double = 36
+    static let verticalDominanceRatio: Double = 1.8
+
+    static func opensActions(dx: Double, dy: Double, modalOpen: Bool) -> Bool {
+        guard !modalOpen else { return false }
+        return dy < -minUpwardDistance && abs(dy) > abs(dx) * verticalDominanceRatio
+    }
+}
+
+/// Which numeric tile the Digital Crown drives on ExercisePage.
+enum CrownTarget: String, Equatable, Hashable {
+    case weight, reps
+
+    /// Resolves the target tile when appearing or returning from Now Playing:
+    /// active rep counting always claims `.reps`, bodyweight defaults to `.reps`,
+    /// otherwise the lifter's last chosen tile is preserved.
+    static func resolved(recording: Bool, isBodyweight: Bool, preferred: CrownTarget?) -> CrownTarget {
+        if recording || isBodyweight { return .reps }
+        return preferred ?? .weight
+    }
+}
+
 /// The 3-2-1 before a workout started on the watch: the heart-rate sensor warms up meanwhile (it
 /// needs a few seconds to lock on), so the first set has its heart rate. One second a number.
 enum Countdown {

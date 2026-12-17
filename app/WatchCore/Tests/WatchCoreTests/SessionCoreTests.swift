@@ -234,4 +234,26 @@ final class SessionCoreTests: XCTestCase {
         // Identical end time is already active: no-op.
         XCTAssertFalse(RestSync.shouldAdopt(phoneRestEnd: newEnd, currentRestEnd: newEnd, ignoredRestEnd: nil))
     }
+
+    func testCardSwipeOpensActionsOnlyOnClearUpwardSwipeWhenNoModalIsOpen() {
+        // Clear vertical upward swipe opens actions.
+        XCTAssertTrue(CardSwipe.opensActions(dx: 0, dy: -50, modalOpen: false))
+        XCTAssertTrue(CardSwipe.opensActions(dx: 15, dy: -45, modalOpen: false))
+        // Horizontal TabView swipe left or right does not trigger action sheet.
+        XCTAssertFalse(CardSwipe.opensActions(dx: -70, dy: -20, modalOpen: false))
+        XCTAssertFalse(CardSwipe.opensActions(dx: 60, dy: -40, modalOpen: false))
+        // Downward or too-short drags are ignored.
+        XCTAssertFalse(CardSwipe.opensActions(dx: 0, dy: 60, modalOpen: false))
+        XCTAssertFalse(CardSwipe.opensActions(dx: 0, dy: -30, modalOpen: false))
+        // Blocked whenever a modal sheet or confirmation dialog is open.
+        XCTAssertFalse(CardSwipe.opensActions(dx: 0, dy: -80, modalOpen: true))
+    }
+
+    func testCrownTargetPreservesPreferredTileAndForcesRepsWhenRecording() {
+        XCTAssertEqual(CrownTarget.resolved(recording: false, isBodyweight: false, preferred: nil), .weight)
+        XCTAssertEqual(CrownTarget.resolved(recording: false, isBodyweight: false, preferred: .reps), .reps)
+        XCTAssertEqual(CrownTarget.resolved(recording: false, isBodyweight: true, preferred: .weight), .reps)
+        XCTAssertEqual(CrownTarget.resolved(recording: true, isBodyweight: false, preferred: .weight), .reps)
+        XCTAssertEqual(CrownTarget.resolved(recording: true, isBodyweight: false, preferred: nil), .reps)
+    }
 }

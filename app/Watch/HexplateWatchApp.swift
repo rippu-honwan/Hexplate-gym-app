@@ -191,6 +191,7 @@ struct RootView: View {
             if store.rateWorkout != nil {
                 EffortRatingView()
             } else if store.askRir != nil {
+    @State private var workoutTab = 0
                 RirView()
             } else if store.weighInFor != nil {
                 WeighInView()
@@ -200,12 +201,24 @@ struct RootView: View {
                 CountdownView(from: from)
             } else if store.workout == nil {
                 IdleView()
-            } else if let from = store.holdCountFrom {
-                CountdownView(from: from, label: Text("Start hold"), start: { store.startHold(auto: true) }, cancel: { store.stopHoldCount() })
-            } else if let end = store.holdEndsAt {
-                HoldView(end: end)
             } else {
-                ExercisePager()
+                TabView(selection: $workoutTab) {
+                    ZStack {
+                        if let from = store.holdCountFrom {
+                            CountdownView(from: from, label: Text("Start hold"), start: { store.startHold(auto: true) }, cancel: { store.stopHoldCount() })
+                        } else if let end = store.holdEndsAt {
+                            HoldView(end: end)
+                        } else {
+                            ExercisePager(isActiveTab: workoutTab == 0)
+                        }
+                    }
+                    .tag(0)
+
+                    NowPlayingView()
+                        .tag(1)
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .onAppear { workoutTab = SessionStore.demoScreen == "nowplaying" ? 1 : 0 }
             }
         }
         // The app's language, as the phone sends it, not the watch's own (SwiftUI looks every
@@ -220,7 +233,11 @@ struct RootView: View {
             }
         }
         // Any touch: the rest-over alarm was noticed (it would tap once more otherwise).
-        .simultaneousGesture(TapGesture().onEnded { store.ackRestOver(); store.cancelAutoEnd() })
+        // Auto-end cancellation only applies while interacting with the workout page, not Now Playing.
+        .simultaneousGesture(TapGesture().onEnded {
+            store.ackRestOver()
+            if workoutTab == 0 { store.cancelAutoEnd() }
+        })
         // The complication's Start: today's workout, when none runs yet.
         .onOpenURL { url in
             guard url.scheme == "hexplate-watch" else { return }
@@ -233,6 +250,7 @@ struct RootView: View {
         }
     }
 }
+                workoutTab = 0
 
 /// A word in a small framed label: "Warm-up", "Left", "Superset".
 struct Tag: View {
@@ -480,7 +498,7 @@ struct ExercisePager: View {
                 FinishPage()
             } else {
                 // A page of its own per exercise: the crown starts on the weight again.
-                ExercisePage(index: store.entryIndex).id(store.entryIndex)
+                ExercisePage(index: store.entryIndex, isActiveTab: isActiveTab).id(store.entryIndex)
             }
         }
         // Another workout: its list first.
@@ -496,6 +514,7 @@ struct ListHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+    var isActiveTab = true
             Text(verbatim: name)
                 .font(.system(.title3).weight(.bold))
                 .lineLimit(1)
@@ -745,8 +764,8 @@ struct ExercisePage: View {
     @State private var editing: EditField?
     @State private var confirmSkip = false
     /// The number the crown turns: the weight first, a tap on Reps hands it over.
-    enum Crown: Hashable { case weight, reps }
-    @FocusState private var crown: Crown?
+    @FocusState private var crown: CrownTarget?
+    @State private var preferredCrown: CrownTarget?
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .title) private var doneSizeScaled: CGFloat = 58
     /// Large enough to hit, small enough to leave room for the numbers at the largest text sizes.
@@ -769,9 +788,11 @@ struct ExercisePage: View {
                     let row = entry.sets[si]
                     tags(entry, row)
                     if entry.isCardio {
+    var isActiveTab = true
                         Text("Log this one on your iPhone.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
+    @State private var showActions = false
                             .multilineTextAlignment(.center)
                             .minimumScaleFactor(0.7)
                     } else if entry.isTimed {
@@ -781,6 +802,13 @@ struct ExercisePage: View {
                         numbers(entry, row, unit: entry.weightUnit(w.unit), current: current)
                     }
                     if current && store.fatigueWarned {
+    private var modalOpen: Bool { editing != nil || confirmSkip || showActions }
+
+    private func restoreCrown(_ entry: Entry, current: Bool) {
+        guard current, isActiveTab, editing == nil, !showActions else { return }
+        crown = CrownTarget.resolved(recording: store.recordingSince != nil, isBodyweight: entry.isBodyweight, preferred: preferredCrown)
+    }
+
                         Tag(text: Text(Image(systemName: "exclamationmark.triangle.fill")) + Text(verbatim: " ") + Text("Slowing down"),
                             color: .white).padding(.bottom, 2)
                     }
@@ -829,14 +857,14 @@ struct ExercisePage: View {
             // that still fits on 41 mm; the start screen and the summary scroll and grow all the way.
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .onAppear {
-                crown = entry.isBodyweight ? .reps : .weight
+                restoreCrown(entry, current: current)
                 if current, SessionStore.demoScreen == "edit-weight" { editing = .weight }
                 if current, SessionStore.demoScreen == "edit-reps" { editing = .reps }
             }
             // Counting: the crown is on the reps, to put the count right without a tap first.
             // ponytail: a short wait, as focus set while the page appears (phone Start) is dropped.
             .task(id: store.recordingSince) {
-                guard current, store.recordingSince != nil else { return }
+                guard current, isActiveTab, store.recordingSince != nil else { return }
                 try? await Task.sleep(for: .milliseconds(400))
                 crown = .reps
             }
@@ -858,13 +886,22 @@ struct ExercisePage: View {
         if entry.isBodyweight {
             VStack(spacing: 3) {
                 CrownTile(value: $store.reps, step: 1, upper: 200, unit: nil, label: repsLabel, tint: tint, large: true,
-                          field: Crown.reps, focus: $crown)
+                          field: CrownTarget.reps, focus: $crown)
                 Button { if current { editing = .weight } } label: {
                     Group {
+            .contentShape(Rectangle())
                         if weight > 0 { Text(verbatim: "+\(formatNumber(weight)) \(unit)") } else { Text("Bodyweight") }
                     }
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
+            .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
+                if CardSwipe.opensActions(dx: value.translation.width, dy: value.translation.height, modalOpen: modalOpen) {
+                    showActions = true
+                }
+            })
+            .accessibilityAction(named: Text("Set options")) {
+                if !modalOpen { showActions = true }
+            }
                     .padding(.horizontal, 8)
                     .frame(minHeight: 22)
                     .background(Capsule().fill(Theme.dim))
@@ -876,9 +913,23 @@ struct ExercisePage: View {
         } else {
             HStack(spacing: 6) {
                 CrownTile(value: $store.weight, step: weightStep(unit), upper: unit == "lb" ? 1500 : 700, unit: unit,
-                          label: Text("Weight"), tint: tint, field: Crown.weight, focus: $crown)
+                          label: Text("Weight"), tint: tint, field: CrownTarget.weight, focus: $crown)
+                if current, SessionStore.demoScreen == "actions" { showActions = true }
+            }
+            .onChange(of: crown) { _, next in
+                if let next, store.recordingSince == nil { preferredCrown = next }
+            }
+            // Returning from Now Playing: restore the preferred tile (or reps while counting).
+            .task(id: isActiveTab) {
+                guard current, isActiveTab, editing == nil, !showActions else { return }
+                restoreCrown(entry, current: current)
+                try? await Task.sleep(for: .milliseconds(250))
+                restoreCrown(entry, current: current)
+            }
+            .onChange(of: editing == nil && !showActions) { _, closed in
+                if closed { restoreCrown(entry, current: current) }
                 CrownTile(value: $store.reps, step: 1, upper: 200, unit: nil, label: repsLabel, tint: tint,
-                          field: Crown.reps, focus: $crown)
+                          field: CrownTarget.reps, focus: $crown)
             }
         }
     }
@@ -897,22 +948,35 @@ struct ExercisePage: View {
                     .font(.system(size: 12, weight: .bold))
                     .frame(width: 28, height: 28)
                     .modifier(GlassDisc())
+                guard isActiveTab, store.recordingSince != nil, editing == nil, !showActions else { return }
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text("Exercises"))
             if store.show.showClip, let clip = store.clips[entry.id] {
                 ClipView(clip: clip, animating: index == store.entryIndex).frame(width: 30, height: 30)
             }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(entry.name)
-                    .font(.system(.footnote).weight(.semibold))
-                    // One line at the large sizes (shrunk to fit): two would push the page up into the clock.
-                    .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
-                    .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.6 : 0.8)
-                    .fixedSize(horizontal: false, vertical: true)
-                WorkoutExtras()
+            .sheet(isPresented: $showActions) {
+                ExerciseActionsSheet(entryName: entry.name)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Button { if !modalOpen { showActions = true } } label: {
+                VStack(alignment: .leading, spacing: 0) {
+                    (Text(entry.name)
+                     + Text(verbatim: " ")
+                     + Text(Image(systemName: "ellipsis.circle")).foregroundColor(.secondary))
+                        .font(.system(.footnote).weight(.semibold))
+                        // One line at the large sizes (shrunk to fit): two would push the page up into the clock.
+                        .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
+                        .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.6 : 0.8)
+                        .fixedSize(horizontal: false, vertical: true)
+                    WorkoutExtras()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(Text("Options"))
+            .accessibilityAddTraits(.isButton)
             OfflineSign()
             if store.show.showHr { HeartRateBadge(health: store.health) }
         }
@@ -968,12 +1032,12 @@ struct ExercisePage: View {
             } else if current && store.countsSet(entry, store.setIndex(in: index)) && store.recordingSince == nil {
                 // Rep counter: the sensor records only from Start set to Done (MotionRecorder).
                 RoundButton(systemImage: "play.fill", label: Text("Start set"), size: doneSize,
-                            caption: false, doubleTap: current && store.restEndsAt == nil) { store.startSet() }
+                            caption: false, doubleTap: current && store.restEndsAt == nil && isActiveTab) { store.startSet() }
             } else {
                 // At the accessibility sizes the word under the check goes (VoiceOver still says it):
                 // the room it takes is what pushed the page up into the clock on 41 mm.
                 RoundButton(systemImage: "checkmark", label: Text("Done"), size: doneSize,
-                            caption: false, doubleTap: current && store.restEndsAt == nil) { store.completeSet() }
+                            caption: false, doubleTap: current && store.restEndsAt == nil && isActiveTab) { store.completeSet() }
                     // Auto-end (setting): the set ends when this ring has run out; a tap stops it.
                     .overlay {
                         if current, let at = store.autoEndAt {
@@ -1069,6 +1133,41 @@ struct CaloriesText: View {
 /// small beside it and what it is in words under it.
 struct ValueTile: View {
     let value: String
+/// Action-list sheet opened from ExercisePage (tappable name header, VoiceOver action, or upward swipe).
+/// Phase 2 shell with section headers; set and exercise actions land in Phases 3 and 4.
+struct ExerciseActionsSheet: View {
+    let entryName: String
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(verbatim: entryName)
+                    .font(.system(.headline).weight(.semibold))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Set options")
+                        .font(.system(.caption2).weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Exercise options")
+                        .font(.system(.caption2).weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 4)
+        }
+    }
+}
+
     let unit: String?
     let label: Text
     var tint: Color = .white

@@ -1680,7 +1680,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         if screen != "empty" { apply(json: screen == "idle" ? SessionStore.demoReadyJSON : SessionStore.demoJSON) }
         DispatchQueue.main.async {
             switch screen {
-            case "set", "weight", "rest", "offline", "edit-weight", "edit-reps": self.picked[0] = 2
+            case "set", "weight", "rest", "offline", "edit-weight", "edit-reps", "nowplaying", "actions": self.picked[0] = 2
             case "rest-warmup": self.picked[0] = 0
             case "rate": self.rateWorkout = "demo"
             case "rir": self.askRir = Date(); self.heldNumbers = (40, 10)
