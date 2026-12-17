@@ -315,5 +315,112 @@ final class SessionCoreTests: XCTestCase {
         XCTAssertEqual(ev["op"] as? String, "setFailure")
         XCTAssertEqual(ev["on"] as? Bool, true)
         XCTAssertEqual(ev["setIdx"] as? Int, 2)
+        let repEv = SessionCore.editEvent(id: "e2", wid: "w1", op: "replaceExercise", exId: "0025", entryIdx: 0, newExId: "0047", at: 1235)
+        XCTAssertEqual(repEv["newExId"] as? String, "0047")
+    }
+
+    func testPhase4OptionalFieldsDecodeAndApplySnapshotReAnchorsAndPreservesReady() throws {
+        // Legacy snapshot without picks/muscles/note decodes cleanly.
+        let legacyJSON = #"{"v":1,"active":{"id":"p1","name":"Push","unit":"kg","cur":0,"restSec":90,"entries":[{"id":"0025","name":"Bench","mode":"reps","sets":[{"w":60,"r":8,"done":false,"warmup":false}]}]}}"#
+        let legacy = try JSONDecoder().decode(Snapshot.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(legacy.active?.picks)
+        XCTAssertNil(legacy.active?.entries.first?.muscles)
+        XCTAssertNil(legacy.active?.entries.first?.note)
+
+        // New Phase 4 fields decode cleanly.
+        let modernJSON = #"{"v":1,"active":{"id":"p1","name":"Push","unit":"kg","cur":0,"restSec":90,"picks":[{"id":"0047","name":"Incline Press","bodyPart":"chest"}],"entries":[{"id":"0025","name":"Bench","mode":"reps","muscles":["Chest","Triceps"],"note":"Pause at bottom","sets":[{"w":60,"r":8,"done":false,"warmup":false}]}]}}"#
+        let modern = try JSONDecoder().decode(Snapshot.self, from: Data(modernJSON.utf8))
+        XCTAssertEqual(modern.active?.picks?.first?.id, "0047")
+        XCTAssertEqual(modern.active?.picks?.first?.bodyPart, "chest")
+        XCTAssertEqual(modern.active?.entries.first?.muscles, ["Chest", "Triceps"])
+        XCTAssertEqual(modern.active?.entries.first?.note, "Pause at bottom")
+
+        // Ready preservation when snap.ready == nil && snap.active != nil.
+        let row = SetRow(w: 60, r: 8, sec: nil, done: false, warmup: false)
+        let eA = Entry(id: "A", name: "A", mode: "reps", restSec: nil, last: nil, sets: [row])
+        let eB = Entry(id: "B", name: "B", mode: "reps", restSec: nil, last: nil, sets: [row])
+        let eC = Entry(id: "C", name: "C", mode: "reps", restSec: nil, last: nil, sets: [row])
+        let ready = Ready(today: ReadySession(routineIds: ["r1"], name: "Push", entries: [eA]), others: [])
+        var s = SessionState()
+        s.ready = ready
+        let w1 = ActiveWorkout(id: "w1", name: "Push", unit: "kg", cur: 0, restSec: 90, rest: nil, entries: [eA, eB, eC])
+        s = SessionCore.applySnapshot(s, Snapshot(v: 1, unit: "kg", restSec: 90, active: w1, ready: nil))
+        XCTAssertEqual(s.ready, ready)
+
+        // 1. Deleting an earlier exercise on the phone keeps Watch anchored on B (index 1 -> 0).
+        s.entryIndex = 1
+        let wDelEarlier = ActiveWorkout(id: "w1", name: "Push", unit: "kg", cur: 0, restSec: 90, rest: nil, entries: [eB, eC])
+        let s1 = SessionCore.applySnapshot(s, Snapshot(v: 1, active: wDelEarlier))
+        XCTAssertEqual(s1.entryIndex, 0)
+
+        // 2. Duplicate IDs pick the nearest index (tie-break lower index).
+        var sDup = s
+        sDup.workout = ActiveWorkout(id: "w1", name: "Push", unit: "kg", cur: 0, restSec: 90, rest: nil, entries: [eA, eB, eA, eC])
+        sDup.entryIndex = 2 // second A
+        let wDupShifted = ActiveWorkout(id: "w1", name: "Push", unit: "kg", cur: 0, restSec: 90, rest: nil, entries: [eA, eC, eB, eA])
+        let sDupAfter = SessionCore.applySnapshot(sDup, Snapshot(v: 1, active: wDupShifted))
+        XCTAssertEqual(sDupAfter.entryIndex, 3)
+
+        // 3. Replacing current exercise in place keeps the same slot index.
+        let eD = Entry(id: "D", name: "D", mode: "reps", restSec: nil, last: nil, sets: [row])
+        let wReplaced = ActiveWorkout(id: "w1", name: "Push", unit: "kg", cur: 0, restSec: 90, rest: nil, entries: [eA, eD, eC])
+        let sRep = SessionCore.applySnapshot(s, Snapshot(v: 1, active: wReplaced))
+        XCTAssertEqual(sRep.entryIndex, 1)
+
+        // 4. Deleting the last exercise lands on FinishPage (index == 0 == entries.count).
+        var sSolo = s
+        sSolo.workout = ActiveWorkout(id: "w1", name: "Push", unit: "kg", cur: 0, restSec: 90, rest: nil, entries: [eA])
+        sSolo.entryIndex = 0
+        let wEmpty = ActiveWorkout(id: "w1", name: "Push", unit: "kg", cur: 0, restSec: 90, rest: nil, entries: [])
+        let sEmpty = SessionCore.applySnapshot(sSolo, Snapshot(v: 1, active: wEmpty))
+        XCTAssertEqual(sEmpty.entryIndex, 0)
+
+        // 5. Already on FinishPage stays on FinishPage when an exercise is added on the phone.
+        var sFinish = s
+        sFinish.entryIndex = 3 // FinishPage for [eA, eB, eC]
+        let wAdded = ActiveWorkout(id: "w1", name: "Push", unit: "kg", cur: 0, restSec: 90, rest: nil, entries: [eA, eB, eC, eD])
+        let sStillFinish = SessionCore.applySnapshot(sFinish, Snapshot(v: 1, active: wAdded))
+        XCTAssertEqual(sStillFinish.entryIndex, 4)
+    }
+
+    func testExerciseOptionGuardsAndReplacePickSorting() {
+        let openRow = SetRow(w: 60, r: 8, sec: nil, done: false, warmup: false)
+        let doneRow = SetRow(w: 60, r: 8, sec: nil, done: true, warmup: false)
+        let cleanEntry = Entry(id: "0025", name: "Bench", mode: "reps", restSec: nil, last: nil, sets: [openRow], bodyPart: "chest")
+        let loggedEntry = Entry(id: "0025", name: "Bench", mode: "reps", restSec: nil, last: nil, sets: [doneRow], bodyPart: "chest")
+
+        var s = SessionState()
+        s.entryIndex = 0
+
+        // Clean, not recording, no pending ticks -> both allowed.
+        XCTAssertTrue(SessionCore.canReplaceExercise(s, entry: cleanEntry, recording: false))
+        XCTAssertTrue(SessionCore.canDeleteExercise(s, entry: cleanEntry, entryIdx: 0, recording: false))
+
+        // Recording -> BOTH Replace (P1) and Delete blocked.
+        XCTAssertFalse(SessionCore.canReplaceExercise(s, entry: cleanEntry, recording: true))
+        XCTAssertFalse(SessionCore.canDeleteExercise(s, entry: cleanEntry, entryIdx: 0, recording: true))
+
+        // Logged set -> both blocked.
+        XCTAssertFalse(SessionCore.canReplaceExercise(s, entry: loggedEntry, recording: false))
+        XCTAssertFalse(SessionCore.canDeleteExercise(s, entry: loggedEntry, entryIdx: 0, recording: false))
+
+        // Delete blocked for non-current entry index.
+        XCTAssertFalse(SessionCore.canDeleteExercise(s, entry: cleanEntry, entryIdx: 1, recording: false))
+
+        // Pending tick for this exercise -> both blocked.
+        s.pending[SessionCore.key("0025", 0)] = PendingTick(w: 60, r: 8, at: 100, sec: nil)
+        XCTAssertFalse(SessionCore.canReplaceExercise(s, entry: cleanEntry, recording: false))
+        XCTAssertFalse(SessionCore.canDeleteExercise(s, entry: cleanEntry, entryIdx: 0, recording: false))
+
+        // Replace picks exclude current exercise and stably place matching bodyPart first.
+        let picks = [
+            PickExercise(id: "back1", name: "Row", bodyPart: "back"),
+            PickExercise(id: "0025", name: "Bench", bodyPart: "chest"),
+            PickExercise(id: "chest1", name: "Incline Press", bodyPart: "chest"),
+            PickExercise(id: "legs1", name: "Squat", bodyPart: "upper legs"),
+            PickExercise(id: "chest2", name: "Cable Fly", bodyPart: "chest"),
+        ]
+        let sorted = SessionCore.sortedReplacePicks(picks, for: cleanEntry)
+        XCTAssertEqual(sorted.map(\.id), ["chest1", "chest2", "back1", "legs1"])
     }
 }

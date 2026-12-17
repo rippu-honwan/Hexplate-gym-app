@@ -70,7 +70,7 @@ enum SessionCore {
     /// A snapshot from the phone, over what the watch has.
     static func applySnapshot(_ s0: SessionState, _ snap: Snapshot) -> SessionState {
         var s = s0
-        s.ready = snap.ready
+        if snap.ready != nil || snap.active == nil { s.ready = snap.ready }
         if let u = snap.unit { s.unit = u }
         if let r = snap.restSec, r > 0 { s.restSec = r }
         if let st = snap.settings { s.settings = st }
@@ -94,11 +94,27 @@ enum SessionCore {
             // the watch keeps its own; the phone keeps its own (frontend: a start while another runs).
             return s
         }
+        let prevEntries = s0.workout?.entries ?? []
+        let wasOnFinish = same && s0.entryIndex >= prevEntries.count
+        let currentId = (same && prevEntries.indices.contains(s0.entryIndex)) ? prevEntries[s0.entryIndex].id : nil
         if !same {
             // Another workout (or the first one this watch sees): its own position, no old ticks.
             s.pending = [:]
             s.skipped = nil
             s.entryIndex = next.cur
+        } else if wasOnFinish {
+            s.entryIndex = next.entries.count
+        } else if let currentId {
+            if next.entries.indices.contains(s.entryIndex), next.entries[s.entryIndex].id == currentId {
+                // Still at the same index.
+            } else if let anchor = next.entries.indices
+                .filter({ next.entries[$0].id == currentId })
+                .min(by: { a, b in
+                    let da = abs(a - s0.entryIndex), db = abs(b - s0.entryIndex)
+                    return da != db ? da < db : a < b
+                }) {
+                s.entryIndex = anchor
+            }
         }
         // The watch's ticks the phone has not shown yet win; the later tick wins on a set both changed.
         for (ei, e) in next.entries.enumerated() {
@@ -372,6 +388,31 @@ enum SessionCore {
         return true
     }
 
+    /// Whether the watch has any unacknowledged `setDone` ticks pending for `exId`.
+    static func hasPendingTicks(_ s: SessionState, exId: String) -> Bool {
+        let prefix = "\(exId)#"
+        return s.pending.keys.contains { $0.hasPrefix(prefix) }
+    }
+
+    /// Replace is allowed only when not recording and no sets are logged or pending for this exercise.
+    static func canReplaceExercise(_ s: SessionState, entry: Entry, recording: Bool) -> Bool {
+        !recording && !entry.sets.contains(where: \.done) && !hasPendingTicks(s, exId: entry.id)
+    }
+
+    /// Delete is allowed only for the active exercise when not recording and no sets are logged or pending.
+    static func canDeleteExercise(_ s: SessionState, entry: Entry, entryIdx: Int, recording: Bool) -> Bool {
+        entryIdx == s.entryIndex && !recording && !entry.sets.contains(where: \.done) && !hasPendingTicks(s, exId: entry.id)
+    }
+
+    /// Replace picker list: excludes `entry.id` and stably partitions matching `bodyPart` exercises first.
+    static func sortedReplacePicks(_ picks: [PickExercise], for entry: Entry) -> [PickExercise] {
+        let candidates = picks.filter { $0.id != entry.id }
+        guard let bp = entry.bodyPart, !bp.isEmpty else { return candidates }
+        let same = candidates.filter { $0.bodyPart == bp }
+        let other = candidates.filter { $0.bodyPart != bp }
+        return same + other
+    }
+
     /// Builds a phone-confirmed structural `edit` event for Watch -> iPhone delivery.
     static func editEvent(
         id: String,
@@ -381,6 +422,7 @@ enum SessionCore {
         entryIdx: Int,
         setIdx: Int? = nil,
         on: Bool? = nil,
+        newExId: String? = nil,
         at: Double
     ) -> Event {
         var ev: Event = [
@@ -389,6 +431,7 @@ enum SessionCore {
         ]
         if let setIdx { ev["setIdx"] = setIdx }
         if let on { ev["on"] = on }
+        if let newExId { ev["newExId"] = newExId }
         return ev
     }
 

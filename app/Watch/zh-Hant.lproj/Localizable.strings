@@ -88,3 +88,16 @@
 "Failure" = "力竭";
 "Needs your iPhone" = "需要連接 iPhone";
 "Didn't reach your iPhone" = "無法連線到 iPhone";
+"Exercise info" = "動作詳情";
+"Add exercise" = "新增動作";
+"Replace exercise" = "替換動作";
+"Replace exercise?" = "確定替換動作？";
+"Replace" = "替換";
+"Replace it on your iPhone" = "請在 iPhone 上替換";
+"Delete exercise" = "刪除動作";
+"Delete exercise?" = "確定刪除動作？";
+"Delete" = "刪除";
+"Delete it on your iPhone" = "請在 iPhone 上刪除";
+"Muscles" = "主要肌群";
+"Notes" = "備註";
+"No extra details" = "沒有額外資訊";

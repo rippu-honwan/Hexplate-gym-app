@@ -499,8 +499,9 @@ struct ExercisePager: View {
             } else if store.entryIndex >= count {
                 FinishPage()
             } else {
-                // A page of its own per exercise: the crown starts on the weight again.
-                ExercisePage(index: store.entryIndex, isActiveTab: isActiveTab).id(store.entryIndex)
+                // A page of its own per exercise: key on index + id so replace/delete resets state.
+                let entryId = store.workout?.entries[store.entryIndex].id ?? ""
+                ExercisePage(index: store.entryIndex, isActiveTab: isActiveTab).id("\(store.entryIndex)-\(entryId)")
             }
         }
         // Another workout: its list first.
@@ -870,7 +871,10 @@ struct ExercisePage: View {
                 restoreCrown(entry, current: current)
                 if current, SessionStore.demoScreen == "edit-weight" { editing = .weight }
                 if current, SessionStore.demoScreen == "edit-reps" { editing = .reps }
-                if current, SessionStore.demoScreen == "actions" || SessionStore.demoScreen == "actions-offline" || SessionStore.demoScreen == "actions-oldphone" { showActions = true }
+                if current, let s = SessionStore.demoScreen,
+                   ["actions", "actions-offline", "actions-oldphone", "actions-clean", "exercise-info", "picker-add", "picker-replace"].contains(s) {
+                    showActions = true
+                }
             }
             .onChange(of: crown) { _, next in
                 if let next, store.recordingSince == nil { preferredCrown = next }
@@ -897,7 +901,7 @@ struct ExercisePage: View {
                 ValueEditor(field: field, entry: entry, unit: entry.weightUnit(w.unit))
             }
             .sheet(isPresented: $showActions) {
-                ExerciseActionsSheet(entryIndex: index)
+                ExerciseActionsSheet(entryIndex: index, exId: entry.id)
             }
             .confirmationDialog(Text("Skip this set?"), isPresented: $confirmSkip) {
                 Button("Skip set") { store.skipSet() }
@@ -1094,103 +1098,213 @@ struct ExercisePage: View {
 }
 
 /// Action-list sheet opened from ExercisePage (tappable name header, VoiceOver action, or upward swipe).
-/// Set options are phone-confirmed edits (Phase 3); Exercise options land in Phase 4.
+/// Set options (Phase 3) and Exercise options (Phase 4) are phone-confirmed edits; Exercise info is read-only.
 struct ExerciseActionsSheet: View {
     @EnvironmentObject var store: SessionStore
+    @Environment(\.dismiss) private var dismiss
     let entryIndex: Int
+    let exId: String
+
+    private enum Route: String, Identifiable {
+        case info, add, replace
+        var id: String { rawValue }
+    }
+
+    @State private var route: Route?
+    @State private var confirmDelete = false
 
     var body: some View {
-        if let w = store.workout, w.entries.indices.contains(entryIndex) {
-            let entry = w.entries[entryIndex]
-            let si = store.setIndex(in: entryIndex)
-            let busy = store.pendingEditId != nil
-            let enabled = store.canEditNow && !busy
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(verbatim: entry.name)
-                        .font(.system(.headline).weight(.semibold))
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.75)
+        let entryIds = store.workout?.entries.map(\.id) ?? []
+        Group {
+            if let w = store.workout,
+               let idx = (w.entries.indices.contains(entryIndex) && w.entries[entryIndex].id == exId)
+                   ? entryIndex
+                   : w.entries.firstIndex(where: { $0.id == exId }) {
+                let entry = w.entries[idx]
+                let si = store.setIndex(in: idx)
+                let busy = store.pendingEditId != nil
+                let enabled = store.canEditNow && !busy
+                let recording = store.recordingSince != nil
+                let hasLogged = entry.sets.contains(where: \.done) || SessionCore.hasPendingTicks(store.state, exId: exId)
+                let allPicks = w.picks ?? []
+                let replacePicks = SessionCore.sortedReplacePicks(allPicks, for: entry)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(verbatim: entry.name)
+                            .font(.system(.headline).weight(.semibold))
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.75)
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Set options")
-                            .font(.system(.caption2).weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .textCase(.uppercase)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Set options")
+                                .font(.system(.caption2).weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .textCase(.uppercase)
 
-                        if store.supportsEdits {
-                            if !store.canEditNow {
-                                Label { Text("Needs your iPhone") } icon: { Image(systemName: "iphone.slash") }
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            actionRow(
-                                title: Text("Add set"),
-                                systemImage: "plus.circle",
-                                active: false,
-                                busy: busy,
-                                disabled: !enabled || entry.sets.isEmpty
-                            ) {
-                                store.sendEdit(op: "addSet", entryIdx: entryIndex)
-                            }
-                            if let si, entry.sets.indices.contains(si) {
-                                let row = entry.sets[si]
-                                if SessionCore.canSetFailure(entry: entry, row: row) {
-                                    let isFail = row.failure == true
-                                    actionRow(
-                                        title: Text("Taken to failure"),
-                                        systemImage: "gauge.with.dots.needle.100percent",
-                                        active: isFail,
-                                        busy: busy,
-                                        disabled: !enabled
-                                    ) {
-                                        store.sendEdit(op: "setFailure", entryIdx: entryIndex, setIdx: si, on: !isFail)
+                            if store.supportsEdits {
+                                if !store.canEditNow {
+                                    Label { Text("Needs your iPhone") } icon: { Image(systemName: "iphone.slash") }
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                actionRow(
+                                    title: Text("Add set"),
+                                    systemImage: "plus.circle",
+                                    active: false,
+                                    busy: busy,
+                                    disabled: !enabled || entry.sets.isEmpty
+                                ) {
+                                    store.sendEdit(op: "addSet", entryIdx: idx, exId: exId)
+                                }
+                                if let si, entry.sets.indices.contains(si) {
+                                    let row = entry.sets[si]
+                                    if SessionCore.canSetFailure(entry: entry, row: row) {
+                                        let isFail = row.failure == true
+                                        actionRow(
+                                            title: Text("Taken to failure"),
+                                            systemImage: "gauge.with.dots.needle.100percent",
+                                            active: isFail,
+                                            busy: busy,
+                                            disabled: !enabled
+                                        ) {
+                                            store.sendEdit(op: "setFailure", entryIdx: idx, exId: exId, setIdx: si, on: !isFail)
+                                        }
+                                    }
+                                    if entry.mode == "reps" && !row.done {
+                                        let canToggleWarmup = SessionCore.canSetWarmup(entry: entry, setIdx: si)
+                                        actionRow(
+                                            title: Text("Warm-up"),
+                                            systemImage: "sunrise",
+                                            active: row.warmup,
+                                            busy: busy,
+                                            disabled: !enabled || !canToggleWarmup
+                                        ) {
+                                            store.sendEdit(op: "setWarmup", entryIdx: idx, exId: exId, setIdx: si, on: !row.warmup)
+                                        }
                                     }
                                 }
-                                if entry.mode == "reps" && !row.done {
-                                    let canToggleWarmup = SessionCore.canSetWarmup(entry: entry, setIdx: si)
-                                    actionRow(
-                                        title: Text("Warm-up"),
-                                        systemImage: "sunrise",
-                                        active: row.warmup,
-                                        busy: busy,
-                                        disabled: !enabled || !canToggleWarmup
-                                    ) {
-                                        store.sendEdit(op: "setWarmup", entryIdx: entryIndex, setIdx: si, on: !row.warmup)
-                                    }
+                                if store.editTimedOut {
+                                    Text("Didn't reach your iPhone")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
                                 }
-                            }
-                            if store.editTimedOut {
-                                Text("Didn't reach your iPhone")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
                             }
                         }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Exercise options")
-                            .font(.system(.caption2).weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .textCase(.uppercase)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Exercise options")
+                                .font(.system(.caption2).weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .textCase(.uppercase)
+
+                            actionRow(
+                                title: Text("Exercise info"),
+                                systemImage: "info.circle",
+                                active: false,
+                                busy: false,
+                                disabled: false
+                            ) {
+                                route = .info
+                            }
+
+                            if store.supportsEdits {
+                                actionRow(
+                                    title: Text("Add exercise"),
+                                    systemImage: "plus.circle.fill",
+                                    active: false,
+                                    busy: busy,
+                                    disabled: !enabled || allPicks.isEmpty
+                                ) {
+                                    route = .add
+                                }
+
+                                let canReplace = SessionCore.canReplaceExercise(store.state, entry: entry, recording: recording)
+                                actionRow(
+                                    title: Text("Replace exercise"),
+                                    systemImage: "arrow.triangle.2.circlepath",
+                                    active: false,
+                                    busy: busy,
+                                    disabled: !enabled || !canReplace || replacePicks.isEmpty
+                                ) {
+                                    route = .replace
+                                }
+                                if hasLogged {
+                                    Text("Replace it on your iPhone")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+
+                                let canDelete = SessionCore.canDeleteExercise(store.state, entry: entry, entryIdx: idx, recording: recording)
+                                actionRow(
+                                    title: Text("Delete exercise"),
+                                    systemImage: "trash",
+                                    active: false,
+                                    busy: busy,
+                                    disabled: !enabled || !canDelete,
+                                    iconColor: .red
+                                ) {
+                                    confirmDelete = true
+                                }
+                                if hasLogged {
+                                    Text("Delete it on your iPhone")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .padding(.top, 4)
                 }
-                .padding(.horizontal, 6)
-                .padding(.top, 4)
+                .sheet(item: $route) { target in
+                    switch target {
+                    case .info:
+                        ExerciseInfoSheet(entry: entry)
+                    case .add:
+                        ExercisePickerSheet(title: Text("Add exercise"), picks: allPicks, confirmReplace: false) { pick in
+                            route = nil
+                            store.sendEdit(op: "addExercise", entryIdx: idx, exId: exId, newExId: pick.id)
+                        }
+                    case .replace:
+                        ExercisePickerSheet(title: Text("Replace exercise"), picks: replacePicks, confirmReplace: true) { pick in
+                            route = nil
+                            store.sendEdit(op: "replaceExercise", entryIdx: idx, exId: exId, newExId: pick.id)
+                        }
+                    }
+                }
+                .confirmationDialog(Text("Delete exercise?"), isPresented: $confirmDelete) {
+                    Button("Delete", role: .destructive) {
+                        store.sendEdit(op: "deleteExercise", entryIdx: idx, exId: exId)
+                    }
+                    Button("Cancel", role: .cancel) {}
+                }
             }
-            .onAppear { store.clearEditError() }
-            .onDisappear { store.clearEditError() }
+        }
+        .onAppear {
+            store.clearEditError()
+            switch SessionStore.demoScreen {
+            case "exercise-info": route = .info
+            case "picker-add": route = .add
+            case "picker-replace": route = .replace
+            default: break
+            }
+        }
+        .onDisappear { store.clearEditError() }
+        .onChange(of: entryIds) { _, _ in
+            route = nil
+            confirmDelete = false
+            dismiss()
         }
     }
 
-    private func actionRow(title: Text, systemImage: String, active: Bool, busy: Bool, disabled: Bool, action: @escaping () -> Void) -> some View {
+    private func actionRow(title: Text, systemImage: String, active: Bool, busy: Bool, disabled: Bool, iconColor: Color? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: systemImage)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(active ? Theme.accent : .white)
+                    .foregroundStyle(iconColor ?? (active ? Theme.accent : .white))
                     .frame(width: 18)
                     .accessibilityHidden(true)
                 title
@@ -1220,6 +1334,125 @@ struct ExerciseActionsSheet: View {
         .buttonStyle(.plain)
         .disabled(disabled)
         .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+/// Read-only sheet showing exercise muscles, note, and optional already-cached animation clip.
+struct ExerciseInfoSheet: View {
+    @EnvironmentObject var store: SessionStore
+    let entry: Entry
+
+    var body: some View {
+        let muscles = entry.muscles ?? []
+        let note = (entry.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let clip = store.clips[entry.id]
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(verbatim: entry.name)
+                    .font(.system(.headline).weight(.semibold))
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.8)
+
+                if let clip {
+                    ClipView(clip: clip, animating: true)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 84)
+                }
+
+                if !muscles.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Muscles")
+                            .font(.system(.caption2).weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+                        Text(verbatim: muscles.joined(separator: ", "))
+                            .font(.footnote)
+                            .foregroundStyle(.white)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                if !note.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Notes")
+                            .font(.system(.caption2).weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+                        Text(verbatim: note)
+                            .font(.footnote)
+                            .foregroundStyle(.white)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                if clip == nil && muscles.isEmpty && note.isEmpty {
+                    Text("No extra details")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 4)
+        }
+    }
+}
+
+/// Plain-button ScrollView picker over `active.picks` (avoids List tap-swallow bug on watchOS).
+struct ExercisePickerSheet: View {
+    let title: Text
+    let picks: [PickExercise]
+    let confirmReplace: Bool
+    let onPick: (PickExercise) -> Void
+
+    @State private var pending: PickExercise?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                title
+                    .font(.system(.headline).weight(.semibold))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .padding(.bottom, 2)
+
+                ForEach(picks) { pick in
+                    Button {
+                        if confirmReplace {
+                            pending = pick
+                        } else {
+                            onPick(pick)
+                        }
+                    } label: {
+                        Text(verbatim: pick.name)
+                            .font(.system(.footnote).weight(.medium))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, minHeight: Theme.tap, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .modifier(Panel())
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 4)
+        }
+        .confirmationDialog(
+            Text("Replace exercise?"),
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })
+        ) {
+            if let pick = pending {
+                Button("Replace") {
+                    pending = nil
+                    onPick(pick)
+                }
+            }
+            Button("Cancel", role: .cancel) { pending = nil }
+        }
     }
 }
 

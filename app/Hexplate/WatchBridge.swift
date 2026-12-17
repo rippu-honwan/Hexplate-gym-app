@@ -142,7 +142,7 @@ final class WatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
         // The watch takes the name packs' codes ("zh-TW", "ja"); English stays "en".
         var snap = WatchLink.snapshot(model.root, today: model.today, restEndsAt: ends, health: UserDefaults.standard.bool(forKey: "health"),
                                       lang: ExerciseNames.packKey[Theme.language] ?? Theme.language, startSet: fresh(model.watchStart), doneSet: fresh(model.watchDone),
-                                      lastEditId: lastEdit?.id, catalog: model.catalog)
+                                      lastEditId: lastEdit?.id, localize: { String(localized: String.LocalizationValue($0)) }, catalog: model.catalog)
         if let gone = UserDefaults.standard.stringArray(forKey: "watchDiscarded") { snap["discarded"] = .array(gone.map { .string($0) }) }
         guard let data = try? JSONEncoder().encode(JSONValue.object(snap)), let json = String(data: data, encoding: .utf8), json != lastSent else { return }
         let a = snap["active"]?.object
@@ -159,7 +159,7 @@ final class WatchBridge: NSObject, WCSessionDelegate, @unchecked Sendable {
             note("snap -> \(what) failed: \(error.localizedDescription) (\(json.utf8.count) bytes)")
             return
         }
-        note("snap -> \(what) reachable=\(wc.isReachable) app=\(UIApplication.shared.applicationState == .active ? "open" : "background")")
+        note("snap -> \(what) reachable=\(wc.isReachable) app=\(UIApplication.shared.applicationState == .active ? "open" : "background") (\(json.utf8.count) bytes)")
         if wc.isReachable {
             // @Sendable: WatchConnectivity calls this on its own queue; a main-actor closure traps there.
             wc.sendMessage(payload, replyHandler: nil) { @Sendable [weak self] error in self?.note("snap message failed: \(error.localizedDescription)") }

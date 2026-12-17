@@ -56,6 +56,14 @@ struct ActiveWorkout: Codable, Equatable {
     var activeAt: Double? = nil
     /// Transient in-memory echo of the last applied Watch `edit` event id (nil when none).
     var lastEditId: String? = nil
+    /// Deduplicated exercise picker options for Watch Add/Replace exercise (nil on older phones).
+    var picks: [PickExercise]? = nil
+}
+
+struct PickExercise: Codable, Equatable, Identifiable {
+    var id: String
+    var name: String
+    var bodyPart: String?
 }
 
 struct RestInfo: Codable, Equatable {
@@ -95,6 +103,10 @@ struct Entry: Codable, Equatable {
     /// The catalogue's body part ("upper arms", "upper legs", ...); none for a custom exercise.
     /// Decides whether the watch records motion for its sets (MotionLog.records).
     var bodyPart: String?
+    /// Localized primary muscles for Watch Exercise info (active entries only; optional).
+    var muscles: [String]? = nil
+    /// Trimmed exercise note (capped at 160 chars; active entries only; optional).
+    var note: String? = nil
 
     var isTimed: Bool { mode == "time" }
     var isCardio: Bool { mode == "cardio" }

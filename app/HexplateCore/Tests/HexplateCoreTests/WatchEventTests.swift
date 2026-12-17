@@ -332,4 +332,223 @@ final class WatchEventTests: XCTestCase {
         let otherW = try object(#"{"id":"ed-7","type":"edit","wid":"other","op":"addSet","exId":"0025","entryIdx":0,"at":\#(now)}"#)
         XCTAssertEqual(WatchLink.apply(otherW, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .none)
     }
+
+    func testWorstCaseSnapshotStaysWithin48KBBudgetAndNeverLeaksMetaIntoReady() throws {
+        let catalog = ExerciseCatalog.builtIn
+        let allIds = Array(catalog.all.prefix(40).map(\.id))
+        XCTAssertGreaterThanOrEqual(allIds.count, 40)
+        let activeIds = Array(allIds.prefix(12))
+        let longNote = String(repeating: "Keep elbows tucked and pause cleanly at the bottom. ", count: 5) // > 160 chars
+
+        let activeEntries: [JSONValue] = activeIds.map { id in
+            .object([
+                "id": .string(id),
+                "note": .string(longNote),
+                "target": .object(["sets": .number(4), "reps": .number(10), "restSec": .number(90)]),
+                "sets": .array((0..<4).map { _ in
+                    .object(["w": .number(62.5), "r": .number(10), "done": .bool(false)])
+                }),
+            ])
+        }
+        let historyWorkouts: [JSONValue] = [
+            .object([
+                "id": .string("hist-1"),
+                "d": .string("2026-12-15"),
+                "entries": .array(activeIds.map { id in
+                    .object([
+                        "id": .string(id),
+                        "sets": .array((0..<4).map { _ in
+                            .object(["w": .number(60), "r": .number(10), "done": .bool(true)])
+                        }),
+                    ])
+                }),
+            ])
+        ]
+        // 9 routines: today (r0) + 8 others (r1...r8), each with 6 exercises.
+        let routines: [JSONValue] = (0..<9).map { rIdx in
+            let slots: [JSONValue] = (0..<6).map { j in
+                .object(["id": .string(allIds[(rIdx * 3 + j) % allIds.count]), "sets": .number(3), "reps": .number(10)])
+            }
+            return .object(["id": .string("r\(rIdx)"), "name": .string("Routine \(rIdx)"), "ex": .array(slots)])
+        }
+        let s: [String: JSONValue] = [
+            "unit": .string("kg"),
+            "restSec": .number(90),
+            "favEx": .array(allIds.prefix(30).map(JSONValue.string)),
+            "routines": .array(routines),
+            "schedule": .object(["days": .object(["4": .string("r0")])]), // 2026-12-17 is Thursday
+            "workouts": .array(historyWorkouts),
+            "active": .object([
+                "id": .string("w-big"),
+                "name": .string("Full Body Heavy Day"),
+                "cur": .number(0),
+                "start": .number(1_797_400_000_000),
+                "entries": .array(activeEntries),
+            ]),
+        ]
+
+        let snap = WatchLink.snapshot(s, today: "2026-12-17", restEndsAt: 1_797_400_090_000, health: true, lang: "en", catalog: catalog)
+        let data = try JSONEncoder().encode(JSONValue.object(snap))
+        XCTAssertLessThanOrEqual(data.count, 49_152, "Worst-case Watch snapshot (\(data.count) bytes) exceeded 48 KB budget")
+        XCTAssertNil(snap["picks"], "picks must live inside active, never top-level")
+
+        // Active entries carry muscles and 160-char capped notes + 30 picks.
+        let activeObj = try XCTUnwrap(snap["active"]?.object)
+        XCTAssertEqual(activeObj["picks"]?.arrayValue?.count, 30)
+        let firstActive = try XCTUnwrap(activeObj["entries"]?.arrayValue?.first?.object)
+        XCTAssertFalse((firstActive["muscles"]?.arrayValue ?? []).isEmpty)
+        XCTAssertEqual(firstActive["note"]?.stringValue?.count, 160)
+
+        // Ready entries (today + others) must NEVER carry muscles or note.
+        let readyObj = try XCTUnwrap(snap["ready"]?.object)
+        var readySessions: [JSONValue] = readyObj["others"]?.arrayValue ?? []
+        if let todaySession = readyObj["today"], todaySession != .null { readySessions.append(todaySession) }
+        XCTAssertFalse(readySessions.isEmpty)
+        for session in readySessions {
+            for entry in session.object?["entries"]?.arrayValue ?? [] {
+                XCTAssertNil(entry.object?["muscles"], "ready entry must not include muscles")
+                XCTAssertNil(entry.object?["note"], "ready entry must not include note")
+            }
+        }
+    }
+
+    func testWatchPicksOrderDedupeCapUnknownSkipAndRoutinesOnlyFallback() throws {
+        let catalog = ExerciseCatalog.builtIn
+        let ids = Array(catalog.all.prefix(35).map(\.id))
+        XCTAssertGreaterThanOrEqual(ids.count, 35)
+
+        // 1. Fresh profile with routines only (using routine["ex"] slots) still produces picks, skipping archived & aiClone.
+        let fresh: [String: JSONValue] = [
+            "routines": .array([
+                .object(["id": .string("arch"), "archived": .bool(true), "ex": .array([.object(["id": .string(ids[0])])])]),
+                .object(["id": .string("clone"), "aiClone": .bool(true), "ex": .array([.object(["id": .string(ids[1])])])]),
+                .object(["id": .string("live"), "ex": .array([
+                    .object(["id": .string("unknown-ex-id")]),
+                    .object(["id": .string(ids[2])]),
+                    .object(["id": .string(ids[3])]),
+                ])]),
+            ]),
+        ]
+        let freshIds = WatchLink.watchPicks(fresh, catalog).compactMap { $0.object?["id"]?.stringValue }
+        XCTAssertEqual(freshIds, [ids[2], ids[3]])
+
+        // 2. Priority order: favEx -> recent workouts (newest first) -> routines, deduplicated, capped at 30.
+        let mixed: [String: JSONValue] = [
+            "favEx": .array([.string("missing-id"), .string(ids[0]), .string(ids[1]), .string(ids[0])]),
+            "workouts": .array([
+                .object(["id": .string("old"), "d": .string("2026-12-01"), "entries": .array([.object(["id": .string(ids[2])])])]),
+                .object(["id": .string("new"), "d": .string("2026-12-16"), "entries": .array([
+                    .object(["id": .string(ids[1])]), // duplicate of fav
+                    .object(["id": .string(ids[3])]),
+                ])]),
+            ]),
+            "routines": .array([
+                .object(["id": .string("r1"), "ex": .array(ids.map { .object(["id": .string($0)]) })]),
+            ]),
+        ]
+        let picks = WatchLink.watchPicks(mixed, catalog)
+        let pickIds = picks.compactMap { $0.object?["id"]?.stringValue }
+        XCTAssertEqual(pickIds.count, 30)
+        XCTAssertEqual(Set(pickIds).count, 30)
+        // favEx first (ids[0], ids[1]), then newest workout (ids[3]), then older workout (ids[2]), then remaining routines.
+        XCTAssertEqual(Array(pickIds.prefix(4)), [ids[0], ids[1], ids[3], ids[2]])
+
+        // 3. Localized muscles and note fallback (standingNote when session note is absent).
+        let stateWithNote: [String: JSONValue] = [
+            "unit": .string("kg"),
+            "exNotes": .object(["0025": .string("Control the eccentric")]),
+            "active": .object([
+                "id": .string("w1"),
+                "name": .string("Push"),
+                "cur": .number(0),
+                "entries": .array([
+                    .object(["id": .string("0025"), "sets": .array([.object(["w": .number(60), "r": .number(8), "done": .bool(false)])])]),
+                ]),
+            ]),
+        ]
+        let snap = WatchLink.snapshot(stateWithNote, today: "2026-12-17", restEndsAt: nil, health: false, localize: { "L:\($0)" }, catalog: catalog)
+        let entry = try XCTUnwrap(snap["active"]?.object?["entries"]?.arrayValue?.first?.object)
+        let muscles = (entry["muscles"]?.arrayValue ?? []).compactMap(\.stringValue)
+        XCTAssertFalse(muscles.isEmpty)
+        XCTAssertTrue(muscles.allSatisfy { $0.hasPrefix("L:") })
+        XCTAssertEqual(entry["note"], .string("Control the eccentric"))
+    }
+
+    func testWatchExerciseEditOpsAddReplaceDeleteAndGuards() throws {
+        let now = 1_797_400_000_000.0
+        var s = try object(#"""
+        {
+          "unit": "kg",
+          "active": {
+            "id": "w1",
+            "name": "Upper",
+            "cur": 0,
+            "entries": [
+              {
+                "id": "0025",
+                "rid": "r1",
+                "sg": "a",
+                "noProg": true,
+                "sets": [
+                  {"w": 60, "r": 8, "done": false}
+                ]
+              },
+              {
+                "id": "0861",
+                "sg": "a",
+                "sets": [
+                  {"w": 50, "r": 10, "done": true, "at": 100}
+                ]
+              }
+            ]
+          },
+          "workouts": []
+        }
+        """#)
+
+        // 1. addExercise rejects unknown ID and stale timestamp.
+        let badAdd = try object(#"{"id":"e-bad","type":"edit","wid":"w1","op":"addExercise","newExId":"does-not-exist","at":\#(now)}"#)
+        XCTAssertEqual(WatchLink.apply(badAdd, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .none)
+        let staleAdd = try object(#"{"id":"e-stale","type":"edit","wid":"w1","op":"addExercise","newExId":"0001","at":\#(now - 9_000)}"#)
+        XCTAssertEqual(WatchLink.apply(staleAdd, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .none)
+
+        // 2. addExercise appends at the end via ActiveEdit.addExercise.
+        let addEv = try object(#"{"id":"e-add","type":"edit","wid":"w1","op":"addExercise","newExId":"0001","at":\#(now)}"#)
+        XCTAssertEqual(WatchLink.apply(addEv, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .edited(id: "e-add"))
+        XCTAssertEqual(s["active"]?.object?["entries"]?.arrayValue?.count, 3)
+        XCTAssertEqual(s["active"]?.object?["entries"]?.arrayValue?[2].object?["id"], .string("0001"))
+
+        // 3. replaceExercise rejects entry with logged set, same id, or unknown id.
+        let repLogged = try object(#"{"id":"e-rep-log","type":"edit","wid":"w1","op":"replaceExercise","exId":"0861","entryIdx":1,"newExId":"0001","at":\#(now)}"#)
+        XCTAssertEqual(WatchLink.apply(repLogged, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .none)
+        let repSame = try object(#"{"id":"e-rep-same","type":"edit","wid":"w1","op":"replaceExercise","exId":"0025","entryIdx":0,"newExId":"0025","at":\#(now)}"#)
+        XCTAssertEqual(WatchLink.apply(repSame, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .none)
+
+        // 4. replaceExercise on unlogged entry swaps in place, preserving rid, noProg, and superset sg.
+        let repOk = try object(#"{"id":"e-rep-ok","type":"edit","wid":"w1","op":"replaceExercise","exId":"0025","entryIdx":0,"newExId":"0047","at":\#(now)}"#)
+        XCTAssertEqual(WatchLink.apply(repOk, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .edited(id: "e-rep-ok"))
+        let replaced = try XCTUnwrap(s["active"]?.object?["entries"]?.arrayValue?[0].object)
+        XCTAssertEqual(replaced["id"], .string("0047"))
+        XCTAssertEqual(replaced["rid"], .string("r1"))
+        XCTAssertEqual(replaced["noProg"], .bool(true))
+        XCTAssertEqual(replaced["sg"], .string("a"))
+
+        // 5. deleteExercise rejects entry with logged set.
+        let delLogged = try object(#"{"id":"e-del-log","type":"edit","wid":"w1","op":"deleteExercise","exId":"0861","entryIdx":1,"at":\#(now)}"#)
+        XCTAssertEqual(WatchLink.apply(delLogged, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .none)
+
+        // 6. deleteExercise on unlogged superset member removes it and cleans up orphan sg on remaining partner.
+        let delSuperset = try object(#"{"id":"e-del-ss","type":"edit","wid":"w1","op":"deleteExercise","exId":"0047","entryIdx":0,"at":\#(now)}"#)
+        XCTAssertEqual(WatchLink.apply(delSuperset, to: &s, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .edited(id: "e-del-ss"))
+        let afterDel = try XCTUnwrap(s["active"]?.object?["entries"]?.arrayValue)
+        XCTAssertEqual(afterDel.count, 2)
+        XCTAssertEqual(afterDel[0].object?["id"], .string("0861"))
+        XCTAssertNil(afterDel[0].object?["sg"], "orphan superset tag should be cleared by ActiveEdit.remove")
+
+        // 7. Deleting the sole remaining unlogged exercise produces empty entries without crashing.
+        var solo = try object(#"{"unit":"kg","active":{"id":"w2","name":"Solo","cur":0,"entries":[{"id":"0001","sets":[{"w":0,"r":10,"done":false}]}]}}"#)
+        let delLast = try object(#"{"id":"e-del-last","type":"edit","wid":"w2","op":"deleteExercise","exId":"0001","entryIdx":0,"at":\#(now)}"#)
+        XCTAssertEqual(WatchLink.apply(delLast, to: &solo, today: "2026-12-17", now: now, newId: "n", catalog: .builtIn), .edited(id: "e-del-last"))
+        XCTAssertEqual(solo["active"]?.object?["entries"]?.arrayValue?.count, 0)
+    }
 }

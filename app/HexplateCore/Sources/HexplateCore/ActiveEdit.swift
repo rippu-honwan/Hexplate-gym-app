@@ -72,6 +72,12 @@ public enum ActiveEdit {
 
     // MARK: Remove, swap, progression
 
+    /// Appends a picked exercise at the end of the active session.
+    public static func addExercise(_ a: inout Object, state s: Object, id: String, catalog c: ExerciseCatalog) {
+        let entry = Session.pickedEntry(s, id: id, catalog: c)
+        a["entries"] = .array(entries(a) + [entry])
+    }
+
     public static func remove(_ a: inout Object, _ i: Int) {
         var list = entries(a)
         guard list.indices.contains(i) else { return }

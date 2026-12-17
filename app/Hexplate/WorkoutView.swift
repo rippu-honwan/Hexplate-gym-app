@@ -121,8 +121,8 @@ extension AppModel {
     }
 
     func addExercise(_ id: String) {
-        let entry = Session.pickedEntry(root, id: id, catalog: catalog)
-        changeActive { a in a["entries"] = .array((a["entries"]?.arrayValue ?? []) + [entry]) }
+        let (s, c) = (root, catalog)
+        changeActive { ActiveEdit.addExercise(&$0, state: s, id: id, catalog: c) }
     }
 
     /// Saves the session as a workout. Returns it for the summary.

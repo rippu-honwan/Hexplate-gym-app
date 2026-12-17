@@ -24,6 +24,18 @@ final class WatchLinkGoldenTests: XCTestCase {
             if c["op"] == .string("snapshot") {
                 var snap = WatchLink.snapshot(s, today: c["today"]?.stringValue ?? "", restEndsAt: nil, health: false, catalog: .builtIn)
                 snap["settings"] = nil
+                if var active = snap["active"]?.object {
+                    active["picks"] = nil
+                    if let entries = active["entries"]?.arrayValue {
+                        active["entries"] = .array(entries.map { row in
+                            guard var o = row.object else { return row }
+                            o["muscles"] = nil
+                            o["note"] = nil
+                            return .object(o)
+                        })
+                    }
+                    snap["active"] = .object(active)
+                }
                 result = .object(snap)
             } else {
                 let ref = try XCTUnwrap(c["ref"]?.object)

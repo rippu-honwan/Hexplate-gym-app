@@ -88,3 +88,16 @@
 "Failure" = "限界";
 "Needs your iPhone" = "iPhone が必要です";
 "Didn't reach your iPhone" = "iPhone に届きませんでした";
+"Exercise info" = "種目情報";
+"Add exercise" = "種目を追加";
+"Replace exercise" = "種目を入れ替え";
+"Replace exercise?" = "種目を入れ替えますか？";
+"Replace" = "入れ替え";
+"Replace it on your iPhone" = "iPhone で入れ替えてください";
+"Delete exercise" = "種目を削除";
+"Delete exercise?" = "種目を削除しますか？";
+"Delete" = "削除";
+"Delete it on your iPhone" = "iPhone で削除してください";
+"Muscles" = "対象部位";
+"Notes" = "メモ";
+"No extra details" = "詳細情報はありません";

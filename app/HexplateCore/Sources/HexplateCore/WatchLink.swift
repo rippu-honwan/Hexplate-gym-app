@@ -84,7 +84,8 @@ public enum WatchLink {
         return .object(out)
     }
 
-    static func watchEntry(_ e: Object, _ s: Object, _ c: ExerciseCatalog, _ settings: ProfileSettings) -> JSONValue {
+    static func watchEntry(_ e: Object, _ s: Object, _ c: ExerciseCatalog, _ settings: ProfileSettings,
+                           includeInfo: Bool = false, localize: (String) -> String = { $0 }) -> JSONValue {
         let id = e["id"]?.stringValue ?? ""
         let ex = c[id]
         let target = e["target"]?.object ?? [:]
@@ -111,7 +112,71 @@ public enum WatchLink {
         if mode == "reps" && (ex?.isAssisted ?? false) { out["assisted"] = .bool(true) }
         if mode == "reps" { out["step"] = .number(Session.weightIncrement(cfg, unit: settings.unit, c)) }
         if let bp = ex?.bodyPart, !bp.isEmpty { out["bodyPart"] = .string(bp) }
+        if includeInfo {
+            let muscles = watchMuscles(ex, catalog: c, localize: localize)
+            if !muscles.isEmpty { out["muscles"] = .array(muscles.map(JSONValue.string)) }
+            if let note = watchNote(e, state: s, exId: id) { out["note"] = .string(note) }
+        }
         return .object(out)
+    }
+
+    static func watchMuscles(_ ex: Exercise?, catalog c: ExerciseCatalog, localize: (String) -> String) -> [String] {
+        guard let ex else { return [] }
+        let weights = c.muscleWeights(of: ex).filter { $0.value > 0 && c.meta.muscles.contains($0.key) }
+        guard !weights.isEmpty else { return [] }
+        let primary = weights.filter { $0.value >= 1 }
+        let chosen: [String]
+        if !primary.isEmpty {
+            chosen = Array(primary.keys)
+        } else if let top = weights.values.max() {
+            chosen = weights.filter { $0.value == top }.map(\.key)
+        } else {
+            chosen = []
+        }
+        let order = Dictionary(uniqueKeysWithValues: c.meta.muscles.enumerated().map { ($0.element, $0.offset) })
+        return chosen
+            .sorted { (order[$0] ?? Int.max) < (order[$1] ?? Int.max) }
+            .map { localize(c.muscleName($0)) }
+    }
+
+    static func watchNote(_ entry: Object, state s: Object, exId: String) -> String? {
+        let session = (entry["note"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = !session.isEmpty
+            ? session
+            : (ActiveEdit.standingNote(s, exId) ?? ActiveEdit.pinnedNote(s, exId)?.note ?? "")
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return String(trimmed.prefix(160))
+    }
+
+    /// Deduplicated exercise picker list for active Watch sessions (favourites -> recent workouts -> routines).
+    static func watchPicks(_ s: Object, _ c: ExerciseCatalog, limit: Int = 30) -> [JSONValue] {
+        guard limit > 0 else { return [] }
+        var seen = Set<String>()
+        var out: [JSONValue] = []
+        func append(_ id: String?) {
+            guard out.count < limit, let id, !id.isEmpty, let ex = c[id], seen.insert(id).inserted else { return }
+            var item: Object = ["id": .string(id), "name": .string(ex.displayName)]
+            if let bp = ex.bodyPart, !bp.isEmpty { item["bodyPart"] = .string(bp) }
+            out.append(.object(item))
+        }
+        for v in s["favEx"]?.arrayValue ?? [] {
+            append(v.stringValue)
+        }
+        for w in Schedule.workouts(s).reversed() {
+            for e in w["entries"]?.arrayValue ?? [] {
+                append(e.object?["id"]?.stringValue)
+            }
+            if out.count >= limit { break }
+        }
+        for r in (s["routines"]?.arrayValue ?? []).compactMap(\.object) {
+            guard !RoutineOps.isAIClone(r) && !RoutineOps.isArchived(r) else { continue }
+            for slot in r["ex"]?.arrayValue ?? [] {
+                append(slot.object?["id"]?.stringValue)
+            }
+            if out.count >= limit { break }
+        }
+        return out
     }
 
     /// The target of the entry `lastSets` read.
@@ -149,7 +214,7 @@ public enum WatchLink {
     /// What the watch shows and runs; `restEndsAt` in ms.
     /// `startSet`: the Start set pressed on the phone ({entryIdx, setIdx, at}), sent while fresh.
     /// `lastEditId`: transient in-memory echo of the last applied Watch `edit` event id (never persisted).
-    public static func snapshot(_ s: Object, today: String, restEndsAt: Double?, health: Bool, lang: String = "en", startSet: Object? = nil, doneSet: Object? = nil, lastEditId: String? = nil, catalog c: ExerciseCatalog) -> Object {
+    public static func snapshot(_ s: Object, today: String, restEndsAt: Double?, health: Bool, lang: String = "en", startSet: Object? = nil, doneSet: Object? = nil, lastEditId: String? = nil, localize: (String) -> String = { $0 }, catalog c: ExerciseCatalog) -> Object {
         let unit = s["unit"] == .string("lb") ? "lb" : "kg"
         let restSec = n(s["restSec"]) ?? 0
         var snap: Object = ["v": .number(1), "unit": .string(unit), "restSec": .number(restSec), "ready": ready(s, today: today, catalog: c), "active": .null]
@@ -167,12 +232,14 @@ public enum WatchLink {
             "id": a["id"] ?? .null, "name": a["name"] ?? .string(""), "unit": .string(unit),
             "cur": .number(Double(max(0, min(entries.count - 1, Int(n(a["cur"]) ?? 0))))),
             "restSec": .number(restSec), "rest": restEndsAt.map { .object(["endsAt": .number($0)]) } ?? .null,
-            "entries": .array(list.map { watchEntry($0, s, c, ps) }),
+            "entries": .array(list.map { watchEntry($0, s, c, ps, includeInfo: true, localize: localize) }),
         ]
         if let start = n(a["start"]), start != 0 { active["start"] = .number(start) }
         if let startSet { active["startSet"] = .object(startSet) }
         if let doneSet { active["doneSet"] = .object(doneSet) }
         if let lastEditId, !lastEditId.isEmpty { active["lastEditId"] = .string(lastEditId) }
+        let picks = watchPicks(s, c)
+        if !picks.isEmpty { active["picks"] = .array(picks) }
         snap["active"] = .object(active)
         return snap
     }
@@ -409,47 +476,77 @@ public enum WatchLink {
                   let op = ev["op"]?.stringValue,
                   let at, abs(now - at) <= editTTLMs,
                   var a = active,
-                  var entries = a["entries"]?.arrayValue,
-                  let i = resolveEntryIndex(in: entries, exId: ref.exId, entryIdx: ref.entryIdx),
-                  var entry = entries[i].object,
-                  let sets = entry["sets"]?.arrayValue else { return .none }
-            let id = entry["id"]?.stringValue ?? ""
-            var cfg = entry["target"]?.object ?? [:]
-            cfg["id"] = .string(id)
-            let mode = Session.mode(cfg, c)
-            let nextSets: [JSONValue]
+                  var entries = a["entries"]?.arrayValue else { return .none }
             switch op {
-            case "addSet":
-                guard !sets.isEmpty else { return .none }
-                nextSets = SetEdit.addSet(sets)
-            case "setFailure":
-                guard case .bool(let on)? = ev["on"],
-                      sets.indices.contains(ref.setIdx),
-                      mode != "cardio",
-                      !Recovery.isWarmupRow(sets[ref.setIdx].object) else { return .none }
-                nextSets = SetEdit.setFailure(sets, ref.setIdx, on: on)
-            case "setWarmup":
-                guard case .bool(let on)? = ev["on"],
-                      sets.indices.contains(ref.setIdx),
-                      mode == "reps",
-                      !Session.done(sets[ref.setIdx]) else { return .none }
-                if on {
-                    guard ref.setIdx == sets.firstIndex(where: { !Recovery.isWarmupRow($0.object) }),
-                          SetEdit.canBeWarmup(sets[ref.setIdx]),
-                          sets.indices.contains(where: { $0 != ref.setIdx && !Recovery.isWarmupRow(sets[$0].object) }) else { return .none }
-                    nextSets = SetEdit.makeWarmup(sets, ref.setIdx)
-                } else {
-                    guard ref.setIdx == sets.lastIndex(where: { Recovery.isWarmupRow($0.object) }) else { return .none }
-                    nextSets = SetEdit.makeWork(sets, ref.setIdx)
+            case "addExercise":
+                guard let newExId = ev["newExId"]?.stringValue, !newExId.isEmpty, c[newExId] != nil else { return .none }
+                ActiveEdit.addExercise(&a, state: s, id: newExId, catalog: c)
+                s["active"] = .object(a)
+                return .edited(id: evId)
+            case "replaceExercise":
+                guard let i = resolveEntryIndex(in: entries, exId: ref.exId, entryIdx: ref.entryIdx),
+                      let current = entries[i].object,
+                      !ActiveEdit.hasLoggedSet(current),
+                      let newExId = ev["newExId"]?.stringValue, !newExId.isEmpty,
+                      c[newExId] != nil,
+                      newExId != current["id"]?.stringValue,
+                      var replacement = Session.pickedEntry(s, id: newExId, catalog: c).object else { return .none }
+                if let rid = current["rid"] { replacement["rid"] = rid }
+                if current["noProg"] == .bool(true) { replacement["noProg"] = .bool(true) }
+                ActiveEdit.swap(&a, i, with: replacement)
+                s["active"] = .object(a)
+                return .edited(id: evId)
+            case "deleteExercise":
+                guard let i = resolveEntryIndex(in: entries, exId: ref.exId, entryIdx: ref.entryIdx),
+                      let current = entries[i].object,
+                      !ActiveEdit.hasLoggedSet(current) else { return .none }
+                ActiveEdit.remove(&a, i)
+                s["active"] = .object(a)
+                return .edited(id: evId)
+            case "addSet", "setFailure", "setWarmup":
+                guard let i = resolveEntryIndex(in: entries, exId: ref.exId, entryIdx: ref.entryIdx),
+                      var entry = entries[i].object,
+                      let sets = entry["sets"]?.arrayValue else { return .none }
+                let id = entry["id"]?.stringValue ?? ""
+                var cfg = entry["target"]?.object ?? [:]
+                cfg["id"] = .string(id)
+                let mode = Session.mode(cfg, c)
+                let nextSets: [JSONValue]
+                switch op {
+                case "addSet":
+                    guard !sets.isEmpty else { return .none }
+                    nextSets = SetEdit.addSet(sets)
+                case "setFailure":
+                    guard case .bool(let on)? = ev["on"],
+                          sets.indices.contains(ref.setIdx),
+                          mode != "cardio",
+                          !Recovery.isWarmupRow(sets[ref.setIdx].object) else { return .none }
+                    nextSets = SetEdit.setFailure(sets, ref.setIdx, on: on)
+                case "setWarmup":
+                    guard case .bool(let on)? = ev["on"],
+                          sets.indices.contains(ref.setIdx),
+                          mode == "reps",
+                          !Session.done(sets[ref.setIdx]) else { return .none }
+                    if on {
+                        guard ref.setIdx == sets.firstIndex(where: { !Recovery.isWarmupRow($0.object) }),
+                              SetEdit.canBeWarmup(sets[ref.setIdx]),
+                              sets.indices.contains(where: { $0 != ref.setIdx && !Recovery.isWarmupRow(sets[$0].object) }) else { return .none }
+                        nextSets = SetEdit.makeWarmup(sets, ref.setIdx)
+                    } else {
+                        guard ref.setIdx == sets.lastIndex(where: { Recovery.isWarmupRow($0.object) }) else { return .none }
+                        nextSets = SetEdit.makeWork(sets, ref.setIdx)
+                    }
+                default:
+                    return .none
                 }
+                entry["sets"] = .array(nextSets)
+                entries[i] = .object(entry)
+                a["entries"] = .array(entries)
+                s["active"] = .object(a)
+                return .edited(id: evId)
             default:
                 return .none
             }
-            entry["sets"] = .array(nextSets)
-            entries[i] = .object(entry)
-            a["entries"] = .array(entries)
-            s["active"] = .object(a)
-            return .edited(id: evId)
         case "rest" where ours: return .rest(endsAt: n(ev["endsAt"]))
         case "finish" where ours: return .finish
         case "discard" where ours: return .discard

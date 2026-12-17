@@ -336,13 +336,15 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     }
 
     /// Sends a phone-confirmed structural `edit` event and waits for the phone's `lastEditId` echo.
-    func sendEdit(op: String, entryIdx: Int, setIdx: Int? = nil, on: Bool? = nil) {
+    func sendEdit(op: String, entryIdx: Int, exId: String? = nil, setIdx: Int? = nil, on: Bool? = nil, newExId: String? = nil) {
         guard !isDemo, supportsEdits, canEditNow, pendingEditId == nil,
-              let w = workout, let wid = w.id, w.entries.indices.contains(entryIdx) else { return }
+              let w = workout, let wid = w.id else { return }
+        let resolvedExId = exId ?? (w.entries.indices.contains(entryIdx) ? w.entries[entryIdx].id : "")
+        guard op == "addExercise" || !resolvedExId.isEmpty else { return }
         let id = UUID().uuidString
         let ev = SessionCore.editEvent(
-            id: id, wid: wid, op: op, exId: w.entries[entryIdx].id,
-            entryIdx: entryIdx, setIdx: setIdx, on: on,
+            id: id, wid: wid, op: op, exId: resolvedExId,
+            entryIdx: entryIdx, setIdx: setIdx, on: on, newExId: newExId,
             at: Date().timeIntervalSince1970 * 1000
         )
         pendingEditId = id
@@ -743,6 +745,11 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             self.suppressPhoneRest = false
             self.clearPendingEdit()
             self.health.start(workoutId: next.workout?.id, type: next.workout?.healthType, opened: opened)
+        } else if next.workout != nil,
+                  before.workout?.id == next.workout?.id,
+                  before.workout?.entries.map(\.id) != next.workout?.entries.map(\.id) {
+            // Entry list changed (add, replace, delete, reorder): drop entry-indexed set picks.
+            self.picked = [:]
         }
         if let pending = self.pendingEditId, snap.active?.lastEditId == pending {
             self.clearPendingEdit()
@@ -1730,9 +1737,9 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         if screen != "empty" { apply(json: screen == "idle" ? SessionStore.demoReadyJSON : SessionStore.demoJSON) }
         DispatchQueue.main.async {
             switch screen {
-            case "set", "weight", "rest", "offline", "edit-weight", "edit-reps", "nowplaying", "actions", "actions-offline", "actions-oldphone": self.picked[0] = 2
+            case "set", "weight", "rest", "offline", "edit-weight", "edit-reps", "nowplaying", "actions", "actions-offline", "actions-oldphone", "exercise-info": self.picked[0] = 2
             case "rest-warmup": self.picked[0] = 0
-            case "failure-tags": self.state.entryIndex = 4
+            case "failure-tags", "actions-clean", "picker-add", "picker-replace": self.state.entryIndex = 4
             case "rate": self.rateWorkout = "demo"
             case "rir": self.askRir = Date(); self.heldNumbers = (40, 10)
             case "hold": self.state.entryIndex = 1
@@ -1784,8 +1791,13 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     """
 
     static let demoJSON = """
-    {"v":1,"unit":"kg","restSec":90,"ready":null,"settings":{"edits":true},"active":{"id":"demo","name":"Push day","unit":"kg","cur":0,"restSec":90,"rest":null,"start":0,"entries":[
-    {"id":"0025","name":"Bench Press","mode":"reps","restSec":120,"last":"60 kg × 8, 60 kg × 8, 60 kg × 7","best":{"w":62.5,"r":8},"step":2.5,"sets":[
+    {"v":1,"unit":"kg","restSec":90,"ready":null,"settings":{"edits":true},"active":{"id":"demo","name":"Push day","unit":"kg","cur":0,"restSec":90,"rest":null,"start":0,"picks":[
+    {"id":"0047","name":"Incline Dumbbell Press","bodyPart":"chest"},
+    {"id":"0294","name":"Hammer Curl","bodyPart":"upper arms"},
+    {"id":"0861","name":"Cable Seated Row","bodyPart":"back"},
+    {"id":"0043","name":"Barbell Full Squat","bodyPart":"upper legs"},
+    {"id":"0426","name":"Dumbbell Shoulder Press","bodyPart":"shoulders"}],"entries":[
+    {"id":"0025","name":"Bench Press","mode":"reps","restSec":120,"last":"60 kg × 8, 60 kg × 8, 60 kg × 7","best":{"w":62.5,"r":8},"step":2.5,"bodyPart":"chest","muscles":["Chest","Triceps"],"note":"Pause briefly on the chest and keep shoulder blades tucked.","sets":[
     {"w":40,"r":10,"sec":null,"done":false,"warmup":true},{"w":60,"r":8,"sec":null,"done":true,"warmup":false,"at":1},{"w":62.5,"r":8,"sec":null,"done":false,"warmup":false},{"w":62.5,"r":8,"sec":null,"done":false,"warmup":false}]},
     {"id":"plank","name":"Plank","mode":"time","restSec":60,"last":null,"best":{"sec":60},"sets":[
     {"w":null,"r":null,"sec":45,"done":false,"warmup":false},{"w":null,"r":null,"sec":45,"done":false,"warmup":false}]},
@@ -1794,9 +1806,9 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     {"id":"split","name":"Bulgarian Split Squat","mode":"reps","restSec":null,"last":null,"perSide":true,"sets":[
     {"w":20,"r":16,"sec":null,"done":false,"warmup":false,"sides":{"L":{"w":20,"r":8,"done":true},"R":{"w":20,"r":8,"done":false}}},
     {"w":20,"r":16,"sec":null,"done":false,"warmup":false,"sides":{"L":{"w":20,"r":8,"done":false},"R":{"w":20,"r":8,"done":false}}}]},
-    {"id":"curl","name":"Biceps Curl","mode":"reps","restSec":null,"last":null,"group":"s1","sets":[
+    {"id":"curl","name":"Biceps Curl","mode":"reps","restSec":null,"last":null,"group":"s1","bodyPart":"upper arms","muscles":["Biceps"],"sets":[
     {"w":12,"r":10,"sec":null,"done":false,"warmup":false},{"w":12,"r":10,"sec":null,"done":false,"warmup":false}]},
-    {"id":"pushdown","name":"Triceps Pushdown","mode":"reps","restSec":null,"last":null,"group":"s1","sets":[
+    {"id":"pushdown","name":"Triceps Pushdown","mode":"reps","restSec":null,"last":null,"group":"s1","bodyPart":"upper arms","sets":[
     {"w":25,"r":12,"sec":null,"done":false,"warmup":false},{"w":25,"r":12,"sec":null,"done":false,"warmup":false}]}]}}
     """
 }
