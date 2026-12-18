@@ -81,6 +81,14 @@ _FATIGUE_MODEL_BOOL_KEYS = (
     "validated",
 )
 
+# Pinned to app/HexplateCore/Sources/HexplateCore/FatigueModel.swift
+# (`FatigueModel.maxRestSec` and `FatigueModel.estSecPerRep`).
+_FATIGUE_MAX_REST_SEC = 1800.0
+_FATIGUE_EST_SEC_PER_REP = 3.0
+_FATIGUE_REST_SPLIT_SEC = 150.0
+_FATIGUE_TARGET_PAIRED_SESSIONS = 30
+_STOP_SEVERITY: dict[str, int] = {"easy": 1, "slowed": 2, "limit": 3, "pain": 4}
+
 
 def _fatigue_model_payload(state: dict[str, Any]) -> dict[str, Any] | None:
     """Read-only numeric/boolean passthrough of synced iPhone `fatigueModel` parameters (no solver on server)."""
@@ -101,6 +109,351 @@ def _fatigue_model_payload(state: dict[str, Any]) -> dict[str, Any] | None:
     baselines = raw.get("baselines")
     out["baselineCount"] = len(baselines) if isinstance(baselines, dict) else 0
     return out
+
+
+def _done_side_parts(set_obj: dict[str, Any]) -> list[dict[str, Any]]:
+    sides = set_obj.get("sides")
+    if not isinstance(sides, dict):
+        return []
+    return [
+        sides[k]
+        for k in ("L", "R")
+        if isinstance(sides.get(k), dict) and sides[k].get("done") is True
+    ]
+
+
+def _resolve_stop_tag(set_obj: dict[str, Any]) -> str | None:
+    """Resolve observable Stage 1 stop tag once per working set (side-aware severity: pain > limit > slowed > easy)."""
+    if S.is_warmup(set_obj):
+        return None
+    if S.is_side(set_obj):
+        done_parts = _done_side_parts(set_obj)
+        if not done_parts:
+            return None
+        parent_tag = coach_web._stop_of(set_obj)
+        if parent_tag is not None:
+            return parent_tag
+        side_tags = [t for p in done_parts if (t := coach_web._stop_of(p)) is not None]
+        if side_tags:
+            return max(side_tags, key=lambda tok: _STOP_SEVERITY[tok])
+        if set_obj.get("failure") is True or any(p.get("failure") is True for p in done_parts):
+            return "limit"
+        return None
+    if set_obj.get("done") is not True:
+        return None
+    tag = coach_web._stop_of(set_obj)
+    if tag is not None:
+        return tag
+    if set_obj.get("failure") is True:
+        return "limit"
+    return None
+
+
+def _classify_work_set(set_obj: dict[str, Any]) -> str | None:
+    """Classify one completed non-warmup working set into a mutually exclusive telemetry bucket.
+    Counts per-side sets once. Returns None for warmups or incomplete sets."""
+    if S.is_warmup(set_obj):
+        return None
+    if S.is_side(set_obj):
+        done_parts = _done_side_parts(set_obj)
+        if not done_parts:
+            return None
+        tag = _resolve_stop_tag(set_obj)
+        if tag is not None:
+            return tag
+        has_legacy = (
+            S.num(set_obj.get("rir")) is not None
+            or S.num(set_obj.get("rpe")) is not None
+            or any(S.num(p.get("rir")) is not None or S.num(p.get("rpe")) is not None for p in done_parts)
+        )
+        return "legacyRir" if has_legacy else "untagged"
+    if set_obj.get("done") is not True:
+        return None
+    tag = _resolve_stop_tag(set_obj)
+    if tag is not None:
+        return tag
+    if S.num(set_obj.get("rir")) is not None or S.num(set_obj.get("rpe")) is not None:
+        return "legacyRir"
+    return "untagged"
+
+
+def _set_vel_loss(set_obj: dict[str, Any]) -> float | None:
+    """Read finite Watch velocity loss (`0 <= vel.loss <= 1`) once per working set.
+    For per-side sets, prefers parent `vel.loss`, falling back to mean of done `L`/`R` sides."""
+    def _extract(obj: dict[str, Any]) -> float | None:
+        vel = obj.get("vel")
+        if not isinstance(vel, dict):
+            return None
+        loss = S.num(vel.get("loss"))
+        if loss is not None and 0.0 <= loss <= 1.0:
+            return float(loss)
+        return None
+
+    direct = _extract(set_obj)
+    if direct is not None:
+        return direct
+    if S.is_side(set_obj):
+        vals = [v for p in _done_side_parts(set_obj) if (v := _extract(p)) is not None]
+        if vals:
+            return sum(vals) / len(vals)
+    return None
+
+
+def _set_timestamp_sec(set_obj: dict[str, Any], field: str) -> float | None:
+    """Convert stored millisecond timestamp (`at` or `startedAt`) to seconds."""
+    raw = S.num(set_obj.get(field))
+    if raw is not None and raw > 0:
+        return float(raw) / 1000.0
+    if S.is_side(set_obj):
+        vals = [
+            float(v) / 1000.0
+            for p in _done_side_parts(set_obj)
+            if (v := S.num(p.get(field))) is not None and v > 0
+        ]
+        if vals:
+            return min(vals) if field == "startedAt" else max(vals)
+    return None
+
+
+def _set_weight_and_reps(set_obj: dict[str, Any]) -> tuple[float | None, float | None]:
+    if S.is_side(set_obj):
+        parts = _done_side_parts(set_obj)
+        if not parts:
+            return None, None
+        ws = [S.num(p.get("w")) for p in parts]
+        rs = [S.num(p.get("r")) for p in parts]
+        w_out = float(ws[0]) if all(x is not None for x in ws) and all(abs(float(x) - float(ws[0])) <= 1e-6 for x in ws) else None
+        r_out = sum(float(x) for x in rs) / len(rs) if all(x is not None for x in rs) else None
+        return w_out, r_out
+    w = S.num(set_obj.get("w"))
+    r = S.num(set_obj.get("r"))
+    return (float(w) if w is not None else None), (float(r) if r is not None else None)
+
+
+def _quantile(sorted_vals: list[float], q: float) -> float:
+    if len(sorted_vals) == 1:
+        return sorted_vals[0]
+    pos = (len(sorted_vals) - 1) * q
+    lo = math.floor(pos)
+    hi = math.ceil(pos)
+    if lo == hi:
+        return sorted_vals[lo]
+    frac = pos - lo
+    return sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac
+
+
+def _fatigue_research_payload(state: dict[str, Any]) -> dict[str, Any]:
+    """Read-only fatigue research summary combining synced iPhone model fields and raw capture telemetry."""
+    ws = S.workouts(state)  # newest first
+    effort_counts = {
+        "easy": 0,
+        "slowed": 0,
+        "limit": 0,
+        "pain": 0,
+        "legacyRir": 0,
+        "untagged": 0,
+    }
+    vel_by_tag: dict[str, list[float]] = {"easy": [], "slowed": [], "limit": []}
+    total_work_sets = 0
+    raw_tagged_sessions = 0
+
+    raw_dh = state.get("dailyHealth")
+    dh_days = (
+        {k for k, v in raw_dh.items() if isinstance(k, str) and isinstance(v, dict) and not k.startswith("_")}
+        if isinstance(raw_dh, dict)
+        else set()
+    )
+    raw_meals = state.get("meals")
+    meal_days: set[str] = set()
+    if isinstance(raw_meals, dict):
+        for m in raw_meals.values():
+            if isinstance(m, dict) and m.get("deleted") is not True:
+                d_val = m.get("date")
+                if isinstance(d_val, str) and d_val:
+                    meal_days.add(d_val)
+
+    paired_health_sessions = 0
+    paired_nutrition_sessions = 0
+
+    total_pairs = 0
+    timed_started_pairs = 0
+    timed_estimated_pairs = 0
+    untimed_pairs = 0
+    rest_secs: list[float] = []
+    rest_buckets = {
+        "<90s": 0,
+        "90-150s": 0,
+        "150-240s": 0,
+        ">240s": 0,
+    }
+    short_rest_deltas: list[float] = []
+    long_rest_deltas: list[float] = []
+
+    recent_newest_first: list[dict[str, Any]] = []
+
+    for idx, w in enumerate(ws):
+        w_day = S.day(w) or ""
+        w_counts = {"easy": 0, "slowed": 0, "limit": 0, "pain": 0, "other": 0}
+        has_tagged_non_pain = False
+
+        for entry in S.entries(w):
+            entry_work_sets: list[tuple[dict[str, Any], str]] = []
+            for s in S.sets(entry):
+                bucket = _classify_work_set(s)
+                if bucket is None:
+                    continue
+                total_work_sets += 1
+                effort_counts[bucket] += 1
+                if bucket in ("easy", "slowed", "limit", "pain"):
+                    w_counts[bucket] += 1
+                else:
+                    w_counts["other"] += 1
+                if bucket in ("slowed", "limit"):
+                    has_tagged_non_pain = True
+                if bucket in vel_by_tag:
+                    loss = _set_vel_loss(s)
+                    if loss is not None:
+                        vel_by_tag[bucket].append(loss)
+                entry_work_sets.append((s, bucket))
+
+            for pair_i in range(1, len(entry_work_sets)):
+                prev_s, _prev_b = entry_work_sets[pair_i - 1]
+                cur_s, cur_b = entry_work_sets[pair_i]
+                total_pairs += 1
+
+                prev_at = _set_timestamp_sec(prev_s, "at")
+                cur_started = _set_timestamp_sec(cur_s, "startedAt")
+                cur_at = _set_timestamp_sec(cur_s, "at")
+                prev_w, prev_r = _set_weight_and_reps(prev_s)
+                cur_w, cur_r = _set_weight_and_reps(cur_s)
+
+                rest_sec: float | None = None
+                if prev_at is not None and cur_started is not None:
+                    gap = cur_started - prev_at
+                    if 0.0 <= gap <= _FATIGUE_MAX_REST_SEC:
+                        rest_sec = gap
+                        timed_started_pairs += 1
+                if rest_sec is None and prev_at is not None and cur_at is not None:
+                    gap = cur_at - prev_at
+                    if 0.0 < gap <= _FATIGUE_MAX_REST_SEC:
+                        est_reps = cur_r if (cur_r is not None and cur_r > 0) else 0.0
+                        rest_sec = max(0.0, gap - _FATIGUE_EST_SEC_PER_REP * est_reps)
+                        timed_estimated_pairs += 1
+
+                if rest_sec is None:
+                    untimed_pairs += 1
+                    continue
+
+                rest_secs.append(rest_sec)
+                if rest_sec < 90.0:
+                    rest_buckets["<90s"] += 1
+                elif rest_sec < 150.0:
+                    rest_buckets["90-150s"] += 1
+                elif rest_sec < 240.0:
+                    rest_buckets["150-240s"] += 1
+                else:
+                    rest_buckets[">240s"] += 1
+
+                if (
+                    cur_b != "pain"
+                    and prev_w is not None
+                    and cur_w is not None
+                    and prev_w > 0
+                    and abs(prev_w - cur_w) <= 1e-6
+                    and prev_r is not None
+                    and cur_r is not None
+                    and prev_r >= 1.0
+                    and cur_r >= 1.0
+                ):
+                    delta = cur_r - prev_r
+                    if rest_sec < _FATIGUE_REST_SPLIT_SEC:
+                        short_rest_deltas.append(delta)
+                    else:
+                        long_rest_deltas.append(delta)
+
+        if has_tagged_non_pain:
+            raw_tagged_sessions += 1
+            if w_day in dh_days:
+                paired_health_sessions += 1
+            if w_day in meal_days:
+                paired_nutrition_sessions += 1
+
+        if idx < 20:
+            recent_newest_first.append({
+                "d": w_day,
+                "name": str(w.get("name") or "Workout"),
+                "easy": w_counts["easy"],
+                "slowed": w_counts["slowed"],
+                "limit": w_counts["limit"],
+                "pain": w_counts["pain"],
+                "other": w_counts["other"],
+            })
+
+    velocity_summary = []
+    for tag in ("easy", "slowed", "limit"):
+        vals = sorted(vel_by_tag[tag])
+        if vals:
+            velocity_summary.append({
+                "tag": tag,
+                "n": len(vals),
+                "meanLossPct": round((sum(vals) / len(vals)) * 100.0, 1),
+                "medianLossPct": round(_quantile(vals, 0.5) * 100.0, 1),
+            })
+        else:
+            velocity_summary.append({
+                "tag": tag,
+                "n": 0,
+                "meanLossPct": None,
+                "medianLossPct": None,
+            })
+
+    rest_secs_sorted = sorted(rest_secs)
+    timed_total = timed_started_pairs + timed_estimated_pairs
+    timed_pct = round((timed_total / total_pairs) * 100.0, 1) if total_pairs > 0 else 0.0
+    median_sec = round(_quantile(rest_secs_sorted, 0.5), 1) if rest_secs_sorted else None
+    iqr_sec = (
+        round(_quantile(rest_secs_sorted, 0.75) - _quantile(rest_secs_sorted, 0.25), 1)
+        if rest_secs_sorted
+        else None
+    )
+
+    return {
+        "model": _fatigue_model_payload(state),
+        "rawCapture": {
+            "totalWorkouts": len(ws),
+            "totalWorkSets": total_work_sets,
+            "rawTaggedSessions": raw_tagged_sessions,
+            "effortCounts": effort_counts,
+            "recentSessions": list(reversed(recent_newest_first)),
+            "velocityByTag": velocity_summary,
+            "rest": {
+                "totalPairs": total_pairs,
+                "timedStartedPairs": timed_started_pairs,
+                "timedEstimatedPairs": timed_estimated_pairs,
+                "untimedPairs": untimed_pairs,
+                "timedPct": timed_pct,
+                "medianSec": median_sec,
+                "iqrSec": iqr_sec,
+                "buckets": [{"key": k, "count": v} for k, v in rest_buckets.items()],
+                "repDropByRest": {
+                    "shortRest": {
+                        "n": len(short_rest_deltas),
+                        "meanDeltaReps": round(sum(short_rest_deltas) / len(short_rest_deltas), 2) if short_rest_deltas else None,
+                    },
+                    "longRest": {
+                        "n": len(long_rest_deltas),
+                        "meanDeltaReps": round(sum(long_rest_deltas) / len(long_rest_deltas), 2) if long_rest_deltas else None,
+                    },
+                },
+            },
+            "formulaCReadiness": {
+                "dailyHealthDaysCount": len(dh_days),
+                "pairedHealthSessions": paired_health_sessions,
+                "pairedNutritionSessions": paired_nutrition_sessions,
+                "targetPairedSessions": _FATIGUE_TARGET_PAIRED_SESSIONS,
+            },
+        },
+    }
 
 
 def _local_name() -> str:
@@ -807,6 +1160,11 @@ def install(app, store) -> None:
             "reps": _reps_payload(store, state),
             "motion": _motion_list_payload(store, state, ws),
         }
+
+    @app.get("/analytics/api/fatigue-research")
+    async def api_fatigue_research():
+        state = doc()
+        return JSONResponse(_fatigue_research_payload(state), headers=_NO_STORE)
 
     @app.get("/analytics/api/workouts/{wid}")
     async def api_workout_detail(wid: str):

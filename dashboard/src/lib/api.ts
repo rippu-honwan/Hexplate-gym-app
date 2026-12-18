@@ -11,6 +11,7 @@ import type {
   CoachUndoStatus,
   ConnectPayload,
   ExerciseDetail,
+  FatigueResearchData,
   HexplateDataset,
   LoggedMeal,
   MotionDetail,
@@ -86,6 +87,9 @@ export const api = {
 
   dataset: (today = clientToday()) =>
     requestJson<HexplateDataset>(`/analytics/api/dataset?today=${encodeURIComponent(today)}`),
+
+  fatigueResearch: () =>
+    requestJson<FatigueResearchData>('/analytics/api/fatigue-research'),
 
   meals: (params?: { from?: string; to?: string; starred?: boolean }) => {
     const qs = new URLSearchParams()

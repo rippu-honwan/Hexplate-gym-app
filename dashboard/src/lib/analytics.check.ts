@@ -2,6 +2,13 @@
 import assert from 'node:assert/strict'
 import { buildMockDataset } from '../data/mock.ts'
 import { muscleTargets, select, series, sum, trailing } from './analytics.ts'
+import {
+  buildFastRecoveryCurve,
+  buildSlowRecoveryCurve,
+  effectiveHalfLifeHours,
+  FATIGUE_PRIORS,
+  slowRetentionAt,
+} from './fatigue-model.ts'
 
 const data = buildMockDataset()
 const all7 = select(data, '7d', 'all')
@@ -34,3 +41,38 @@ const tr = trailing(all6m.sessions.concat(all6m.prevSessions), (s) => s.vol, all
 assert.equal(tr.length, all6m.win.days)
 assert.deepEqual(trailing(all7.sessions, (s) => s.vol, all7.win, 'sum', 1), series(all7.sessions, (s) => s.vol, all7.win, 'daily', 'sum').map((p) => p.value))
 console.log('trailing sparkline check passed')
+
+// Fatigue model parity checks against Swift FatigueModel.swift (C1).
+assert.ok(
+  Math.abs(effectiveHalfLifeHours(60, 20) - 36 * Math.sqrt(60 / 36)) < 1e-3,
+  'effectiveHalfLifeHours(60, 20) matches 36 * sqrt(60/36)',
+)
+for (const n of [0, 5, 20, 100]) {
+  assert.equal(effectiveHalfLifeHours(36, n), 36, `hFit=36 stays 36 for n=${n}`)
+}
+assert.equal(effectiveHalfLifeHours(400, 1e6), 120, 'upper half-life clamp at 120 h')
+assert.equal(effectiveHalfLifeHours(5, 1e6), 12, 'lower half-life clamp at 12 h')
+assert.equal(effectiveHalfLifeHours(90, 0), 36, 'zero clean sessions returns 36 h prior')
+
+const fastCurve = buildFastRecoveryCurve(FATIGUE_PRIORS.beta, FATIGUE_PRIORS.tauF)
+assert.ok(
+  Math.abs(fastCurve[0].retentionPct - 100 * Math.exp(-FATIGUE_PRIORS.beta)) < 1e-9,
+  'fast curve at t=0 matches 100 * exp(-beta)',
+)
+const fastAtTau = fastCurve.find((p) => p.min === FATIGUE_PRIORS.tauF / 60)!
+assert.ok(
+  Math.abs(fastAtTau.retentionPct - 100 * Math.exp(-FATIGUE_PRIORS.beta / Math.E)) < 1e-9,
+  'fast curve at t=tauF matches 100 * exp(-beta / e)',
+)
+
+const slowCurve = buildSlowRecoveryCurve(FATIGUE_PRIORS.k, FATIGUE_PRIORS.hRef)
+const slowAtH = slowCurve.find((p) => p.hour === FATIGUE_PRIORS.hRef)!
+assert.ok(
+  Math.abs(slowAtH.retentionPct - 100 * Math.exp(-FATIGUE_PRIORS.k / 2)) < 1e-9,
+  'slow curve at t=effectiveH matches 100 * exp(-k / 2)',
+)
+assert.ok(
+  Math.abs(slowRetentionAt(0.02, 46.5, 46.5) - 100 * Math.exp(-0.02 / 2)) < 1e-9,
+  'slowRetentionAt(k, h, h) matches 100 * exp(-k / 2) for arbitrary h',
+)
+console.log('fatigue model parity check passed')

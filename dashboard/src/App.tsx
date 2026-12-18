@@ -12,6 +12,7 @@ import type { AiConfigMasked, BootstrapData, HexplateDataset } from '@/types/hex
 import { AnalyticsViews } from '@/views/analytics-views'
 import { CoachView } from '@/views/coach-view'
 import { McpView, SyncDataView, WebhooksView } from '@/views/connect-views'
+import { FatigueResearchView } from '@/views/fatigue-research-view'
 import { SettingsAiView, SettingsBackupView, SettingsGeneralView } from '@/views/settings-views'
 import { BodyView, ExerciseDetailView, ExercisesView, PlanView, ReportView, StatsView, WorkoutDetailView } from '@/views/training-views'
 import { MotionDetailView, MotionListView, RepCounterView } from '@/views/watch-views'
@@ -209,6 +210,8 @@ export default function App() {
             onPlanMutated={refreshServer}
           />
         )
+      case 'fatigue-analysis':
+        return <FatigueResearchView readOnlySample={useSample} />
       case 'plan':
         return <PlanView data={data} />
       case 'exercises':

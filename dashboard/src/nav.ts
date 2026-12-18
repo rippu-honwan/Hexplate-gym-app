@@ -7,6 +7,7 @@ import {
   Cpu,
   Dumbbell,
   FileText,
+  FlaskConical,
   Gauge,
   HardDrive,
   HeartPulse,
@@ -28,6 +29,7 @@ import type { LucideIcon } from 'lucide-react'
 export type ViewKey =
   | 'overview'
   | 'ai-coach'
+  | 'fatigue-analysis'
   | 'sessions'
   | 'volume'
   | 'plan'
@@ -78,6 +80,12 @@ export const TOP_NAV_ITEMS: NavItemSpec[] = [
     label: 'AI Coach',
     lede: 'Ask your personal coach to review your data and adjust upcoming workouts',
     icon: Sparkles,
+  },
+  {
+    key: 'fatigue-analysis',
+    label: 'Fatigue Analysis',
+    lede: 'Personal mechanical fatigue model parameters, observable effort signals and research progress',
+    icon: FlaskConical,
   },
 ]
 

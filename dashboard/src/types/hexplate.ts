@@ -224,6 +224,72 @@ export interface FatigueModelSummary {
   baselineCount?: number
   updatedAt?: number
 }
+
+export interface FatigueResearchSessionRow {
+  d: string
+  name: string
+  easy: number
+  slowed: number
+  limit: number
+  pain: number
+  other: number
+}
+
+export interface FatigueVelocityRow {
+  tag: 'easy' | 'slowed' | 'limit'
+  n: number
+  meanLossPct: number | null
+  medianLossPct: number | null
+}
+
+export interface FatigueRepDropBucket {
+  n: number
+  meanDeltaReps: number | null
+}
+
+export interface FatigueRestTelemetry {
+  totalPairs: number
+  timedStartedPairs: number
+  timedEstimatedPairs: number
+  untimedPairs: number
+  timedPct: number
+  medianSec: number | null
+  iqrSec: number | null
+  buckets: { key: string; count: number }[]
+  repDropByRest: {
+    shortRest: FatigueRepDropBucket
+    longRest: FatigueRepDropBucket
+  }
+}
+
+export interface FatigueFormulaCReadiness {
+  dailyHealthDaysCount: number
+  pairedHealthSessions: number
+  pairedNutritionSessions: number
+  targetPairedSessions: number
+}
+
+export interface FatigueResearchData {
+  model: FatigueModelSummary | null
+  rawCapture: {
+    totalWorkouts: number
+    totalWorkSets: number
+    rawTaggedSessions: number
+    effortCounts: {
+      easy: number
+      slowed: number
+      limit: number
+      pain: number
+      legacyRir: number
+      untagged: number
+    }
+    recentSessions: FatigueResearchSessionRow[]
+    velocityByTag: FatigueVelocityRow[]
+    rest: FatigueRestTelemetry
+    formulaCReadiness: FatigueFormulaCReadiness
+  }
+}
+
 export interface HexplateDataset {
   source: 'mock' | 'local'
   hasData?: boolean
