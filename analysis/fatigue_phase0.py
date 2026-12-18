@@ -985,6 +985,7 @@ def solve_linear_full_lsq(
     h: float,
     *,
     use_u_day: bool,
+    obs_weight: Optional[np.ndarray] = None,
     lambda_base: float = LAMBDA_BASE,
     lambda_slope: float = LAMBDA_SLOPE,
     lambda_day: float = LAMBDA_DAY,
@@ -993,9 +994,17 @@ def solve_linear_full_lsq(
     """Reference full-matrix scipy.optimize.lsq_linear solve (used in self-test equivalence check)."""
     A_Z, _, n_z = _build_nuisance_blocks(design, use_u_day, lambda_base, lambda_slope, lambda_day)
     xf, xs = kernel_features(design, tau_f, h)
+    n_obs = design.n_obs
     n_rows_z = A_Z.shape[0]
     X_top = np.column_stack([-xf, -xs])
-    X_pad = np.zeros((n_rows_z - design.n_obs, 2), dtype=float)
+    y_eff = np.asarray(y, dtype=float).copy()
+    if obs_weight is not None:
+        sw = np.sqrt(np.asarray(obs_weight, dtype=float))
+        A_Z = A_Z.copy()
+        A_Z[:n_obs, :] *= sw[:, None]
+        X_top = X_top * sw[:, None]
+        y_eff *= sw
+    X_pad = np.zeros((n_rows_z - n_obs, 2), dtype=float)
     A_X = np.vstack([X_top, X_pad])
 
     if lambda_fk > 0.0:
@@ -1004,15 +1013,17 @@ def solve_linear_full_lsq(
             np.hstack([A_Z, A_X]),
             np.hstack([np.zeros((2, n_z), dtype=float), np.eye(2, dtype=float) * s_fk]),
         ])
-        b = np.concatenate([y, np.zeros(n_rows_z - design.n_obs + 2, dtype=float)])
+        b = np.concatenate([y_eff, np.zeros(n_rows_z - n_obs + 2, dtype=float)])
     else:
         A = np.hstack([A_Z, A_X])
-        b = np.concatenate([y, np.zeros(n_rows_z - design.n_obs, dtype=float)])
+        b = np.concatenate([y_eff, np.zeros(n_rows_z - n_obs, dtype=float)])
 
     lb = np.full(n_z + 2, -np.inf)
     ub = np.full(n_z + 2, np.inf)
     lb[n_z:] = 0.0  # beta >= 0, k >= 0
-    res = lsq_linear(A, b, bounds=(lb, ub), lsmr_tol="auto")
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=".*encountered in matmul", category=RuntimeWarning)
+        res = lsq_linear(A, b, bounds=(lb, ub), lsmr_tol="auto")
     return res.x, float(2.0 * res.cost)
 
 
@@ -1021,6 +1032,8 @@ def fit_two_compartment(
     y: np.ndarray,
     *,
     use_u_day: bool,
+    obs_weight: Optional[np.ndarray] = None,
+    fixed_tau_f: Optional[float] = None,
     lambda_base: float = LAMBDA_BASE,
     lambda_slope: float = LAMBDA_SLOPE,
     lambda_day: float = LAMBDA_DAY,
@@ -1036,8 +1049,12 @@ def fit_two_compartment(
     A_Z, _, n_z = _build_nuisance_blocks(design, use_u_day, lambda_base, lambda_slope, lambda_day)
     n_obs = design.n_obs
     n_rows_z = A_Z.shape[0]
+    sw = np.sqrt(np.asarray(obs_weight, dtype=float)) if obs_weight is not None else None
+    if sw is not None:
+        A_Z = A_Z.copy()
+        A_Z[:n_obs, :] *= sw[:, None]
     b_z = np.zeros(n_rows_z, dtype=float)
-    b_z[:n_obs] = y
+    b_z[:n_obs] = y * sw if sw is not None else y
 
     # Thin QR of constant nuisance block A_Z = Q R (exact Schur complement)
     # Note: suppress spurious Apple Accelerate BLAS FPU flags in numpy 2.2 matmul, then explicitly verify finiteness.
@@ -1052,6 +1069,8 @@ def fit_two_compartment(
         def eval_pair(tau_f: float, h: float) -> Tuple[float, np.ndarray]:
             xf, xs = kernel_features(design, tau_f, h)
             X_top = np.column_stack([-xf, -xs])  # (n_obs, 2)
+            if sw is not None:
+                X_top = X_top * sw[:, None]
             qt_x = Q_top.T @ X_top               # (n_z, 2)
             X_perp = -Q @ qt_x
             X_perp[:n_obs, :] += X_top
@@ -1064,12 +1083,13 @@ def fit_two_compartment(
             res = lsq_linear(A2, b2, bounds=(0.0, np.inf), lsmr_tol="auto")
             return float(2.0 * res.cost), res.x
 
+        tau_candidates = [float(fixed_tau_f)] if fixed_tau_f is not None else [float(v) for v in TAU_GRID]
         best_obj = float("inf")
-        best_tau = float(TAU_GRID[0])
+        best_tau = tau_candidates[0]
         best_h = float(H_GRID[0])
         best_theta = np.zeros(2, dtype=float)
 
-        for tau_val in TAU_GRID:
+        for tau_val in tau_candidates:
             for h_val in H_GRID:
                 obj, theta = eval_pair(float(tau_val), float(h_val))
                 if obj < best_obj:
@@ -1087,17 +1107,18 @@ def fit_two_compartment(
             cur_lh = math.log(best_h)
 
             for _ in range(2):
-                # Refine log(tau_f)
-                res_t = minimize_scalar(
-                    lambda lt: eval_pair(math.exp(lt), math.exp(cur_lh))[0],
-                    bounds=(max(log_tau_lo, cur_lt - step_tau), min(log_tau_hi, cur_lt + step_tau)),
-                    method="bounded",
-                    options={"xatol": refine_xatol},
-                )
-                if res_t.fun < best_obj:
-                    cur_lt = float(res_t.x)
-                    best_tau = math.exp(cur_lt)
-                    best_obj, best_theta = eval_pair(best_tau, best_h)
+                if fixed_tau_f is None:
+                    # Refine log(tau_f)
+                    res_t = minimize_scalar(
+                        lambda lt: eval_pair(math.exp(lt), math.exp(cur_lh))[0],
+                        bounds=(max(log_tau_lo, cur_lt - step_tau), min(log_tau_hi, cur_lt + step_tau)),
+                        method="bounded",
+                        options={"xatol": refine_xatol},
+                    )
+                    if res_t.fun < best_obj:
+                        cur_lt = float(res_t.x)
+                        best_tau = math.exp(cur_lt)
+                        best_obj, best_theta = eval_pair(best_tau, best_h)
 
                 # Refine log(h)
                 res_h = minimize_scalar(
@@ -1114,6 +1135,8 @@ def fit_two_compartment(
         # Back-substitute optimal nuisance vector alpha* = R^{-1} Q^T (b_z - A_X theta*)
         xf, xs = kernel_features(design, best_tau, best_h)
         X_top = np.column_stack([-xf, -xs])
+        if sw is not None:
+            X_top = X_top * sw[:, None]
         rhs = qt_b - Q_top.T @ (X_top @ best_theta)
         alpha, *_ = np.linalg.lstsq(R, rhs, rcond=None)
 
@@ -1932,6 +1955,163 @@ def run_self_test() -> int:
     return 0
 
 
+def emit_golden_fixture(out_path: Path) -> int:
+    """Generate deterministic Python reference golden vectors for Stage 2 Swift solver parity."""
+
+    def _build_case(
+        name: str,
+        n_sessions: int,
+        seed: int,
+        tau_true: float,
+        h_true: float,
+        beta_true: float,
+        k_true: float,
+        *,
+        fixed_tau_f: Optional[float],
+        noise_sd: float,
+        slow_push: float = 0.0,
+        weighted: bool = False,
+    ) -> dict:
+        sets, baselines = _make_synthetic_sets(n_sessions=n_sessions, seed=seed)
+        design = precompute_design(sets, [True] * len(sets))
+        rng = np.random.default_rng(seed + 101)
+        u_true = rng.normal(0.0, 0.02, size=design.n_sessions)
+        xf, xs = kernel_features(design, tau_true, h_true)
+        g_true = 0.0012
+        y = np.asarray([
+            baselines[sets[i].ex_id]
+            + g_true * sets[i].day_offset
+            - beta_true * xf[row_i]
+            - k_true * xs[row_i]
+            + slow_push * xs[row_i]
+            + u_true[design.obs_session_idx[row_i]]
+            + float(rng.normal(0.0, noise_sd))
+            for row_i, i in enumerate(design.obs_indices)
+        ], dtype=float)
+        obs_weight = (
+            np.asarray([1.0 if (idx % 3 == 0) else 0.5 for idx in range(design.n_obs)], dtype=float)
+            if weighted
+            else np.ones(design.n_obs, dtype=float)
+        )
+
+        grid_points = [(90.0, 24.0), (150.0, 36.0), (300.0, 72.0)]
+        fixed_checks = []
+        n_ex = design.n_ex
+        for tf_g, h_g in grid_points:
+            sol_x, obj_g = solve_linear_full_lsq(
+                design,
+                y,
+                tf_g,
+                h_g,
+                use_u_day=True,
+                obs_weight=obs_weight,
+            )
+            fixed_checks.append({
+                "tau_f": tf_g,
+                "h": h_g,
+                "beta": float(sol_x[-2]),
+                "k": float(sol_x[-1]),
+                "a_ex": [float(v) for v in sol_x[:n_ex]],
+                "slope_g": float(sol_x[n_ex]),
+                "u_day": [float(v) for v in sol_x[n_ex + 1:-2]],
+                "objective": float(obj_g),
+            })
+
+        opt = fit_two_compartment(
+            design,
+            y,
+            use_u_day=True,
+            obs_weight=obs_weight,
+            fixed_tau_f=fixed_tau_f,
+            refine=True,
+            refine_xatol=1e-7,
+        )
+        return {
+            "name": name,
+            "n_obs": int(design.n_obs),
+            "n_ex": int(design.n_ex),
+            "n_sessions": int(design.n_sessions),
+            "fixed_tau_f": fixed_tau_f,
+            "use_u_day": True,
+            "lambda_base": LAMBDA_BASE,
+            "lambda_slope": LAMBDA_SLOPE,
+            "lambda_day": LAMBDA_DAY,
+            "lambda_fk": LAMBDA_FK,
+            "obs_ex_idx": [int(v) for v in design.obs_ex_idx],
+            "obs_day": [float(v) for v in design.obs_day],
+            "obs_session_idx": [int(v) for v in design.obs_session_idx],
+            "obs_weight": [float(v) for v in obs_weight],
+            "y": [float(v) for v in y],
+            "fast_row": [int(v) for v in design.fast_row],
+            "fast_dt_sec": [float(v) for v in design.fast_dt_sec],
+            "fast_ov_dose": [float(v) for v in design.fast_ov_dose],
+            "slow_row": [int(v) for v in design.slow_row],
+            "slow_dt_hr": [float(v) for v in design.slow_dt_hr],
+            "slow_ov_dose": [float(v) for v in design.slow_ov_dose],
+            "fixed_grid_checks": fixed_checks,
+            "optimum": {
+                "tau_f": float(opt.tau_f),
+                "h": float(opt.h),
+                "beta": float(opt.beta),
+                "k": float(opt.k),
+                "a_ex": [float(v) for v in opt.a_ex],
+                "slope_g": float(opt.slope_g),
+                "u_day": [float(v) for v in opt.u_day],
+                "objective": float(opt.objective),
+            },
+        }
+
+    cases = [
+        _build_case(
+            "interior",
+            n_sessions=25,
+            seed=41,
+            tau_true=165.0,
+            h_true=42.0,
+            beta_true=0.032,
+            k_true=0.018,
+            fixed_tau_f=None,
+            noise_sd=0.008,
+            weighted=True,
+        ),
+        _build_case(
+            "boundary_k0",
+            n_sessions=25,
+            seed=53,
+            tau_true=140.0,
+            h_true=36.0,
+            beta_true=0.055,
+            k_true=0.0,
+            fixed_tau_f=None,
+            noise_sd=0.004,
+            slow_push=0.018,  # Ensures unconstrained k < 0 while beta stays strictly positive.
+            weighted=False,
+        ),
+        _build_case(
+            "fixed_tau",
+            n_sessions=25,
+            seed=67,
+            tau_true=150.0,
+            h_true=48.0,
+            beta_true=0.028,
+            k_true=0.016,
+            fixed_tau_f=150.0,
+            noise_sd=0.008,
+            weighted=True,
+        ),
+    ]
+    assert cases[1]["optimum"]["k"] <= 1e-12 and cases[1]["optimum"]["beta"] > 0.01, (
+        f"boundary_k0 must hit k == 0 with beta > 0.01, got k={cases[1]['optimum']['k']} beta={cases[1]['optimum']['beta']}"
+    )
+    assert cases[2]["optimum"]["tau_f"] == 150.0, "fixed_tau must keep tau_f == 150.0"
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"version": 1, "cases": cases}
+    out_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"GOLDEN_OK ({len(cases)} cases) -> {out_path}")
+    return 0
+
+
 # ---------------------------------------------------------------------------
 # Main Entrypoint
 # ---------------------------------------------------------------------------
@@ -1939,6 +2119,7 @@ def run_self_test() -> int:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Hexplate Personal Fatigue Model — Stage 0 audit")
     parser.add_argument("--self-test", action="store_true", help="Run deterministic synthetic self-tests and exit")
+    parser.add_argument("--emit-golden", type=Path, help="Emit deterministic Python solver golden fixture JSON and exit")
     parser.add_argument("--db", type=Path, help="Path to SQLite backup (opened read-only & immutable)")
     parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG_PATH, help="Path to bundled exercises.json")
     parser.add_argument("--out", type=Path, help="Optional Markdown report output path")
@@ -1948,8 +2129,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.self_test:
         return run_self_test()
 
+    if args.emit_golden:
+        return emit_golden_fixture(args.emit_golden)
+
     if not args.db:
-        parser.error("Provide --db <sqlite_path> or --self-test")
+        parser.error("Provide --db <sqlite_path>, --self-test, or --emit-golden <path>")
 
     ext = extract_from_sqlite(args.db, args.catalog)
     rir_audit = audit_legacy_rir(ext.sets)
