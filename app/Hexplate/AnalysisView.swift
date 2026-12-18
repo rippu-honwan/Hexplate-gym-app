@@ -171,7 +171,18 @@ struct AnalysisView: View {
                 } header: {
                     Text("Muscle fatigue").editorialHeader()
                 } footer: {
-                    Text("Tap any muscle to inspect fatigue, last session sets, and estimated hours until recovered.")
+                    Text("Tap any muscle to inspect fatigue, capacity impact, and estimated hours until recovered.")
+                }
+                .bentoRowSurface()
+
+                // MARK: Personal Fatigue Model Status (Stage 2)
+
+                Section {
+                    fatigueModelCard(FatigueModel.resolveParams(model.root), fatigued: fatigued)
+                } header: {
+                    Text("Fatigue model").editorialHeader()
+                } footer: {
+                    Text("Starts from population priors and personalises as clean effort-tagged sessions accumulate. Load suggestions stay on defaults until walk-forward validation passes.")
                 }
                 .bentoRowSurface()
 
@@ -757,8 +768,72 @@ struct AnalysisView: View {
     }
 
     @ViewBuilder
+    private func fatigueModelCard(
+        _ params: FatigueModel.StoredParams,
+        fatigued: [(key: String, value: Recovery.MuscleDetail)]
+    ) -> some View {
+        let statusLabel: LocalizedStringKey = if params.validated {
+            "Validated"
+        } else if params.cleanSessions == 0 {
+            "Prior"
+        } else if params.hCalibrating {
+            "Calibrating"
+        } else {
+            "Personalised"
+        }
+        let statusColor: Color = params.validated ? Theme.accent : Theme.Ink.secondary
+        let halfLifeText: String = if params.hCalibrating {
+            String(localized: "Calibrating")
+        } else if params.noMeasurableMultiDay {
+            String(localized: "No measurable multi-day fatigue")
+        } else {
+            String(localized: "~\(Int(params.hFit.rounded())) h")
+        }
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Model status")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.Ink.primary)
+                Spacer()
+                StatusPill(text: statusLabel, color: statusColor)
+            }
+
+            HStack {
+                Text("Clean sessions")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.Ink.secondary)
+                Spacer()
+                Text(verbatim: params.hCalibrating ? "\(params.cleanSessions) / \(FatigueModel.minCleanSessionsForH)" : "\(params.cleanSessions)")
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(Theme.Ink.primary)
+            }
+
+            HStack {
+                Text("Multi-day half-life")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.Ink.secondary)
+                Spacer()
+                Text(halfLifeText)
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(Theme.Ink.primary)
+            }
+
+            if let top = fatigued.first, Int(top.value.capacityLossPct.rounded()) >= 1 {
+                let lossPct = Int(top.value.capacityLossPct.rounded())
+                let muscleName = Bundle.main.localizedString(forKey: model.catalog.muscleName(top.key), value: model.catalog.muscleName(top.key), table: nil)
+                Text(String(localized: "\(muscleName): −\(lossPct)% capacity"))
+                    .font(.caption)
+                    .foregroundStyle(Theme.Ink.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
     private func muscleQuickRow(slug: String, detail: Recovery.MuscleDetail) -> some View {
         let pct = Int((detail.fatigue * 100).rounded())
+        let lossPct = Int(detail.capacityLossPct.rounded())
         let recovering = detail.fatigue >= 0.5
         let hoursText = detail.hoursToRecovered <= 0.05
             ? String(localized: "Recovered")
@@ -774,6 +849,11 @@ struct AnalysisView: View {
                         .font(.system(.footnote, design: .rounded).weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(recovering ? Theme.accent : Theme.Ink.primary)
+                    if lossPct >= 1 {
+                        Text(String(localized: "−\(lossPct)% cap."))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Theme.Ink.secondary)
+                    }
                     StatusPill(verbatim: hoursText, color: recovering ? Theme.accent : Theme.Ink.secondary)
                 }
             }
@@ -783,6 +863,11 @@ struct AnalysisView: View {
                     .font(.subheadline)
                     .foregroundStyle(Theme.Ink.primary)
                 Spacer(minLength: 6)
+                if lossPct >= 1 {
+                    Text(String(localized: "−\(lossPct)% cap."))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Theme.Ink.secondary)
+                }
                 Text("\(pct)%")
                     .font(.system(.subheadline, design: .rounded).weight(.semibold))
                     .monospacedDigit()
@@ -816,6 +901,21 @@ private struct MuscleFatigueDetailSheet: View {
         return String(localized: "~\(max(1, Int(detail.hoursToRecovered.rounded()))) h")
     }
 
+    private var capacityLossPercent: Int {
+        Int(max(0, detail.capacityLossPct).rounded())
+    }
+
+    private var halfLifeText: String {
+        let hl = max(1, Int(detail.modelHalfLifeHours.rounded()))
+        if detail.calibrating {
+            return String(localized: "Calibrating (~\(hl) h prior)")
+        }
+        if detail.noMeasurableMultiDay {
+            return String(localized: "No measurable multi-day fatigue")
+        }
+        return String(localized: "~\(hl) h")
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -833,15 +933,23 @@ private struct MuscleFatigueDetailSheet: View {
                         Text("\(fatiguePercent)%").monospacedDigit()
                     }
 
+                    LabeledContent("Capacity impact") {
+                        Text(verbatim: capacityLossPercent >= 1 ? "−\(capacityLossPercent)%" : "0%").monospacedDigit()
+                    }
+
                     LabeledContent("Last session sets") {
                         Text(Format.number(detail.lastSessionSets, decimals: 1)).monospacedDigit()
+                    }
+
+                    LabeledContent("Recovery half-life") {
+                        Text(halfLifeText).monospacedDigit()
                     }
 
                     LabeledContent("Estimated recovery") {
                         Text(hoursText).monospacedDigit()
                     }
                 } footer: {
-                    Text("Fatigue above 50% counts as recovering. Recovery time estimates hours until fatigue drops below 50%.")
+                    Text("Fatigue above 50% counts as recovering. Capacity impact estimates temporary strength loss from recent mechanical load.")
                 }
             }
             .navigationTitle(LocalizedStringKey(model.catalog.muscleName(slug)))

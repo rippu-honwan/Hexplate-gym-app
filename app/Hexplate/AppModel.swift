@@ -62,6 +62,8 @@ final class AppModel {
     var homeSheetOpen = false
     /// True while a top-level sheet owned by AnalysisView is presented; cleared ONLY in `onDismiss`.
     var analysisSheetOpen = false
+    /// In-flight off-main-actor fatigue model solver task (R3).
+    private var fatigueRefreshTask: Task<Void, Never>?
 
     private static let aiUndoStackKey = "aiCoachUndoStack"
     private static let aiAppliedTokensKey = "aiCoachAppliedTokens"
@@ -502,9 +504,34 @@ final class AppModel {
             doc.change { _ in }
             try store.save(doc)
             load(doc)
+            scheduleFatigueModelRefresh()
         } catch {
             errorMessage = String(localized: "The merged copy could not be saved. Nothing was changed. \(error.localizedDescription)")
             throw error
+        }
+    }
+
+    /// Recomputes `state["fatigueModel"]` off the main actor when the workout/bodyweight/customEx
+    /// fingerprint differs from the stored snapshot, with a stale-guard on write (R3).
+    func scheduleFatigueModelRefresh() {
+        let currentFp = FatigueModel.fingerprint(of: root)
+        let storedFp = root["fatigueModel"]?.object?["fingerprint"]?.stringValue
+        guard currentFp != storedFp else { return }
+
+        fatigueRefreshTask?.cancel()
+        let snapshot = root
+        let cat = catalog
+        let nowMs = now
+        fatigueRefreshTask = Task { @MainActor [weak self] in
+            let solved = await Task.detached(priority: .utility) {
+                FatigueModel.fitStoredParams(root: snapshot, catalog: cat, now: nowMs, checkCancellation: true)
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            guard FatigueModel.fingerprint(of: self.root) == solved.fingerprint else { return }
+            guard self.root["fatigueModel"]?.object?["fingerprint"]?.stringValue != solved.fingerprint else { return }
+            if let encoded = FatigueModel.encodeParams(solved) {
+                self.change { $0["fatigueModel"] = encoded }
+            }
         }
     }
 

@@ -60,6 +60,49 @@ _MCP_TOOLS = [
 ]
 
 
+_FATIGUE_MODEL_NUM_KEYS = (
+    "v",
+    "tauF",
+    "beta",
+    "k",
+    "hFit",
+    "deltaSlow",
+    "cleanSessions",
+    "nEval",
+    "nEvalSessions",
+    "maeM1",
+    "maeM0b",
+    "updatedAt",
+)
+_FATIGUE_MODEL_BOOL_KEYS = (
+    "hCalibrating",
+    "noMeasurableMultiDay",
+    "tauFFixed",
+    "validated",
+)
+
+
+def _fatigue_model_payload(state: dict[str, Any]) -> dict[str, Any] | None:
+    """Read-only numeric/boolean passthrough of synced iPhone `fatigueModel` parameters (no solver on server)."""
+    raw = state.get("fatigueModel")
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, Any] = {}
+    for k in _FATIGUE_MODEL_NUM_KEYS:
+        v = raw.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+            out[k] = v
+    for k in _FATIGUE_MODEL_BOOL_KEYS:
+        v = raw.get(k)
+        if isinstance(v, bool):
+            out[k] = v
+    if not out:
+        return None
+    baselines = raw.get("baselines")
+    out["baselineCount"] = len(baselines) if isinstance(baselines, dict) else 0
+    return out
+
+
 def _local_name() -> str:
     try:
         out = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True, timeout=2).stdout.strip()
@@ -751,6 +794,7 @@ def install(app, store) -> None:
             "hasBodyweight": bw_kg is not None,
             "loadRatio": _load_ratio_series(ws, today_iso),
             "recovery": recovery,
+            "fatigueModel": _fatigue_model_payload(state),
             "weeklyProgress": {
                 "workoutsLeft": P.workouts_left(state, today_iso),
                 "streak": P.streak(state, today_iso),

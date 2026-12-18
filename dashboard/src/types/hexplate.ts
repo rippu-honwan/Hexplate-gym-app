@@ -205,6 +205,25 @@ export interface MotionListData {
   unlinkedCount: number
 }
 
+export interface FatigueModelSummary {
+  v?: number
+  tauF?: number
+  beta?: number
+  k?: number
+  hFit?: number
+  deltaSlow?: number
+  cleanSessions?: number
+  hCalibrating?: boolean
+  noMeasurableMultiDay?: boolean
+  tauFFixed?: boolean
+  validated?: boolean
+  nEval?: number
+  nEvalSessions?: number
+  maeM1?: number
+  maeM0b?: number
+  baselineCount?: number
+  updatedAt?: number
+}
 export interface HexplateDataset {
   source: 'mock' | 'local'
   hasData?: boolean
@@ -219,6 +238,7 @@ export interface HexplateDataset {
   hasBodyweight?: boolean
   loadRatio: { d: string; ratio: number }[]
   recovery: LoadSummary
+  fatigueModel?: FatigueModelSummary | null
   weeklyProgress?: WeeklyProgress
   plan?: PlanData
   exercises?: TrainedExerciseSummary[]

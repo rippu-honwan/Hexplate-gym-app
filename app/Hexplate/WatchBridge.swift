@@ -401,6 +401,9 @@ extension AppModel {
         var effect = WatchLink.Effect.none
         let (day, at, id) = (today, now, RoutineOps.newId(now: now))
         change { effect = WatchLink.apply(ev, to: &$0, today: day, now: at, newId: id, catalog: catalog) }
+        if ev["type"] == .string("setStop"), let wid = ev["wid"]?.stringValue, wid != active?["id"]?.stringValue {
+            scheduleFatigueModelRefresh()
+        }
         switch effect {
         case .finish:
             timer?.stop()

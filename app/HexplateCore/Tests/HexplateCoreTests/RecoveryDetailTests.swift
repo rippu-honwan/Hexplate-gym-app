@@ -28,34 +28,41 @@ final class RecoveryDetailTests: XCTestCase {
         catalog.all.first { (catalog.muscleWeights(of: $0)[muscle] ?? 0) >= 0.9 }!.id
     }
 
-    func testLoadSummaryMatchesFatigueMapAndHoursToRecovered() {
+    func testLoadSummaryMatchesFatigueModelAndHoursToRecovered() {
         let benchId = exerciseId(for: "chest")
         let now = Day.noon("2026-11-26")
         let workouts = [
             makeWorkout(id: "w1", day: "2026-11-25", startMs: now - 12 * 3_600_000, exerciseId: benchId, sets: 10),
         ]
 
-        let baselineFatigue = Recovery.fatigue(workouts, now: now, unit: "kg", bodyweightKg: 75, catalog: catalog)
+        let mech = FatigueModel.muscleFatigue(workouts, now: now, unit: "kg", bodyweightKg: 75, params: .prior(), catalog: catalog)
         let summary = Recovery.loadSummary(workouts, now: now, unit: "kg", bodyweightKg: 75, catalog: catalog)
 
-        XCTAssertEqual(summary.fatigueMap.count, baselineFatigue.count)
-        for (slug, expected) in baselineFatigue {
+        XCTAssertEqual(summary.fatigueMap.count, mech.count)
+        for (slug, expected) in mech {
             let actual = summary.muscles[slug]?.fatigue ?? -1
-            XCTAssertEqual(actual, expected, accuracy: 1e-12, "Mismatch for \(slug)")
+            XCTAssertEqual(actual, expected.fatigue, accuracy: 1e-12, "Mismatch for \(slug)")
         }
 
         let chest = try? XCTUnwrap(summary.muscles["chest"])
         XCTAssertNotNil(chest)
         guard let chest else { return }
         XCTAssertGreaterThan(chest.fatigue, 0.5)
+        XCTAssertGreaterThan(chest.capacityLossPct, 5.0)
+        XCTAssertEqual(chest.modelHalfLifeHours, 30.0, accuracy: 1e-9)
+        XCTAssertTrue(chest.calibrating)
         XCTAssertEqual(chest.lastSessionSets, 10.0, accuracy: 0.01)
         XCTAssertGreaterThan(chest.hoursToRecovered, 0)
 
-        // Advance `now` by closed-form `hoursToRecovered`: fatigue must land right at 0.5.
+        // Advance `now` by bisection `hoursToRecovered`: fatigue must land right at 0.5.
         let futureNow = now + chest.hoursToRecovered * 3_600_000.0
         let futureSummary = Recovery.loadSummary(workouts, now: futureNow, unit: "kg", bodyweightKg: 75, catalog: catalog)
         XCTAssertEqual(futureSummary.muscles["chest"]?.fatigue ?? 0, 0.5, accuracy: 1e-5)
         XCTAssertEqual(futureSummary.muscles["chest"]?.hoursToRecovered ?? -1, 0.0, accuracy: 1e-4)
+
+        // Per-muscle prior continuity: biceps (24h), chest (30h), quads (48h)
+        XCTAssertEqual(summary.muscles["biceps"]?.modelHalfLifeHours ?? 0, 24.0, accuracy: 1e-9)
+        XCTAssertEqual(summary.muscles["quadriceps"]?.modelHalfLifeHours ?? 0, 48.0, accuracy: 1e-9)
 
         // Untrained muscle must have zero fatigue, zero lastSessionSets, and zero hoursToRecovered.
         let calves = summary.muscles["calves"]

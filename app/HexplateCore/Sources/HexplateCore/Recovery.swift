@@ -232,11 +232,27 @@ public enum Recovery {
         public let fatigue: Double
         public let lastSessionSets: Double
         public let hoursToRecovered: Double
+        public let capacityLossPct: Double
+        public let calibrating: Bool
+        public let noMeasurableMultiDay: Bool
+        public let modelHalfLifeHours: Double
 
-        public init(fatigue: Double, lastSessionSets: Double, hoursToRecovered: Double) {
+        public init(
+            fatigue: Double,
+            lastSessionSets: Double,
+            hoursToRecovered: Double,
+            capacityLossPct: Double = 0,
+            calibrating: Bool = true,
+            noMeasurableMultiDay: Bool = false,
+            modelHalfLifeHours: Double = FatigueModel.hRefPrior
+        ) {
             self.fatigue = fatigue
             self.lastSessionSets = lastSessionSets
             self.hoursToRecovered = hoursToRecovered
+            self.capacityLossPct = capacityLossPct
+            self.calibrating = calibrating
+            self.noMeasurableMultiDay = noMeasurableMultiDay
+            self.modelHalfLifeHours = modelHalfLifeHours
         }
     }
 
@@ -357,29 +373,50 @@ public enum Recovery {
         return computed.values.mapValues { 1 - exp(-$0) }
     }
 
-    /// Per-muscle fatigue details (fatigue, last-session effective sets, closed-form hours until
-    /// fatigue drops below 0.5) plus global 7-day acute vs 28-day weekly chronic load.
+    /// Per-muscle fatigue details powered by the Stage 2 two-compartment mechanical fatigue model
+    /// (`FatigueModel.muscleFatigue`, no ACWR gain multiplier, preserving per-muscle 24/30/48 h
+    /// prior half-lives scaled by personal evidence) plus informational 7d acute vs 28d chronic load.
     public static func loadSummary(
         _ workouts: [Object],
         now: Double,
         unit: String?,
         bodyweightKg: Double?,
+        params: FatigueModel.StoredParams = .prior(),
         catalog c: ExerciseCatalog
     ) -> LoadSummary {
         let computed = computeFatigueState(workouts, now: now, unit: unit, bodyweightKg: bodyweightKg, catalog: c)
-        let ln2 = log(2.0)
+        let mech = FatigueModel.muscleFatigue(
+            workouts,
+            now: now,
+            unit: unit,
+            bodyweightKg: bodyweightKg,
+            params: params,
+            catalog: c
+        )
         var muscles: [String: MuscleDetail] = [:]
-        muscles.reserveCapacity(computed.values.count)
+        muscles.reserveCapacity(c.meta.muscles.count)
         for slug in c.meta.muscles {
-            let value = computed.values[slug] ?? 0.0
-            let f = 1 - exp(-value)
-            let hlHours = halfLife(slug) / 3_600_000.0
-            let hours = value > ln2 ? hlHours * log2(value / ln2) : 0.0
-            muscles[slug] = MuscleDetail(
-                fatigue: f,
-                lastSessionSets: computed.lastSessionSets[slug] ?? 0.0,
-                hoursToRecovered: hours
-            )
+            if let m = mech[slug] {
+                muscles[slug] = MuscleDetail(
+                    fatigue: m.fatigue,
+                    lastSessionSets: m.lastSessionSets,
+                    hoursToRecovered: m.hoursToRecovered,
+                    capacityLossPct: m.capacityLossPct,
+                    calibrating: m.calibrating,
+                    noMeasurableMultiDay: m.noMeasurableMultiDay,
+                    modelHalfLifeHours: m.effectiveHalfLifeHours
+                )
+            } else {
+                muscles[slug] = MuscleDetail(
+                    fatigue: 0,
+                    lastSessionSets: 0,
+                    hoursToRecovered: 0,
+                    capacityLossPct: 0,
+                    calibrating: params.hCalibrating,
+                    noMeasurableMultiDay: params.noMeasurableMultiDay,
+                    modelHalfLifeHours: FatigueModel.effectiveHalfLifeHours(for: slug, params: params)
+                )
+            }
         }
         let ratio: Double? = computed.globalChronic >= noviceWeekly ? (computed.globalAcute / computed.globalChronic) : nil
         return LoadSummary(
@@ -388,10 +425,12 @@ public enum Recovery {
         )
     }
 
-    /// Convenience overload reading workouts, unit, and bodyweight directly from the profile document.
+    /// Convenience overload reading workouts, unit, bodyweight, and synced `fatigueModel` params
+    /// directly from the profile document.
     public static func loadSummary(_ root: Object, now: Double, catalog c: ExerciseCatalog) -> LoadSummary {
         let ws = (root["workouts"]?.arrayValue ?? []).compactMap(\.object)
-        return loadSummary(ws, now: now, unit: root["unit"]?.stringValue, bodyweightKg: Balance.bodyweightKg(root), catalog: c)
+        let params = FatigueModel.resolveParams(root)
+        return loadSummary(ws, now: now, unit: root["unit"]?.stringValue, bodyweightKg: Balance.bodyweightKg(root), params: params, catalog: c)
     }
 
     /// Expected effective sets per muscle for the routines scheduled on `iso` (respecting `dayPlan` pins).

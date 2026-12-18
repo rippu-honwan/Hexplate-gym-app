@@ -92,6 +92,7 @@ extension AppModel {
         var failure: Error?
         let (c, t) = (catalog, now)
         change { s in do { try WorkoutEdit.save(&s, now: t, catalog: c) } catch { failure = error } }
+        if failure == nil { scheduleFatigueModelRefresh() }
         return failure?.localizedDescription
     }
 
@@ -136,6 +137,7 @@ extension AppModel {
                 filed = Backfill.finish(&s, now: at, catalog: c)
                 if let filed { _ = Schedule.refillAfter(&s, workout: filed, today: day, now: at) }
             }
+            if filed != nil { scheduleFatigueModelRefresh() }
             return filed
         }
         let prs = Session.records(a, in: root, catalog: catalog)
@@ -158,6 +160,7 @@ extension AppModel {
         if HealthService.shared.isEnabled(root: root), let start = w["start"]?.numberValue, let end = w["end"]?.numberValue {
             Task { await HealthService.shared.saveWorkout(start: Date(timeIntervalSince1970: start / 1000), end: Date(timeIntervalSince1970: end / 1000)) }
         }
+        scheduleFatigueModelRefresh()
         return w
     }
 
@@ -841,7 +844,8 @@ struct EntrySection: View {
             if let line = lastLine(previous) { Label(line, systemImage: "clock.arrow.circlepath").font(.subheadline).foregroundStyle(Theme.Ink.secondary) }
             if let why = advice { Label(why.text, systemImage: why.symbol).font(.subheadline).foregroundStyle(Theme.Ink.secondary) }
             if !model.isPastSession,
-               let suggestion = AutoRegulation.evaluate(entry: entry, state: model.root, catalog: model.catalog),
+               let active = model.active,
+               let suggestion = AutoRegulation.evaluateWithFatigue(entry: entry, active: active, state: model.root, now: model.now, catalog: model.catalog),
                dismissedSuggestionAfterSet != suggestion.afterSetNumber {
                 autoRegBanner(suggestion)
             }
@@ -1037,12 +1041,21 @@ struct EntrySection: View {
     }
 
     private func autoRegReason(_ s: AutoRegulation.Suggestion) -> String {
-        switch s.reason {
+        let base: String = switch s.reason {
         case .repsBelowTarget: tr("Set {0} was below your target reps.", s.afterSetNumber)
         case .highEffort: tr("Set {0} was near failure.", s.afterSetNumber)
         case .repsAboveTarget: tr("Set {0} beat your target reps.", s.afterSetNumber)
         case .lowEffort: tr("Set {0} had plenty in reserve.", s.afterSetNumber)
         }
+        guard let pred = s.prediction else { return base }
+        let repsText = Format.number(pred.predictedReps, decimals: 1)
+        let rirText = Format.number(pred.estimatedRIR, decimals: 1)
+        if pred.isValidated, let today = pred.todayMaxKg, let normal = pred.normalMaxKg {
+            let todayText = Format.number(today, decimals: 0)
+            let normalText = Format.number(normal, decimals: 0)
+            return tr("Today max ~{0} kg vs {1} kg normal · Est. {2} reps.", todayText, normalText, repsText)
+        }
+        return tr("{0} (Est. ~{1} reps, RIR {2})", base, repsText, rirText)
     }
 
     /// After a set: on to the superset partner, or rest.

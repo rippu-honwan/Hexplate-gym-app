@@ -28,6 +28,7 @@ public enum AutoRegulation {
         public let nextSetIndex: Int
         public let afterSetNumber: Int
         public let reason: Reason
+        public let prediction: FatigueModel.NextSetPrediction?
 
         public init(
             direction: Direction,
@@ -37,7 +38,8 @@ public enum AutoRegulation {
             displayUnit: String,
             nextSetIndex: Int,
             afterSetNumber: Int,
-            reason: Reason
+            reason: Reason,
+            prediction: FatigueModel.NextSetPrediction? = nil
         ) {
             self.direction = direction
             self.suggestedStoredWeight = suggestedStoredWeight
@@ -47,7 +49,130 @@ public enum AutoRegulation {
             self.nextSetIndex = nextSetIndex
             self.afterSetNumber = afterSetNumber
             self.reason = reason
+            self.prediction = prediction
         }
+    }
+
+    /// Stage 2 fatigue-aware evaluator combining `AutoRegulation.evaluate` with `FatigueModel.predictNextSet`.
+    ///
+    /// Go/No-Go gate (Condition R1):
+    /// - Until `params.validated == true`, this NEVER shifts weight beyond the legacy `evaluate(...)`
+    ///   heuristic; any available `NextSetPrediction` is attached strictly as display-only metadata.
+    /// - Once `params.validated == true` and the exercise has a persisted baseline plus a clean-tagged
+    ///   completed set (`limit` / `slowed` / `failure`), suggests a conservatively capped `±2 step`
+    ///   load adjustment driven by live `u_day` + two-compartment `F_mech`.
+    public static func evaluateWithFatigue(
+        entry: Object,
+        active: Object,
+        state: Object,
+        now: Double,
+        catalog: ExerciseCatalog
+    ) -> Suggestion? {
+        guard state["autoRegSuggest"] != .bool(false) else { return nil }
+        let params = FatigueModel.resolveParams(state)
+        let pred = FatigueModel.predictNextSet(
+            entry: entry,
+            active: active,
+            state: state,
+            params: params,
+            now: now,
+            catalog: catalog
+        )
+
+        let legacy = evaluate(entry: entry, state: state, catalog: catalog)
+        guard params.validated, let pred, let recDisplay = pred.recommendedDisplayWeight else {
+            guard let legacy else { return nil }
+            return Suggestion(
+                direction: legacy.direction,
+                suggestedStoredWeight: legacy.suggestedStoredWeight,
+                suggestedDisplayWeight: legacy.suggestedDisplayWeight,
+                deltaDisplay: legacy.deltaDisplay,
+                displayUnit: legacy.displayUnit,
+                nextSetIndex: legacy.nextSetIndex,
+                afterSetNumber: legacy.afterSetNumber,
+                reason: legacy.reason,
+                prediction: pred
+            )
+        }
+
+        // Scope guards matching `evaluate(...)`
+        let exId = entry["id"]?.stringValue ?? ""
+        guard !exId.isEmpty,
+              entry["noProg"] != .bool(true),
+              entry["plan"]?.object?["kind"] != .string("programme") else {
+            return legacy
+        }
+        var cfg = entry["target"]?.object ?? [:]
+        cfg["id"] = .string(exId)
+        guard RoutineOps.mode(cfg, catalog: catalog) == "reps",
+              !RoutineOps.isBodyweight(cfg, catalog: catalog),
+              !Session.isAssisted(cfg, catalog),
+              !Session.isPerSide(cfg) else {
+            return legacy
+        }
+
+        let storedUnit = state["unit"] == .string("lb") ? "lb" : "kg"
+        let displayUnit = Session.exerciseUnit(state, exId)
+        let rawInc = cfg["inc"]?.num ?? 0
+        let step = rawInc > 0
+            ? Session.convertIncrement(rawInc, from: storedUnit, to: displayUnit)
+            : Session.defaultIncrement(exId, unit: displayUnit, catalog)
+        guard step > 0 else { return legacy }
+        let floor = Session.barFloor(state, exId, catalog, inUnit: displayUnit)
+
+        let sets = entry["sets"]?.arrayValue ?? []
+        var workCount = 0
+        var lastDoneRow: Object?
+        var lastDoneNum = 0
+        var nextIdx: Int?
+        var nextRow: Object?
+        for (i, val) in sets.enumerated() {
+            guard !Session.isWarmup(val), let row = val.object else { continue }
+            workCount += 1
+            if row["done"] == .bool(true) {
+                lastDoneRow = row
+                lastDoneNum = workCount
+            } else if nextIdx == nil {
+                nextIdx = i
+                nextRow = row
+            }
+        }
+        guard let doneRow = lastDoneRow, let nIdx = nextIdx, let nRow = nextRow,
+              !isSpecialRow(doneRow), !isSpecialRow(nRow),
+              nRow["weightOrigin"] != .string("manual"),
+              let doneStoredW = doneRow["w"]?.numberValue, doneStoredW > 0,
+              let nextStoredW = nRow["w"]?.numberValue, nextStoredW > 0 else {
+            return legacy
+        }
+
+        let stop = EffortStop.of(doneRow)
+        if stop == .pain { return nil }
+        let hasCleanSignal = stop == .limit || stop == .slowed || doneRow["failure"] == .bool(true)
+        guard hasCleanSignal else { return legacy }
+
+        let doneDisplay = Session.weightToDisplay(doneStoredW, storedUnit: storedUnit, displayUnit: displayUnit)
+        let nextDisplay = Session.weightToDisplay(nextStoredW, storedUnit: storedUnit, displayUnit: displayUnit)
+
+        // Cap adjustment conservatively to ±2 steps from completed set weight
+        let clamped = min(doneDisplay + 2.0 * step, max(floor, max(doneDisplay - 2.0 * step, recDisplay)))
+        let suggestedDisplay = Session.snapWeight(max(floor, clamped), step)
+        let delta = Session.round1(suggestedDisplay - nextDisplay)
+        guard abs(delta) >= step - 1e-6 else { return nil }
+
+        let direction: Direction = delta < 0 ? .lighter : .heavier
+        let reason: Reason = direction == .lighter ? .highEffort : .lowEffort
+        let suggestedStored = Session.weightToStored(suggestedDisplay, displayUnit: displayUnit, storedUnit: storedUnit)
+        return Suggestion(
+            direction: direction,
+            suggestedStoredWeight: suggestedStored,
+            suggestedDisplayWeight: suggestedDisplay,
+            deltaDisplay: delta,
+            displayUnit: displayUnit,
+            nextSetIndex: nIdx,
+            afterSetNumber: lastDoneNum,
+            reason: reason,
+            prediction: pred
+        )
     }
 
     /// Convenience wrapper that resolves exercise unit, converted increment, bar floor, and mode
