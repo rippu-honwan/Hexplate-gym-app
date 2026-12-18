@@ -159,7 +159,8 @@
 "It is running: ending it brings your plan back. Its routines stay." = "実行中です。終了するとプランが元に戻ります。ルーティンは残ります。";
 "Its routines stay." = "ルーティンは残ります。";
 "Its schedule takes over your plan until you end it. Then your plan comes back as it was." = "終了するまで、このスケジュールがプランの代わりになります。終了するとプランは元どおりに戻ります。";
-"JSON is the Hexplate format and holds everything. A copy is also kept automatically once a day (the last seven days)." = "JSON は Hexplate の形式で、すべてのデータを含みます。コピーは 1 日 1 回自動でも保存されます（直近 7 日分）。";
+"Include daily health in JSON backup" = "JSON バックアップに毎日の健康データを含める";
+"JSON is the Hexplate format. Daily health (sleep, HRV, resting HR) is excluded from JSON backups unless the toggle is on. A phone synced to a server gets it back on the next sync; without a server, only the last 7 days can be rebuilt from Apple Health. A copy is also kept automatically once a day (the last seven days)." = "JSON は Hexplate の形式です。このスイッチがオンでない限り、毎日の健康データ（睡眠・HRV・安静時心拍数）は JSON バックアップから除外されます。サーバーと同期している iPhone は次回同期時に復元されますが、サーバー未接続の場合は Apple ヘルスケアから直近 7 日分のみ再構築できます。コピーは 1 日 1 回自動でも保存されます（直近 7 日分）。";
 "This JSON file is not a Hexplate backup." = "この JSON ファイルは Hexplate のバックアップではありません。";
 "%lld of %lld" = "%1$lld／%2$lld";
 "Just the bar." = "バーのみ。";

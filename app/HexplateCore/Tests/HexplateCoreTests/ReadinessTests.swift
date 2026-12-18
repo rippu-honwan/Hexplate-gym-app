@@ -262,4 +262,31 @@ final class ReadinessTests: XCTestCase {
         XCTAssertEqual(rest.verdict, .rest) // 80 - 25 - 20 - 18 = 17
         XCTAssertEqual(rest.reasons.map(\.impact), [-25, -20, -18])
     }
+
+    // C2: Single overnight HRV definition parity across summarizeHRV and overnightHRVMedian,
+    // including 17:59 / 18:00 / 11:59 / 12:00 boundaries and a DST-transition night.
+    func testOvernightHRVWindowParityBoundariesAndDST() {
+        var nyCal = Calendar(identifier: .gregorian)
+        nyCal.timeZone = TimeZone(identifier: "America/New_York")!
+
+        func makeDate(_ y: Int, _ m: Int, _ d: Int, _ h: Int, _ min: Int) -> Date {
+            nyCal.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min))!
+        }
+
+        // 2026-03-08 is US spring-forward DST transition day (02:00 -> 03:00 EDT).
+        // Overnight window for 2026-03-08 is [2026-03-07 18:00 EST, 2026-03-08 12:00 EDT).
+        let samples: [Readiness.DatedValue] = [
+            .init(date: makeDate(2026, 3, 7, 17, 59), value: 999), // Excluded (before 18:00)
+            .init(date: makeDate(2026, 3, 7, 18, 0), value: 40),   // Included (start boundary)
+            .init(date: makeDate(2026, 3, 8, 3, 30), value: 60),   // Included (post-DST jump)
+            .init(date: makeDate(2026, 3, 8, 11, 59), value: 80),  // Included (before 12:00)
+            .init(date: makeDate(2026, 3, 8, 12, 0), value: 999),  // Excluded (end boundary)
+            .init(date: makeDate(2026, 3, 8, 15, 0), value: 999),  // Excluded (daytime)
+        ]
+
+        let median = Readiness.overnightHRVMedian(samples, for: "2026-03-08", calendar: nyCal)
+        let summary = Readiness.summarizeHRV(samples, today: "2026-03-08", calendar: nyCal)
+        XCTAssertEqual(median, 60.0)
+        XCTAssertEqual(summary?.latestMs, median)
+    }
 }

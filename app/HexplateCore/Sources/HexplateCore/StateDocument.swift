@@ -33,6 +33,17 @@ public struct StateDocument: Equatable, Sendable {
         return try encoder.encode(JSONValue.object(root))
     }
 
+    /// JSON backup bytes for user-initiated export. Strips `dailyHealth` by default so exported
+    /// backups do not carry Apple Health sleep/HRV/RHR history unless explicitly opted in.
+    public func backupExportData(includeDailyHealth: Bool) throws -> Data {
+        guard !includeDailyHealth, root["dailyHealth"] != nil else { return try data() }
+        var copy = root
+        copy["dailyHealth"] = nil
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(JSONValue.object(copy))
+    }
+
     /// Makes a change to the document and stamps it for sync on every update
     /// (SyncStamps) plus Hexplate-only map stamps (HexStamps). A change that
     /// changes nothing leaves the document as it was.
@@ -41,9 +52,10 @@ public struct StateDocument: Equatable, Sendable {
         mutate(&root)
         Gyms.sync(&root, prev: prev, now: wall)   // the active gym's inventory and its copy in step
         guard root != prev else { return }
-        let effectiveWall = max(wall, HexStamps.highestMealTs(prev) + 1)
+        let effectiveWall = max(wall, HexStamps.highestTs(prev) + 1)
         let now = SyncStamps.stampChange(prev: prev, next: &root, wall: effectiveWall)
         HexStamps.stampMeals(prev: prev, next: &root, now: now)
+        DailyHealth.stamp(prev: prev, next: &root, now: now)
         root["_ts"] = .number(now)
     }
 

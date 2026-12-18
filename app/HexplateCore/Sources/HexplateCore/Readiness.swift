@@ -352,46 +352,61 @@ public enum Readiness {
         }
     }
 
-    /// Summarizes overnight HRV SDNN (ms). Samples between 18:00 and 12:00 are bucketed into the
-    /// wake-up day's night; daytime samples (`12:00 <= hour < 18:00`) are excluded. Baseline is the
-    /// median of nightly medians across the 28 prior nights (excluding `today`).
+    /// Computes nightly median HRV SDNN (ms) for each requested wake-up day `D`, including only
+    /// finite positive samples strictly inside `overnightWindow(for: D)` (`[18:00 D-1, 12:00 D)`).
+    /// Daytime samples (`12:00 <= hour < 18:00`) are excluded.
+    public static func overnightHRVByDay(
+        _ samples: [DatedValue],
+        days: [String],
+        calendar: Calendar = .current
+    ) -> [String: Double] {
+        guard !days.isEmpty else { return [:] }
+        let windows: [(day: String, start: Date, end: Date)] = days.compactMap { day in
+            guard let w = overnightWindow(for: day, calendar: calendar) else { return nil }
+            return (day, w.start, w.end)
+        }
+        guard !windows.isEmpty else { return [:] }
+
+        var buckets: [String: [Double]] = [:]
+        for s in samples where s.value.isFinite && s.value > 0 {
+            for w in windows where s.date >= w.start && s.date < w.end {
+                buckets[w.day, default: []].append(s.value)
+                break
+            }
+        }
+        var out: [String: Double] = [:]
+        for (day, values) in buckets {
+            if let med = median(values) {
+                out[day] = med
+            }
+        }
+        return out
+    }
+
+    /// Nightly median HRV SDNN (ms) for a single wake-up day `day` (`[18:00 D-1, 12:00 D)`).
+    public static func overnightHRVMedian(
+        _ samples: [DatedValue],
+        for day: String,
+        calendar: Calendar = .current
+    ) -> Double? {
+        overnightHRVByDay(samples, days: [day], calendar: calendar)[day]
+    }
+
+    /// Summarizes overnight HRV SDNN (ms) using `overnightHRVByDay` (`[18:00 D-1, 12:00 D)`).
+    /// Baseline is the median of nightly medians across the 28 prior nights (excluding `today`).
     public static func summarizeHRV(
         _ samples: [DatedValue],
         today: String,
         calendar: Calendar = .current
     ) -> HRVSummary? {
-        guard let minPrior = addingDays(-baselineDays, to: today, calendar: calendar),
-              let maxPrior = addingDays(-1, to: today, calendar: calendar) else {
+        let days = (-baselineDays...0).compactMap { addingDays($0, to: today, calendar: calendar) }
+        guard days.count == baselineDays + 1 else {
             return nil
         }
 
-        var buckets: [String: [Double]] = [:]
-        for s in samples where s.value.isFinite && s.value > 0 {
-            let comps = calendar.dateComponents([.year, .month, .day, .hour], from: s.date)
-            guard let y = comps.year, let m = comps.month, let d = comps.day, let hour = comps.hour else {
-                continue
-            }
-            let localISO = String(format: "%04d-%02d-%02d", y, m, d)
-            let nightISO: String?
-            if hour >= 18 {
-                nightISO = addingDays(1, to: localISO, calendar: calendar)
-            } else if hour < 12 {
-                nightISO = localISO
-            } else {
-                nightISO = nil
-            }
-            if let nightISO {
-                buckets[nightISO, default: []].append(s.value)
-            }
-        }
-
-        let latestMs = buckets[today].flatMap(median)
-        var priorNightMedians: [Double] = []
-        for (night, values) in buckets where night >= minPrior && night <= maxPrior {
-            if let med = median(values) {
-                priorNightMedians.append(med)
-            }
-        }
+        let medians = overnightHRVByDay(samples, days: days, calendar: calendar)
+        let latestMs = medians[today]
+        let priorNightMedians = days.dropLast().compactMap { medians[$0] }
 
         let nightsCount = priorNightMedians.count
         if latestMs == nil && nightsCount == 0 {

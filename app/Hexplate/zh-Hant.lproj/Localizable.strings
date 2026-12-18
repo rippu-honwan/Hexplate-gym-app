@@ -159,7 +159,8 @@
 "It is running: ending it brings your plan back. Its routines stay." = "正在進行：結束後你的計畫會回來。課表會保留。";
 "Its routines stay." = "課表會保留。";
 "Its schedule takes over your plan until you end it. Then your plan comes back as it was." = "在你結束之前，它的安排會取代你的計畫。之後你的計畫恢復原樣。";
-"JSON is the Hexplate format and holds everything. A copy is also kept automatically once a day (the last seven days)." = "JSON 是 Hexplate 格式，包含所有資料。每日亦會自動備份一次（保留最近七日）。";
+"Include daily health in JSON backup" = "在 JSON 備份中包含每日健康數據";
+"JSON is the Hexplate format. Daily health (sleep, HRV, resting HR) is excluded from JSON backups unless the toggle is on. A phone synced to a server gets it back on the next sync; without a server, only the last 7 days can be rebuilt from Apple Health. A copy is also kept automatically once a day (the last seven days)." = "JSON 是 Hexplate 格式。除非開啟此開關，否則 JSON 備份預設不包含每日健康數據（睡眠、HRV、靜息心率）。已同步至伺服器的手機會在下次同步時取回這些數據；若未連接伺服器，從 Apple Health 僅能重建最近 7 日的紀錄。本機每日亦會自動備份一次（保留最近七日）。";
 "This JSON file is not a Hexplate backup." = "此 JSON 檔案並非 Hexplate 備份。";
 "%lld of %lld" = "%1$lld／%2$lld";
 "Just the bar." = "只有槓。";

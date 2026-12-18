@@ -12,7 +12,7 @@ public enum HexMerge {
     public typealias Object = [String: JSONValue]
 
     /// Top-level keys stripped before calling `HexSyncEngine` and merged directly in Swift.
-    public static let isolatedKeys: Set<String> = ["meals"]
+    public static let isolatedKeys: Set<String> = ["meals", "dailyHealth"]
 
     /// Tombstones older than 90 days are pruned on merge.
     /// ponytail: known GC ceiling — a device offline for more than 90 days can resurrect meals
@@ -28,6 +28,8 @@ public enum HexMerge {
     ) throws -> Object {
         let localMeals = local["meals"]?.object
         let serverMeals = server["meals"]?.object
+        let localHealth = local["dailyHealth"]?.object
+        let serverHealth = server["dailyHealth"]?.object
         let localReset = local["resetAt"]?.num ?? 0
         let serverReset = server["resetAt"]?.num ?? 0
         let localResetIds = local["resetIds"]?.object
@@ -50,19 +52,36 @@ public enum HexMerge {
             merged["meals"] = .object(mergedMeals)
         }
 
+        if localHealth != nil || serverHealth != nil {
+            let mergedHealth = DailyHealth.merge(
+                local: localHealth ?? [:],
+                server: serverHealth ?? [:],
+                localReset: localReset,
+                serverReset: serverReset,
+                localResetIds: localResetIds,
+                serverResetIds: serverResetIds
+            )
+            if !mergedHealth.isEmpty {
+                merged["dailyHealth"] = .object(mergedHealth)
+            }
+        }
+
         let inputFloor = max(local["_ts"]?.num ?? 0, server["_ts"]?.num ?? 0)
         finalize(&merged, floor: inputFloor)
         return merged
     }
 
     /// Counts changes between `since` and `s`, combining `HexSyncEngine.changes` with
-    /// per-entry `meals` diffs.
+    /// per-entry `meals` and per-day `dailyHealth` diffs.
     public static func changes(_ s: Object, since: Object) throws -> Int {
         let base = HexSyncEngine.changes(stripIsolated(s), since: stripIsolated(since))
         let curMeals = s["meals"]?.object ?? [:]
         let oldMeals = since["meals"]?.object ?? [:]
         let mealDiffs = Set(curMeals.keys).union(oldMeals.keys).filter { curMeals[$0] != oldMeals[$0] }.count
-        return base + mealDiffs
+        let curHealth = s["dailyHealth"]?.object ?? [:]
+        let oldHealth = since["dailyHealth"]?.object ?? [:]
+        let healthDiffs = Set(curHealth.keys).union(oldHealth.keys).filter { curHealth[$0] != oldHealth[$0] }.count
+        return base + mealDiffs + healthDiffs
     }
 
     /// Sets top-level `_ts` strictly above every stamp in the merged copy without modifying any
@@ -73,7 +92,7 @@ public enum HexMerge {
     /// then fails, the next sync would see `!moved && !changed`, classify as `.upToDate`, and drop
     /// the merged entries.
     public static func finalize(_ merged: inout Object, floor: Double = 0) {
-        let highest = max(floor, SyncStamps.highestStamp(merged), HexStamps.highestMealTs(merged))
+        let highest = max(floor, SyncStamps.highestStamp(merged), HexStamps.highestTs(merged))
         merged["_ts"] = .number(highest + 1)
     }
 
@@ -163,6 +182,11 @@ public enum HexMerge {
 /// `StateDocument.change`.
 public enum HexStamps {
     public typealias Object = [String: JSONValue]
+
+    /// Latest stamp carried by any Hexplate-only CRDT map (`meals` or `dailyHealth`).
+    public static func highestTs(_ s: Object) -> Double {
+        max(highestMealTs(s), DailyHealth.highestTs(s))
+    }
 
     /// Latest `_ts` carried by any entry in `s["meals"]` (0 when absent).
     public static func highestMealTs(_ s: Object) -> Double {

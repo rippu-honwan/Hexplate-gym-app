@@ -174,7 +174,7 @@ DELETED_MAX = 5000
 _OWN_MERGE = frozenset({
     "_ts", "_rev", "_wid", "_wids", "_unstamped", "_prior", "active", "unit", "unitSet", "resetAt", "resetIds", "deleted",
     "edited", "undone", "routineOrder", "workouts", "routines", "customEx", "equipProfiles", "gymCards", "bodyweight",
-    "measurements", "favEx", "exWeights", *STAMPED_MAPS, "meals",
+    "measurements", "favEx", "exWeights", *STAMPED_MAPS, "meals", "dailyHealth",
 })
 _PER_KEY = frozenset({"week", "dayPlan", "exNotes", "barWeights", "exAliases", "programmes", "modules"})
 _EDIT_KEEP_MS = 180.0 * 86_400_000

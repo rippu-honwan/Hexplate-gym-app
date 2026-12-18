@@ -1,12 +1,36 @@
 import HexplateCore
 import SwiftUI
+import UniformTypeIdentifiers
+
+/// On-demand JSON backup payload for `ShareLink` so exported backups strip `dailyHealth` by default
+/// and encode lazily inside the throwing `DataRepresentation` closure (zero eager encoding per render).
+nonisolated struct BackupJSONExport: Transferable, Sendable {
+    let root: [String: JSONValue]
+    let includeDailyHealth: Bool
+    let filename: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .json) { item in
+            try StateDocument(root: item.root).backupExportData(includeDailyHealth: item.includeDailyHealth)
+        }
+        .suggestedFileName { $0.filename }
+    }
+}
 
 extension AppModel {
     /// Sets one top-level setting; nil removes it.
     func set(_ key: String, _ value: JSONValue?) { change { $0[key] = value } }
 
-    /// The state file as it is, for "Export JSON".
+    /// The state file as it is, for internal reference.
     var stateFileURL: URL { URL.applicationSupportDirectory.appending(path: "Hexplate/state.json") }
+
+    /// Opt-in flag controlling whether `dailyHealth` is included in exported JSON backups (default false).
+    var exportDailyHealth: Bool { root["exportDailyHealth"] == .bool(true) }
+
+    /// Lazy backup JSON payload honoring `exportDailyHealth`.
+    var backupExportItem: BackupJSONExport {
+        BackupJSONExport(root: root, includeDailyHealth: exportDailyHealth, filename: "hexplate-backup-\(today).json")
+    }
 
     /// A CSV file in the temporary folder, for the share sheet.
     func csvFile(_ name: String, _ text: String) -> URL? {
@@ -377,12 +401,17 @@ struct SettingsView: View {
 
     @ViewBuilder private var data: some View {
         Section {
-            ShareLink("Export backup (JSON)", item: model.stateFileURL)
+            let exportItem = model.backupExportItem
+            ShareLink("Export backup (JSON)", item: exportItem, preview: SharePreview(exportItem.filename))
+            Toggle("Include daily health in JSON backup", isOn: Binding(
+                get: { model.exportDailyHealth },
+                set: { model.set("exportDailyHealth", $0 ? .bool(true) : nil) }
+            ))
             NavigationLink("Performance report (PDF)") { ReportView() }
             NavigationLink("Export as spreadsheet (CSV)") { CSVExportView() }
             Button("Import backup", systemImage: "square.and.arrow.down") { importing = true }
         } footer: {
-            Text("JSON is the Hexplate format and holds everything. A copy is also kept automatically once a day (the last seven days).")
+            Text("JSON is the Hexplate format. Daily health (sleep, HRV, resting HR) is excluded from JSON backups unless the toggle is on. A phone synced to a server gets it back on the next sync; without a server, only the last 7 days can be rebuilt from Apple Health. A copy is also kept automatically once a day (the last seven days).")
         }
     }
 

@@ -451,12 +451,12 @@ actor HealthClient: HealthReading {
             }
 
             let msUnit = HKUnit.secondUnit(with: .milli)
-            var hrvByDay: [String: [Double]] = [:]
-            for sample in try await hrvRaw {
-                let d = Day.iso(sample.startDate)
+            let hrvSamples: [Readiness.DatedValue] = (try await hrvRaw).compactMap { sample in
                 let v = sample.quantity.doubleValue(for: msUnit)
-                if v.isFinite && v > 0 { hrvByDay[d, default: []].append(v) }
+                return v.isFinite && v > 0 ? Readiness.DatedValue(date: sample.startDate, value: v) : nil
             }
+            let allDays = stride(from: -(days - 1), through: 0, by: 1).compactMap { Day.adding($0, to: today) }
+            let hrvByDay = Readiness.overnightHRVByDay(hrvSamples, days: allDays, calendar: cal)
 
             let bpmUnit = HKUnit.count().unitDivided(by: .minute())
             var rhrByDay: [String: [Double]] = [:]
@@ -475,12 +475,11 @@ actor HealthClient: HealthReading {
 
             var out: [Correlations.DailyHealthPoint] = []
             out.reserveCapacity(days)
-            for offset in stride(from: -(days - 1), through: 0, by: 1) {
-                guard let day = Day.adding(offset, to: today),
-                      let win = Readiness.overnightWindow(for: day, calendar: cal) else { continue }
+            for day in allDays {
+                guard let win = Readiness.overnightWindow(for: day, calendar: cal) else { continue }
                 let daySleepSamples = sleepSamples.filter { $0.end > win.start && $0.start < win.end }
                 let sleepHours = Readiness.summarizeSleep(daySleepSamples, windowStart: win.start, windowEnd: win.end, now: now)?.totalHours
-                let hrvMs = hrvByDay[day].flatMap(median)
+                let hrvMs = hrvByDay[day]
                 let rhrBpm = rhrByDay[day].flatMap(median)
                 if sleepHours != nil || hrvMs != nil || rhrBpm != nil {
                     out.append(Correlations.DailyHealthPoint(day: day, sleepHours: sleepHours, hrvMs: hrvMs, rhrBpm: rhrBpm))
@@ -753,6 +752,7 @@ final class HealthService {
     private static let excludedSourcesKey = "healthExcludedNutritionSources"
     private static let outboxURL = URL.applicationSupportDirectory.appending(path: "Hexplate/health-outbox.json")
     private static let pushedURL = URL.applicationSupportDirectory.appending(path: "Hexplate/health-pushed.json")
+    private static let writerIdKey = "hexplate.healthWriterId"
 
     let client: any HealthReading
     #if DEBUG
@@ -768,6 +768,7 @@ final class HealthService {
     private(set) var availableSources: [NutritionSource] = []
     private(set) var dailyHealthSeries: [Correlations.DailyHealthPoint] = []
     private var dailyHealthSeriesDay: String?
+    private var dailyHealthSyncedDay: String?
 
     var excludedSourceIds: Set<String> {
         didSet {
@@ -1101,8 +1102,8 @@ final class HealthService {
         }
     }
 
-    /// Debounced 2-second foreground sync: refreshes auth status, flushes outbox, and runs the
-    /// strictly gated, ledger-bounded 14-day repair pass.
+    /// Debounced 2-second foreground sync: refreshes auth status, flushes outbox, persists completed
+    /// trailing D-1...D-7 daily health summaries, and runs the ledger-bounded 14-day repair pass.
     func scheduleForegroundSync(model: AppModel) {
         foregroundTask?.cancel()
         foregroundTask = Task { [weak self] in
@@ -1110,9 +1111,44 @@ final class HealthService {
             guard !Task.isCancelled, let self else { return }
             await self.refreshAuthStatus()
             await self.refreshReadiness(root: model.root, today: model.today)
+            await self.syncDailyHealthWindow(model: model)
             await self.refreshTodayExternalNutrition(root: model.root, today: model.today)
             await self.flushOutboxIfAllowed(root: model.root)
             await self.repairRecentMealsIfAllowed(root: model.root, today: model.today)
+        }
+    }
+
+    private func healthWriterId() -> String {
+        if let existing = UserDefaults.standard.string(forKey: Self.writerIdKey), !existing.isEmpty {
+            return existing
+        }
+        let fresh = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
+        UserDefaults.standard.set(fresh, forKey: Self.writerIdKey)
+        return fresh
+    }
+
+    /// Persists completed past-day (`D-7 ... D-1`) sleep, overnight HRV, and resting HR summaries
+    /// into `state["dailyHealth"]`. Strictly a no-op when the Health module is off, HealthKit is
+    /// unavailable/locked, or no field changed (zero sync churn).
+    func syncDailyHealthWindow(model: AppModel) async {
+        let today = model.today
+        guard isEnabled(root: model.root),
+              isAvailable,
+              UIApplication.shared.isProtectedDataAvailable,
+              dailyHealthSyncedDay != today else { return }
+        guard let series = await client.readDailyHealthSeries(days: 8, today: today) else { return }
+        dailyHealthSyncedDay = today
+        let inputs = series.map {
+            DailyHealth.DayInput(day: $0.day, sleepH: $0.sleepHours, hrvMs: $0.hrvMs, rhr: $0.rhrBpm)
+        }
+        guard !inputs.isEmpty else { return }
+        let wid = healthWriterId()
+        var probe = model.root
+        guard DailyHealth.applyWindow(inputs, into: &probe, today: today, writerId: wid, windowDays: 7) else {
+            return
+        }
+        model.change { root in
+            _ = DailyHealth.applyWindow(inputs, into: &root, today: today, writerId: wid, windowDays: 7)
         }
     }
 

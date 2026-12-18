@@ -41,7 +41,7 @@ milliseconds since 1970; dates are YYYY-MM-DD.
 - bodyweight(date, time, weight)
 - motion_files(name, recorded_at, exercise, set_no, kind, bytes, received_at) - the watch's motion
   CSVs; set recordings have kind NULL (other kinds: hr, watchlog, synclog).
-- documents(rev, wid, ts, received_at, body) - every full copy the phone sent (body = JSON).
+- documents(rev, wid, ts, received_at) - metadata for synced copies.
 SQL functions: exname(exercise_id) -> the exercise's name; e1rm(weight, reps) -> Epley 1RM."""
 
 
@@ -145,13 +145,67 @@ def post_mcp_write(
         return {"error": "Failed to reach Hexplate server for write request."}
 
 
+_READ_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
+_DENIED_QUERY_TABLES = {"tokens", "pair_codes", "settings"}
+
+
+def _base_authorizer(action, arg1, arg2, dbname, source):
+    return sqlite3.SQLITE_OK if action in _READ_ACTIONS else sqlite3.SQLITE_DENY
+
+
+def _restricted_query_authorizer(action, arg1, arg2, dbname, source):
+    if action not in _READ_ACTIONS:
+        return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_READ:
+        table = (arg1 or "").lower()
+        col = (arg2 or "").lower()
+        if table in _DENIED_QUERY_TABLES:
+            return sqlite3.SQLITE_DENY
+        if table == "documents" and col == "body":
+            return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
+
+
+class _MCPConnection(sqlite3.Connection):
+    """Internal read-only connection paired with a permanently restricted query connection."""
+
+    _query_db: sqlite3.Connection | None = None
+
+    def close(self) -> None:
+        qdb = self._query_db
+        self._query_db = None
+        if qdb is not None:
+            qdb.close()
+        super().close()
+
+
 def connect(folder: Path):
-    """A read-only connection with exname() and e1rm(), refusing anything but reads."""
-    db = sqlite3.connect(f"{(Path(folder) / 'hexplate.sqlite3').resolve().as_uri()}?mode=ro", uri=True, check_same_thread=False)
-    allowed = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
-    db.set_authorizer(lambda action, *_: sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY)
-    db.create_function("exname", 1, lambda ex: name_of(ex, latest(db)), deterministic=True)
-    db.create_function("e1rm", 2, e1rm, deterministic=True)
+    """Opens two read-only connections: an internal one for typed tools and a permanently restricted
+    query connection for `query()` that denies `documents.body`, `tokens`, `pair_codes`, and `settings`."""
+    uri = f"{(Path(folder) / 'hexplate.sqlite3').resolve().as_uri()}?mode=ro"
+    db = sqlite3.connect(uri, uri=True, check_same_thread=False, factory=_MCPConnection)
+    db.set_authorizer(_base_authorizer)
+
+    qdb = sqlite3.connect(uri, uri=True, check_same_thread=False)
+    qdb.set_authorizer(_restricted_query_authorizer)
+
+    # Rev-keyed state cache read exclusively through the internal connection so `exname()` works
+    # inside `query()` without ever relaxing `qdb`'s restricted authorizer.
+    state_cache: list[Any] = [None, None]
+
+    def _cached_latest():
+        row = db.execute("SELECT rev FROM documents ORDER BY rev DESC LIMIT 1").fetchone()
+        rev = row[0] if row else None
+        if rev != state_cache[0]:
+            state_cache[0] = rev
+            state_cache[1] = latest(db)
+        return state_cache[1]
+
+    exname_fn = lambda ex: name_of(ex, _cached_latest())
+    for conn in (db, qdb):
+        conn.create_function("exname", 1, exname_fn, deterministic=True)
+        conn.create_function("e1rm", 2, e1rm, deterministic=True)
+    db._query_db = qdb
     return db
 
 
@@ -161,16 +215,19 @@ def latest(db):
 
 
 def query(db, sql: str):
-    """Runs one read-only statement: {columns, rows, truncated}, or {error}."""
+    """Runs one read-only statement on the restricted query connection: {columns, rows, truncated}, or {error}."""
+    qdb = getattr(db, "_query_db", None)
+    if qdb is None:
+        return {"error": "query connection is not initialized"}
     deadline = time.monotonic() + SECONDS
-    db.set_progress_handler(lambda: time.monotonic() > deadline, 10_000)
+    qdb.set_progress_handler(lambda: time.monotonic() > deadline, 10_000)
     try:
-        cur = db.execute(sql)
+        cur = qdb.execute(sql)
         rows = cur.fetchmany(ROWS + 1)
     except sqlite3.Error as e:
         return {"error": str(e) if time.monotonic() <= deadline else f"stopped after {SECONDS} s"}
     finally:
-        db.set_progress_handler(None, 0)
+        qdb.set_progress_handler(None, 0)
     return {"columns": [c[0] for c in cur.description or []], "rows": [list(r) for r in rows[:ROWS]], "truncated": len(rows) > ROWS}
 
 
