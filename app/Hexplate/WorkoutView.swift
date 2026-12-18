@@ -193,15 +193,9 @@ extension AppModel {
     /// The profile's rest between sets (Settings → Rest timer).
     var defaultRest: Double { ActiveEdit.defaultRest(root) }
 
-    /// "rir" or "rpe" when sets record how hard they were, else nil.
+    /// `"stop"`, `"rir"`, or `"rpe"` when sets record how hard they were, else `nil`.
     var effortKind: String? {
-        guard Modules.isOn(root, "effort") else { return nil }
-        return switch root["effort"]?.stringValue {
-        case "rir": "rir"
-        case "rpe": "rpe"
-        case "none": nil
-        default: root["showRir"] == .bool(true) ? "rir" : nil
-        }
+        EffortStop.effectiveMode(root)
     }
 
     func discardWorkout() {
@@ -767,6 +761,7 @@ struct EntrySection: View {
     @State private var expanded = false
     /// UI-local dismiss state for in-workout load suggestions; resets on relaunch.
     @State private var dismissedSuggestionAfterSet: Int?
+    @State private var dismissedWeeklyCheckIn = false
 
     /// The set table, until the text is too large for its columns; then each set stacks.
     private var tabular: Bool { typeSize <= .xxLarge }
@@ -849,6 +844,25 @@ struct EntrySection: View {
                let suggestion = AutoRegulation.evaluate(entry: entry, state: model.root, catalog: model.catalog),
                dismissedSuggestionAfterSet != suggestion.afterSetNumber {
                 autoRegBanner(suggestion)
+            }
+            if !model.isPastSession,
+               !dismissedWeeklyCheckIn,
+               EffortStop.weeklyLimitCheckInExerciseId(model.root, now: model.now, catalog: model.catalog) == id {
+                HStack(spacing: 8) {
+                    Label("Weekly check-in: take the last set to Limit if it feels safe.", systemImage: "flag")
+                        .font(.caption)
+                        .foregroundStyle(Theme.Ink.secondary)
+                    Spacer(minLength: 4)
+                    Button {
+                        dismissedWeeklyCheckIn = true
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Theme.Ink.tertiary)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Dismiss check-in")
+                }
             }
             if tabular && !sets.isEmpty { heading }
             ForEach(Array(sets.enumerated()), id: \.offset) { i, row in
@@ -938,7 +952,11 @@ struct EntrySection: View {
         } reps: {
             if mode != "time" { Text(mode == "cardio" ? "Speed" : "Reps").accessibilityHidden(true) }
         } effort: {
-            Text(verbatim: effortKind?.uppercased() ?? "").accessibilityHidden(true)
+            if effortKind == "stop" {
+                Text("Effort").accessibilityHidden(true)
+            } else {
+                Text(verbatim: effortKind?.uppercased() ?? "").accessibilityHidden(true)
+            }
         } check: {
             EmptyView()
         }
@@ -1434,7 +1452,17 @@ private struct SetRow: View {
 
     @ViewBuilder private func effortMenu(_ fields: AppModel.Object, side: String?, compact: Bool) -> some View {
         if let kind = model.effortKind {
-            EffortMenu(kind: kind, value: fields[kind]?.numberValue, compact: compact) { v in set(kind, v, side) }
+            if kind == "stop" {
+                if side == nil || side == "R" {
+                    let rowDone = o["done"] == .bool(true)
+                    let current = EffortStop.of(o) ?? (SetEdit.isFailure(row) ? .limit : nil)
+                    StopTagMenu(value: current, isDone: rowDone, compact: compact) { next in
+                        change { SetEdit.setStop($0, index, next) }
+                    }
+                }
+            } else {
+                EffortMenu(kind: kind, value: fields[kind]?.numberValue, compact: compact) { v in set(kind, v, side) }
+            }
         }
     }
 
@@ -1460,7 +1488,7 @@ private struct SetRow: View {
         Section(warm ? "Warm-up" : "Set \(number)") {
             if !warm && mode != "cardio" {
                 Toggle("Taken to failure", systemImage: "gauge.with.dots.needle.100percent", isOn: Binding(
-                    get: { SetEdit.isFailure(row) }, set: { _ in change { SetEdit.toggleFailure($0, index) } }))
+                    get: { SetEdit.isFailure(row) }, set: { on in change { SetEdit.setFailure($0, index, on: on) } }))
             }
             if !warm && mode == "reps" && o["type"] != .string("restpause") && o["type"] != .string("myorep") {
                 Button("Drop set", systemImage: "arrow.down.right") {
@@ -1601,6 +1629,76 @@ private struct EffortMenu: View {
         }
         .accessibilityLabel(kind == "rir" ? "Reps in reserve" : "Effort, RPE")
         .accessibilityValue(value.map { Format.number($0) } ?? String(localized: "Not set"))
+    }
+}
+
+/// Observable end-of-set effort tag menu (`Easy · Slowed · Limit · Pain / Form`).
+/// Pain / Form targets completed working sets only (finish the shortened set, then tag Pain).
+private struct StopTagMenu: View {
+    let value: EffortStop?
+    let isDone: Bool
+    var compact = false
+    let commit: (EffortStop?) -> Void
+
+    private var shortTitle: LocalizedStringKey {
+        switch value {
+        case .easy: "Easy"
+        case .slowed: "Slowed"
+        case .limit: "Limit"
+        case .pain: "Pain"
+        case nil: "–"
+        }
+    }
+
+    private var fullTitle: LocalizedStringKey {
+        switch value {
+        case .easy: "Easy"
+        case .slowed: "Slowed"
+        case .limit: "Limit"
+        case .pain: "Pain / Form"
+        case nil: "Effort"
+        }
+    }
+
+    private var spokenValue: String {
+        switch value {
+        case .easy: String(localized: "Easy")
+        case .slowed: String(localized: "Slowed")
+        case .limit: String(localized: "Limit")
+        case .pain: String(localized: "Pain / Form")
+        case nil: String(localized: "Not set")
+        }
+    }
+
+    var body: some View {
+        Menu {
+            Button { commit(.easy) } label: {
+                Text("Easy · All reps fast")
+            }
+            Button { commit(.slowed) } label: {
+                Text("Slowed · Last rep slowed")
+            }
+            Button { commit(.limit) } label: {
+                Text("Limit · Could not do another")
+            }
+            Button { commit(.pain) } label: {
+                Text("Pain / Form · Stopped early")
+            }
+            .disabled(!isDone)
+            if value != nil {
+                Button("Clear", role: .destructive) { commit(nil) }
+            }
+        } label: {
+            Text(compact ? shortTitle : fullTitle)
+                .font(.system(.caption, design: .rounded).weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .foregroundStyle(value == nil ? Theme.Ink.tertiary : (value == .pain ? Theme.destructive : Theme.Ink.primary))
+                .padding(.horizontal, compact ? 6 : 8).padding(.vertical, 5)
+                .background(Theme.Surface.inset, in: .capsule)
+        }
+        .accessibilityLabel("Effort tag")
+        .accessibilityValue(spokenValue)
     }
 }
 

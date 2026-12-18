@@ -134,11 +134,26 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     /// It belongs to that one set: another set coming up starts empty again (loadTargets).
     @Published private(set) var effort: Double?
     private var effortFor: String?
+    /// True when the phone profile uses Stage 1 observable effort tags (`"stop"` capability flag).
+    var usesStopTags: Bool { Effort.usesStopTags(state.settings.effort) }
     /// The scale the phone's profile logs, when it logs one ("rpe" / "rir"): the set page offers it.
-    // RIR on every set unless the profile picked RPE (the rep counter's fatigue model needs
-    // "how many were left" as its label, docs/dev/rep-counter.md).
-    // Asked after Done on every work set (RirView), RIR unless the profile picked RPE.
-    var effortKind: String? { Effort.notches(state.settings.effort) != nil ? state.settings.effort : "rir" }
+    // RIR on every set unless the profile picked RPE or observable stop tags.
+    var effortKind: String? {
+        if usesStopTags { return nil }
+        return Effort.notches(state.settings.effort) != nil ? state.settings.effort : "rir"
+    }
+
+    struct StopTagTarget: Equatable {
+        var wid: String
+        var exId: String
+        var entryIdx: Int
+        var setIdx: Int
+    }
+
+    /// The just-completed working set eligible for 1-tap `Easy · Slowed · Limit` chips on Watch.
+    @Published private(set) var lastTagTarget: StopTagTarget?
+    /// Optimistic pending stop tag so pre-event phone snapshots do not briefly flicker the chip back.
+    private var pendingStop: (exId: String, setIdx: Int, stop: String?, until: Date)?
     /// A hold running: when it ends, and when it started.
     @Published private(set) var holdEndsAt: Date?
     @Published private(set) var holdStartedAt: Date?
@@ -407,9 +422,59 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
     }
 
     /// Whether Done on this set asks for RIR first: work sets of reps exercises, once per set (the
-    /// second side of a per-side set).
+    /// second side of a per-side set). Never blocks in observable `"stop"` tag mode.
     private func asksRir(_ e: Entry, _ si: Int) -> Bool {
-        effortKind != nil && !e.isCardio && !e.isTimed && !e.sets[si].warmup && e.sets[si].sideUp != "L"
+        !usesStopTags && effortKind != nil && !e.isCardio && !e.isTimed && !e.sets[si].warmup && e.sets[si].sideUp != "L"
+    }
+
+    /// Current effective `stop` tag on a completed set (honoring optimistic pending state).
+    func currentStop(exId: String, entryIdx: Int, setIdx: Int) -> String? {
+        if let p = pendingStop, p.exId == exId, p.setIdx == setIdx, Date() < p.until {
+            return p.stop
+        }
+        guard let w = workout, w.entries.indices.contains(entryIdx),
+              w.entries[entryIdx].id == exId,
+              w.entries[entryIdx].sets.indices.contains(setIdx) else { return nil }
+        let row = w.entries[entryIdx].sets[setIdx]
+        return row.stop ?? (row.failure == true ? "limit" : nil)
+    }
+
+    /// Tags a completed non-warmup reps set via outbox-queued FIFO `setStop` (works offline; no reachability gate).
+    func tagSet(entryIdx: Int, exId: String, setIdx: Int, stop: String?) {
+        guard let w = workout, let wid = w.id, !wid.isEmpty,
+              w.entries.indices.contains(entryIdx),
+              w.entries[entryIdx].id == exId,
+              w.entries[entryIdx].mode == "reps",
+              w.entries[entryIdx].sets.indices.contains(setIdx) else { return }
+        let row = w.entries[entryIdx].sets[setIdx]
+        guard row.done && !row.warmup else { return }
+        var next = state
+        next.workout?.entries[entryIdx].sets[setIdx].stop = stop
+        if stop == "limit" {
+            next.workout?.entries[entryIdx].sets[setIdx].failure = true
+        } else if stop != nil || row.stop == "limit" {
+            next.workout?.entries[entryIdx].sets[setIdx].failure = nil
+        }
+        state = next
+        pendingStop = (exId: exId, setIdx: setIdx, stop: stop, until: Date().addingTimeInterval(6))
+        if lastTagTarget?.exId == exId && lastTagTarget?.setIdx == setIdx {
+            lastTagTarget = nil
+        }
+        Haptics.side()
+        let ev = SessionCore.stopEvent(
+            id: UUID().uuidString,
+            wid: wid,
+            exId: exId,
+            entryIdx: entryIdx,
+            setIdx: setIdx,
+            stop: stop,
+            at: (Date().timeIntervalSince1970 * 1000).rounded()
+        )
+        send(event: ev)
+    }
+
+    func dismissStopTagStrip() {
+        lastTagTarget = nil
     }
 
     /// The RIR answered: the set is logged as at Done, with it.
@@ -703,7 +768,26 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             if !self.isDemo { UserDefaults.standard.set(true, forKey: SessionStore.heardKey) }
         }
         let before = self.state
-        let next = SessionCore.applySnapshot(before, snap)
+        var next = SessionCore.applySnapshot(before, snap)
+        // Preserve optimistic stop tag until the phone snapshot echoes it or the short timeout elapses.
+        if let p = self.pendingStop {
+            if Date() >= p.until {
+                self.pendingStop = nil
+            } else if let ei = next.workout?.entries.firstIndex(where: { $0.id == p.exId }),
+                      let sets = next.workout?.entries[ei].sets,
+                      sets.indices.contains(p.setIdx) {
+                if sets[p.setIdx].stop == p.stop {
+                    self.pendingStop = nil
+                } else {
+                    next.workout?.entries[ei].sets[p.setIdx].stop = p.stop
+                    if p.stop == "limit" {
+                        next.workout?.entries[ei].sets[p.setIdx].failure = true
+                    } else if p.stop != nil {
+                        next.workout?.entries[ei].sets[p.setIdx].failure = nil
+                    }
+                }
+            }
+        }
         self.state = next
         // Discarded there (#776): nothing of it is saved, and there is nothing to sum up. Also
         // when the phone already runs the next workout (no snapshot without one in between):
@@ -999,6 +1083,11 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         }
         stopRecording()
         state = next
+        if usesStopTags, e.mode == "reps", !e.sets[si].warmup, side == nil || side == "R", let wid = w.id, !wid.isEmpty {
+            lastTagTarget = StopTagTarget(wid: wid, exId: e.id, entryIdx: ei, setIdx: si)
+        } else if side == nil || side == "R" {
+            lastTagTarget = nil
+        }
         setStartedAt = now
         picked[ei] = nil
         noteActivity()
@@ -1737,7 +1826,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
         if screen != "empty" { apply(json: screen == "idle" ? SessionStore.demoReadyJSON : SessionStore.demoJSON) }
         DispatchQueue.main.async {
             switch screen {
-            case "set", "weight", "rest", "offline", "edit-weight", "edit-reps", "nowplaying", "actions", "actions-offline", "actions-oldphone", "exercise-info": self.picked[0] = 2
+            case "set", "weight", "rest", "stop-tags", "offline", "edit-weight", "edit-reps", "nowplaying", "actions", "actions-stop", "actions-offline", "actions-oldphone", "exercise-info": self.picked[0] = 2
             case "rest-warmup": self.picked[0] = 0
             case "failure-tags", "actions-clean", "picker-add", "picker-replace": self.state.entryIndex = 4
             case "rate": self.rateWorkout = "demo"
@@ -1761,7 +1850,14 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
                 if show == "noclip" { self.state.settings.show = WatchShow(clip: false) }
             }
             self.loadTargets()
-            if screen == "rest" { self.startRest(until: Date().addingTimeInterval(83), notify: false) }
+            if screen == "rest" || screen == "rest-bodyweight" || screen == "rest-warmup" || screen == "stop-tags" { self.startRest(until: Date().addingTimeInterval(83), notify: false) }
+            if screen == "stop-tags" || screen == "actions-stop" {
+                self.state.settings.effort = "stop"
+                self.state.settings.weeklyLimitExId = "e1"
+                if let e0 = self.state.workout?.entries.first {
+                    self.lastTagTarget = StopTagTarget(wid: "demo", exId: e0.id, entryIdx: 0, setIdx: 1)
+                }
+            }
             if screen == "hold" { self.startHold() }
             if screen == "offline" || screen == "actions-offline" { self.reachable = false; self.queued = 3 }
             if screen == "actions-oldphone" { self.state.settings.edits = nil }

@@ -116,12 +116,13 @@ def install(app, store):
         state = doc()
         buf = io.StringIO()
         out = csv.writer(buf)
-        out.writerow(["date", "workout", "exercise_id", "exercise", "set", "warmup", "done", "weight", "reps", "rir", "hr_avg", "unit"])
+        out.writerow(["date", "workout", "exercise_id", "exercise", "set", "warmup", "done", "weight", "reps", "rir", "hr_avg", "unit", "stop"])
         u = S.unit(state)
         for w in reversed(S.workouts(state)):
             for e in S.entries(w):
                 for i, x in enumerate(S.sets(e), 1):
                     hr = x.get("hr") if isinstance(x.get("hr"), dict) else {}
+                    stop_val = x.get("stop", "") if not S.is_warmup(x) and x.get("stop") in ("easy", "slowed", "limit", "pain") else ""
                     out.writerow([
                         S.day(w),
                         w.get("name") or "",
@@ -135,6 +136,7 @@ def install(app, store):
                         x.get("rir", ""),
                         hr.get("avg", ""),
                         u,
+                        stop_val,
                     ])
         return Response(
             buf.getvalue(),

@@ -574,7 +574,7 @@ public enum Session {
         var next = row
         let side: JSONValue = .object(["w": .number(w), "r": .number(half), "done": .bool(false)])
         next["sides"] = .object(["L": side, "R": side])
-        next["rir"] = nil; next["rpe"] = nil
+        next["rir"] = nil; next["rpe"] = nil; next["stop"] = nil
         return syncSides(next)
     }
 
@@ -583,13 +583,14 @@ public enum Session {
         func sideOf(_ v: JSONValue?) -> Object {
             let o = v?.object ?? [:]
             var out: Object = ["w": .number(n(o["w"])), "r": .number(n(o["r"])), "done": .bool(o["done"] == .bool(true))]
-            for k in ["rir", "rpe"] where o[k] != nil && o[k] != .null { out[k] = o[k] }
+            for k in ["rir", "rpe", "stop"] where o[k] != nil && o[k] != .null { out[k] = o[k] }
             if o["weightOrigin"] == .string("manual") { out["weightOrigin"] = o["weightOrigin"] }
             if o["type"] == .string("dropset") || o["type"] == .string("restpause") || o["type"] == .string("myorep") { out["type"] = o["type"] }
             for k in ["drops", "clusters"] where o[k]?.arrayValue != nil { out[k] = o[k] }
             return out
         }
         let L = sideOf(sides["L"]), R = sideOf(sides["R"])
+        let existingStop = EffortStop.parse(row["stop"])
         var out = row
         out["sides"] = .object(["L": .object(L), "R": .object(R)])
         out["r"] = .number(n(L["r"]) + n(R["r"]))
@@ -598,6 +599,13 @@ public enum Session {
         for k in ["rir", "rpe", "drops", "clusters", "type"] { out[k] = nil }
         let rirs = [L["rir"], R["rir"]].compactMap { $0?.numberValue }, rpes = [L["rpe"], R["rpe"]].compactMap { $0?.numberValue }
         if let v = rirs.min() { out["rir"] = .number(v) } else if let v = rpes.max() { out["rpe"] = .number(v) }
+        if let aggStop = EffortStop.maxSeverity(EffortStop.parse(L["stop"]), EffortStop.parse(R["stop"])) {
+            out["stop"] = .string(aggStop.rawValue)
+        } else if let existingStop {
+            out["stop"] = .string(existingStop.rawValue)
+        } else {
+            out["stop"] = nil
+        }
         if let t = L["type"] ?? R["type"] { out["type"] = t }
         return .object(out)
     }
@@ -888,23 +896,32 @@ public enum Session {
     }
 
     /// Marks a row (or one side of a per-side row) done or not, stamping when (`at`, ms).
+    /// Timestamp hygiene:
+    /// - Straight set: stamps `at` only on `!done -> done` transition (or when `at` is missing);
+    ///   idempotent `done -> done` preserves existing `at` and `startedAt`. Untick + re-tick re-stamps `at`.
+    /// - Per-side set: ticking L stamps provisional `at` on `!done -> done`; ticking R stamps final `at`
+    ///   on `!done -> done`.
     public static func settingDone(_ row: JSONValue, _ isDone: Bool, side: String? = nil, at: Double) -> JSONValue {
         guard case .object(var o) = row else { return row }
+        let hasAt = (o["at"]?.numberValue ?? 0) > 0
         if let side, var sides = o["sides"]?.object, var one = sides[side]?.object {
+            let wasSideDone = one["done"] == .bool(true)
             one["done"] = .bool(isDone)
             sides[side] = .object(one)
             o["sides"] = .object(sides)
-            if isDone { o["at"] = .number(at) }
+            if isDone && (!wasSideDone || !hasAt) { o["at"] = .number(at) }
             return syncSides(o)
         }
         if isSideSet(row), var sides = o["sides"]?.object {
+            let wasDone = o["done"] == .bool(true)
             for k in ["L", "R"] { if case .object(var one)? = sides[k] { one["done"] = .bool(isDone); sides[k] = .object(one) } }
             o["sides"] = .object(sides)
-            if isDone { o["at"] = .number(at) }
+            if isDone && (!wasDone || !hasAt) { o["at"] = .number(at) }
             return syncSides(o)
         }
+        let wasDone = o["done"] == .bool(true)
         o["done"] = .bool(isDone)
-        if isDone { o["at"] = .number(at) }
+        if isDone && (!wasDone || !hasAt) { o["at"] = .number(at) }
         return .object(o)
     }
 

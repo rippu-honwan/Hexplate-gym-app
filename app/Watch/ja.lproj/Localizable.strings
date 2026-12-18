@@ -101,3 +101,9 @@
 "Muscles" = "対象部位";
 "Notes" = "メモ";
 "No extra details" = "詳細情報はありません";
+
+/* Stage 1a: Observable effort tags */
+"Slowed" = "減速";
+"Limit" = "限界";
+"Pain / Form" = "痛み／フォーム";
+"Weekly Limit check-in" = "週1限界チェック";

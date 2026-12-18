@@ -157,10 +157,12 @@ public enum AutoRegulation {
         let doneDisplay = Session.weightToDisplay(doneStoredW, storedUnit: storedUnit, displayUnit: displayUnit)
         let nextDisplay = Session.weightToDisplay(nextStoredW, storedUnit: storedUnit, displayUnit: displayUnit)
 
+        let stop = EffortStop.of(doneRow)
+        if stop == .pain { return nil }
         let rir = doneRow["rir"]?.numberValue
         let rpe = doneRow["rpe"]?.numberValue
-        let failure = doneRow["failure"] == .bool(true)
-        let effectiveRIR: Double? = rir ?? rpe.map { max(0, 10 - $0) }
+        let failure = doneRow["failure"] == .bool(true) || stop == .limit
+        let effectiveRIR: Double? = rir ?? rpe.map { max(0, 10 - $0) } ?? EffortStop.transitionalRir(stop)
 
         // Determine direction and reason conservatively.
         let decision: (Direction, Reason)?

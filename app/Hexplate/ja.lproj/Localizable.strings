@@ -1986,3 +1986,22 @@
 "Used for cardio speed (treadmill, bike)." = "有酸素種目の速度表示に使用します（トレッドミル、バイクなど）。";
 "Watch motion files are always uploaded to your server regardless of sync write mode." = "同期書き込み設定に関わらず、Watchのモーションデータは常にサーバーへ送信されます。";
 "Wathan" = "Wathan";
+
+/* Stage 1a: Observable effort tags */
+"Effort tags" = "負荷タグ";
+"Tap Easy, Slowed, Limit, or Pain/Form after a set — no abstract numbers." = "セット後に余裕・減速・限界・痛み／フォームを選ぶだけ。抽象的な数値は不要です。";
+"Optional effort tags (Easy, Slowed, Limit) or legacy RIR / 1–10 RPE." = "任意の負荷タグ（余裕・減速・限界）または従来の RIR／1–10 RPE。";
+"Effort tags record what happened on the last rep without guessing numbers. Switching scales never deletes past ratings." = "負荷タグは最後の1回の実際の動きを記録し、数値を推測する必要がありません。切り替えても過去の記録は消えません。";
+"Tag how each set finished (Easy, Slowed, Limit) or rate RIR / 1–10 RPE and track effort in Analysis." = "各セットの終わり方（余裕・減速・限界）をタグ付け、または RIR／1–10 RPE を記録して分析で確認します。";
+"Weekly check-in: take the last set to Limit if it feels safe." = "週1回チェック：安全なら最終セットを限界まで行ってみましょう。";
+"Dismiss check-in" = "チェックを閉じる";
+"Effort tag" = "負荷タグ";
+"Easy" = "余裕";
+"Slowed" = "減速";
+"Limit" = "限界";
+"Pain" = "痛み";
+"Pain / Form" = "痛み／フォーム";
+"Easy · All reps fast" = "余裕・全回スムーズ";
+"Slowed · Last rep slowed" = "減速・最後が明確に遅い";
+"Limit · Could not do another" = "限界・もう1回できない";
+"Pain / Form · Stopped early" = "痛み／フォーム・途中で中止";

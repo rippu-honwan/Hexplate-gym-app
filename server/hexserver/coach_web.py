@@ -771,6 +771,27 @@ def _is_warmup_row(row: Object | None) -> bool:
     return row.get("warmup") is True
 
 
+_STOP_TRANSITIONAL_RIR: dict[str, float] = {
+    "limit": 0.0,
+    "slowed": 1.5,
+    "easy": 4.0,
+}
+
+
+def _stop_of(row: Object | None) -> str | None:
+    if row is None or _is_warmup_row(row):
+        return None
+    raw = row.get("stop")
+    if not isinstance(raw, str):
+        return None
+    tok = raw.strip().lower()
+    return tok if tok in ("easy", "slowed", "limit", "pain") else None
+
+
+def _is_pain(row: Object | None) -> bool:
+    return _stop_of(row) == "pain"
+
+
 def _rir(row: Object | None) -> float | None:
     if row is None:
         return None
@@ -779,6 +800,9 @@ def _rir(row: Object | None) -> float | None:
     if row.get("rpe") is not None:
         v = _numeric(row["rpe"])
         return None if v is None else 10 - v
+    stop = _stop_of(row)
+    if stop in _STOP_TRANSITIONAL_RIR:
+        return _STOP_TRANSITIONAL_RIR[stop]
     return 0.0 if row.get("failure") is True and not _is_warmup_row(row) else None
 
 
@@ -979,12 +1003,14 @@ def _session_bests(w: Object, o: _Opts) -> dict[str, float]:
         if _is_assisted_cfg({"id": entry.get("id")}):
             continue
         for set_ in _rows(entry):
-            if not _done(set_):
+            if not _done(set_) or _is_pain(set_):
                 continue
             pair = _obj(set_.get("sides")) or {}
             sides = ([s for s in (_obj(pair.get("L")) or {}, _obj(pair.get("R")) or {}) if _done(s)]
                      if _is_side_set(set_) else [set_])
             for side in sides:
+                if _is_pain(side):
+                    continue
                 reps = _numeric(side.get("r"))
                 logged = _rir(side)
                 if logged is None:

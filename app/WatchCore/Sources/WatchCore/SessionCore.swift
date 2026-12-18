@@ -372,6 +372,27 @@ enum SessionCore {
         !entry.isCardio && !row.warmup
     }
 
+    /// Index of the most recently completed non-warmup working set in a reps-mode exercise, or `nil`.
+    /// Used by Watch Pain / Form and post-set effort tagging (only completed working sets are valid targets).
+    static func lastCompletedWorkSetIndex(in entry: Entry) -> Int? {
+        guard entry.mode == "reps" else { return nil }
+        return entry.sets.lastIndex { $0.done && !$0.warmup }
+    }
+
+    /// Builds an outbox-queued FIFO `setStop` event payload (`stop == nil` clears the tag).
+    static func stopEvent(id: String, wid: String, exId: String, entryIdx: Int, setIdx: Int, stop: String?, at: Double) -> [String: Any] {
+        [
+            "id": id,
+            "type": "setStop",
+            "wid": wid,
+            "exId": exId,
+            "entryIdx": entryIdx,
+            "setIdx": setIdx,
+            "stop": stop ?? "",
+            "at": at,
+        ]
+    }
+
     /// Whether warm-up/work conversion is allowed at `setIdx` without shifting any other row index:
     /// `on` (work -> warmup) only at the first non-warmup row when another working set remains;
     /// `off` (warmup -> work) only at the last warmup row.
@@ -655,6 +676,11 @@ enum Effort {
     struct Rating: Equatable {
         var kind: String
         var value: Double
+    }
+
+    /// True when the phone profile uses Stage 1 observable effort tags (`"stop"` capability flag).
+    static func usesStopTags(_ kind: String?) -> Bool {
+        kind == "stop"
     }
 
     /// The scale's values from easy to hard, nil for a scale the watch does not know.

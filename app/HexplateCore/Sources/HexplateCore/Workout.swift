@@ -234,6 +234,8 @@ public struct WorkoutSet: Decodable, Equatable, Sendable {
     public let sides: [String: WorkoutSet]
     public let rir: Double?
     public let rpe: Double?
+    /// Observable end-of-set effort tag (`"easy" | "slowed" | "limit" | "pain"`). Never set on a warm-up.
+    public let stop: String?
     /// Taken to failure. Never true for a warm-up.
     public let failure: Bool
     public let heartRate: HeartRate?
@@ -251,7 +253,7 @@ public struct WorkoutSet: Decodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case w, r, sec, min, speed, incline, done, phase, warmup, type, drops, clusters, sides
-        case rir, rpe, failure, hr, vel, video, at, mode, unit, seconds, durationSec, reps, actualReps
+        case rir, rpe, stop, failure, hr, vel, video, at, mode, unit, seconds, durationSec, reps, actualReps
     }
 
     public init(from decoder: Decoder) throws {
@@ -277,6 +279,7 @@ public struct WorkoutSet: Decodable, Equatable, Sendable {
         sides = (try? c.decode([String: WorkoutSet].self, forKey: .sides)) ?? [:]
         rir = c.number(.rir)
         rpe = c.number(.rpe)
+        stop = isWarmup ? nil : c.string(.stop).flatMap { EffortStop(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())?.rawValue }
         failure = c.bool(.failure) == true && !isWarmup
         heartRate = try? c.decode(HeartRate.self, forKey: .hr)
         velocity = try? c.decode(Velocity.self, forKey: .vel)

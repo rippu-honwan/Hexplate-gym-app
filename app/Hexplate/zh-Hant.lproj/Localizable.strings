@@ -1986,3 +1986,22 @@
 "Used for cardio speed (treadmill, bike)." = "用於有氧動作的速度顯示（跑步機、飛輪等）。";
 "Watch motion files are always uploaded to your server regardless of sync write mode." = "不論同步寫入開關是否開啟，Watch 動作紀錄檔都會自動上傳至伺服器。";
 "Wathan" = "Wathan";
+
+/* Stage 1a: Observable effort tags */
+"Effort tags" = "費力標籤";
+"Tap Easy, Slowed, Limit, or Pain/Form after a set — no abstract numbers." = "完成一組後輕點輕鬆、變慢、極限或疼痛／姿勢——無需估抽象數字。";
+"Optional effort tags (Easy, Slowed, Limit) or legacy RIR / 1–10 RPE." = "可選費力標籤（輕鬆、變慢、極限）或舊版 RIR／1–10 RPE。";
+"Effort tags record what happened on the last rep without guessing numbers. Switching scales never deletes past ratings." = "費力標籤記錄最後一下的實際表現，無需猜測數字。切換方式不會刪除過往紀錄。";
+"Tag how each set finished (Easy, Slowed, Limit) or rate RIR / 1–10 RPE and track effort in Analysis." = "標記每組完成狀態（輕鬆、變慢、極限）或評分 RIR／1–10 RPE，並在分析頁追蹤。";
+"Weekly check-in: take the last set to Limit if it feels safe." = "每週校準：如感覺安全，可把最後一組做到極限。";
+"Dismiss check-in" = "關閉校準提示";
+"Effort tag" = "費力標籤";
+"Easy" = "輕鬆";
+"Slowed" = "變慢";
+"Limit" = "極限";
+"Pain" = "疼痛";
+"Pain / Form" = "疼痛／姿勢";
+"Easy · All reps fast" = "輕鬆・全程順暢";
+"Slowed · Last rep slowed" = "變慢・最後一下明顯變慢";
+"Limit · Could not do another" = "極限・無法再做一下";
+"Pain / Form · Stopped early" = "疼痛／姿勢・提前停止";

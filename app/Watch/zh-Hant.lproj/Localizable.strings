@@ -101,3 +101,9 @@
 "Muscles" = "主要肌群";
 "Notes" = "備註";
 "No extra details" = "沒有額外資訊";
+
+/* Stage 1a: Observable effort tags */
+"Slowed" = "變慢";
+"Limit" = "極限";
+"Pain / Form" = "疼痛／姿勢";
+"Weekly Limit check-in" = "每週極限校準";

@@ -73,6 +73,7 @@ public enum WatchLink {
         var out: Object = ["w": num(o["w"]), "r": num(o["r"]), "sec": num(o["sec"]), "done": .bool(Session.truthy(o["done"])), "warmup": .bool(Session.isWarmup(s))]
         if let at = n(o["at"]), at != 0 { out["at"] = .number(at) }
         if SetEdit.isFailure(s) { out["failure"] = .bool(true) }
+        if let stop = EffortStop.of(o) { out["stop"] = .string(stop.rawValue) }
         if let t = o["type"]?.stringValue, !t.isEmpty { out["type"] = .string(t) }
         if Session.isSideSet(s), let sides = o["sides"]?.object {
             func row(_ v: JSONValue?) -> JSONValue {
@@ -221,9 +222,12 @@ public enum WatchLink {
         let bw = BodyData.weights(s).last?.weight
         var settings: Object = ["health": .bool(health), "lang": .string(lang), "weighIn": .bool(s["weighIn"] != .bool(false)), "edits": .bool(true)]
         if let bw { settings["lastBw"] = .number(bw) }
-        if let e = s["effort"]?.stringValue, ["rir", "rpe"].contains(e) { settings["effort"] = .string(e) }
+        if let e = EffortStop.effectiveMode(s) { settings["effort"] = .string(e) }
         if s["autoHolds"] == .bool(true) { settings["autoHolds"] = .bool(true) }
         if Modules.isOn(s, "effort") && s["velRirHint"] == .bool(true) { settings["velRirHint"] = .bool(true) }
+        if let checkIn = EffortStop.weeklyLimitCheckInExerciseId(s, now: Day.noon(today), catalog: c) {
+            settings["weeklyLimitExId"] = .string(checkIn)
+        }
         snap["settings"] = .object(settings)
         guard let a = s["active"]?.object, let entries = a["entries"]?.arrayValue else { return snap }
         let ps = ProfileSettings(s)
@@ -308,17 +312,25 @@ public enum WatchLink {
         func write(_ set: inout Object, _ f: Object) {
             let cur = side.flatMap { set["sides"]?.object?[$0]?.object } ?? set
             if Session.isWarmup(.object(set)) && ((f["w"] != nil && f["w"] != cur["w"]) || (f["r"] != nil && f["r"] != cur["r"])) { set["edited"] = .bool(true) }
+            // Timestamp hygiene: fill `at` / `startedAt` only when missing on target set (never overwrite on Watch resend).
+            var clean = f
+            if (n(set["at"]) ?? 0) > 0 {
+                // For per-side sets, allow R-side completion to advance provisional L `at`, but never overwrite on resend.
+                let advancingRightSide = side == "R" && f["done"] == .bool(true) && set["sides"]?.object?["R"]?.object?["done"] != .bool(true)
+                if !advancingRightSide { clean["at"] = nil }
+            }
+            if (n(set["startedAt"]) ?? 0) > 0 { clean["startedAt"] = nil }
             if let side, Session.isSideSet(.object(set)), var sides = set["sides"]?.object {
                 var one = sides[side]?.object ?? [:]
-                for k in ["w", "r", "rpe", "rir"] { if let v = f[k], v != .null { one[k] = v } }
-                if f["done"] == .bool(true) { one["done"] = .bool(true) }
+                for k in ["w", "r", "rpe", "rir", "stop"] { if let v = clean[k], v != .null { one[k] = v } }
+                if clean["done"] == .bool(true) { one["done"] = .bool(true) }
                 sides[side] = .object(one)
                 set["sides"] = .object(sides)
                 var agg = Session.syncSides(set).object ?? set
-                for (k, v) in f where !["w", "r", "done", "rpe", "rir"].contains(k) { agg[k] = v }
+                for (k, v) in clean where !["w", "r", "done", "rpe", "rir", "stop"].contains(k) { agg[k] = v }
                 set = agg
             } else {
-                set.merge(f) { $1 }
+                set.merge(clean) { $1 }
             }
         }
         func patch(_ w: inout Object, saved: Bool) -> Bool {
@@ -344,6 +356,72 @@ public enum WatchLink {
         guard var list = s["workouts"]?.arrayValue, let k = list.firstIndex(where: { $0.object?["id"]?.stringValue == wid }), var w = list[k].object else { return false }
         let ok = patch(&w, saved: true)
         list[k] = .object(w); s["workouts"] = .array(list)
+        return ok
+    }
+
+    /// Applies an observable `EffortStop` tag (or clears it when `nil`) to a completed, non-warmup,
+    /// reps-mode working set in either the active workout or a saved workout (by `wid`), regardless
+    /// of `ifNewer`, removing keys rather than writing JSON nulls and bumping saved workout `_ts`.
+    @discardableResult
+    public static func patchStop(
+        _ s: inout Object,
+        wid: String,
+        exId: String,
+        entryIdx: Int,
+        setIdx: Int,
+        stop: EffortStop?,
+        now: Double,
+        catalog c: ExerciseCatalog
+    ) -> Bool {
+        func applyTo(_ w: inout Object, saved: Bool) -> Bool {
+            guard var entries = w["entries"]?.arrayValue,
+                  let i = resolveEntryIndex(in: entries, exId: exId, entryIdx: entryIdx),
+                  var e = entries[i].object,
+                  var sets = e["sets"]?.arrayValue,
+                  sets.indices.contains(setIdx),
+                  var set = sets[setIdx].object else { return false }
+            let id = e["id"]?.stringValue ?? ""
+            var cfg = e["target"]?.object ?? [:]
+            cfg["id"] = .string(id)
+            guard Session.mode(cfg, c) == "reps",
+                  !Recovery.isWarmupRow(set),
+                  Session.done(.object(set)) else { return false }
+            // Side sets: tag at whole-set aggregate level (clear any per-side stop to keep aggregate authoritative).
+            if Session.isSideSet(.object(set)), var sides = set["sides"]?.object {
+                for sideKey in ["L", "R"] {
+                    if var one = sides[sideKey]?.object {
+                        one["stop"] = nil
+                        sides[sideKey] = .object(one)
+                    }
+                }
+                set["sides"] = .object(sides)
+            }
+            let before = set
+            EffortStop.apply(stop, to: &set)
+            if set == before { return false }
+            sets[setIdx] = .object(set)
+            e["sets"] = .array(sets)
+            entries[i] = .object(e)
+            w["entries"] = .array(entries)
+            if saved {
+                let prevTs = w["_ts"]?.num ?? 0
+                w["_ts"] = .number(max(now, prevTs + 1))
+            }
+            return true
+        }
+        if var a = s["active"]?.object, a["id"]?.stringValue == wid {
+            let ok = applyTo(&a, saved: false)
+            if ok { s["active"] = .object(a) }
+            return ok
+        }
+        guard var list = s["workouts"]?.arrayValue,
+              let k = list.firstIndex(where: { $0.object?["id"]?.stringValue == wid }),
+              var w = list[k].object else { return false }
+        let ok = applyTo(&w, saved: true)
+        if ok {
+            list[k] = .object(w)
+            s["workouts"] = .array(list)
+        }
         return ok
     }
 
@@ -458,6 +536,19 @@ public enum WatchLink {
             let wasDone = side.flatMap { row?.object?["sides"]?.object?[$0] }.map(Session.done) ?? Session.done(row)
             let ok = patchSet(&s, wid: target, exId: ref.exId, entryIdx: ref.entryIdx, setIdx: ref.setIdx, side: side, f, ifNewer: ours ? nil : at)
             if ours, ok, !wasDone, let i, let row, !Session.isWarmup(row), side == nil || side == "R" { return .tick(entryIdx: i, at: at) }
+        case "setStop":
+            let target = ours ? active!["id"]?.stringValue ?? "" : wid ?? ""
+            guard !target.isEmpty else { return .none }
+            let rawStop = ev["stop"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let parsed: EffortStop?
+            if rawStop.isEmpty {
+                parsed = nil
+            } else if let valid = EffortStop(rawValue: rawStop.lowercased()) {
+                parsed = valid
+            } else {
+                return .none
+            }
+            patchStop(&s, wid: target, exId: ref.exId, entryIdx: ref.entryIdx, setIdx: ref.setIdx, stop: parsed, now: at ?? now, catalog: c)
         case "setHr":
             var f: Object = [:]
             if let h = hr(ev["hr"]) { f["hr"] = h }

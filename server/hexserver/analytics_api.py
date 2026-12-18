@@ -797,6 +797,7 @@ def install(app, store) -> None:
                             "sec": S.num(part.get("sec")),
                             "min": S.num(part.get("min")),
                             "rir": S.num(part.get("rir")),
+                            "stop": None if warmup else (coach_web._stop_of(part) or coach_web._stop_of(s)),
                             "hrAvg": S.num(hr.get("avg")),
                         })
                 else:
@@ -811,6 +812,7 @@ def install(app, store) -> None:
                         "sec": S.num(s.get("sec")),
                         "min": S.num(s.get("min")),
                         "rir": S.num(s.get("rir")),
+                        "stop": None if warmup else coach_web._stop_of(s),
                         "hrAvg": S.num(hr.get("avg")),
                     })
             entries_out.append({

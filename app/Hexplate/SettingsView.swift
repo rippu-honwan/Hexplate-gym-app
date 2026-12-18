@@ -118,12 +118,13 @@ struct SettingsView: View {
             if Modules.isOn(model.root, "effort") {
                 choiceRow(
                     title: "Effort per set",
-                    subtitle: "Optional effort rating per set — RIR or 1–10 RPE.",
-                    key: "effort",
+                    subtitle: "Optional effort tags (Easy, Slowed, Limit) or legacy RIR / 1–10 RPE.",
                     options: Self.effortOptions,
-                    fallback: "none",
-                    footer: "Both scales measure how close you trained to failure — RPE 8 equals about 2 reps in reserve. Switching scales never deletes past ratings."
-                )
+                    selection: EffortStop.settingsChoice(model.root),
+                    footer: "Effort tags record what happened on the last rep without guessing numbers. Switching scales never deletes past ratings."
+                ) { next in
+                    model.set("effort", .string(next))
+                }
             }
             ProfileToggle(title: "Compare sets with last time", key: "setTrend", fallback: true,
                           subtitle: "A small ↑, = or ↓ on each set you finish, against the same set last time.")
@@ -418,6 +419,7 @@ struct SettingsView: View {
     // MARK: Rows bound to the document
 
     private static let effortOptions: [SettingsChoiceOption<String>] = [
+        .init(value: "stop", title: "Effort tags", detail: "Tap Easy, Slowed, Limit, or Pain/Form after a set — no abstract numbers."),
         .init(value: "none", title: "Off", detail: "Log weight and reps only."),
         .init(value: "rir", title: "Reps in reserve", detail: "How many more reps you could have done (e.g. RIR 2 = 2 left in the tank)."),
         .init(value: "rpe", title: "RPE", detail: "How hard the set felt from 1 to 10 (e.g. RPE 8 ≈ 2 reps left)."),

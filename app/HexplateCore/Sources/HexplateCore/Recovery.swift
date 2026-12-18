@@ -49,12 +49,15 @@ public enum Recovery {
         return row["warmup"] == .bool(true)
     }
 
-    /// `rirOf`: rated reps in reserve, RPE turned into RIR, or 0 for a set taken to failure.
+    /// `rirOf`: rated reps in reserve, RPE turned into RIR, in-memory `stop` transitional bridge
+    /// (`limit -> 0`, `slowed -> 1.5`, `easy -> 4.0`; `pain` returns `nil` to keep normal dose),
+    /// or 0 for a set taken to failure.
     // ponytail: a rating stored as a string is read as its number; JavaScript would concatenate it.
     static func rir(_ row: Object?) -> Double? {
         guard let row else { return nil }
         if let v = row["rir"], v != .null { return numeric(v) }
         if let v = row["rpe"], v != .null { return numeric(v).map { 10 - $0 } }
+        if let mapped = EffortStop.transitionalRir(EffortStop.of(row)) { return mapped }
         return row["failure"] == .bool(true) && !isWarmupRow(row) ? 0 : nil
     }
 
@@ -206,10 +209,12 @@ public enum Recovery {
             let id = entry["id"]?.stringValue ?? ""
             if Session.isAssisted(["id": entry["id"] ?? .null], c) { continue }
             for set in rows(entry) where done(set) {
+                if EffortStop.isPain(set) { continue }
                 let pair = set["sides"]?.object
                 let sides: [Object] = Session.isSideSet(.object(set))
                     ? [pair?["L"]?.object ?? [:], pair?["R"]?.object ?? [:]].filter { done($0) } : [set]
                 for side in sides {
+                    if EffortStop.isPain(side) { continue }
                     let reps = numeric(side["r"])
                     let logged = rir(side) ?? rir(set)
                     let eff = reps.map { r in logged.map { r + $0 } ?? r }

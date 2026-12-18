@@ -324,27 +324,57 @@ public enum SetEdit {
         row.object?["failure"] == .bool(true) && !Recovery.isWarmupRow(row.object)
     }
 
-    /// Sets failure on or off idempotently for the whole set (no-op for warm-ups).
+    /// Sets failure on or off idempotently for the whole set (no-op for warm-ups), keeping `stop` consistent.
     public static func setFailure(_ rows: [JSONValue], _ i: Int, on: Bool) -> [JSONValue] {
         guard rows.indices.contains(i), !Recovery.isWarmupRow(rows[i].object) else { return rows }
         var next = rows
         let s = span(rows, i)
         for j in s.start..<(s.start + s.count) {
             guard var r = next[j].object, !Recovery.isWarmupRow(r) else { continue }
-            r["failure"] = on ? .bool(true) : nil
+            EffortStop.syncFailure(on, on: &r)
             next[j] = .object(r)
         }
         return next
     }
 
-    /// Taken to failure, on or off for the whole set.
+    /// Taken to failure, on or off for the whole set (openGym JS parity in `EditGoldenTests`).
+    /// Keeps existing `stop` consistent without injecting `"stop"` onto legacy rows that carry none.
     public static func toggleFailure(_ rows: [JSONValue], _ i: Int) -> [JSONValue] {
         guard rows.indices.contains(i) else { return rows }
         var next = rows
         let s = span(rows, i), on = !isFailure(rows[i])
         for j in s.start..<(s.start + s.count) where isFailure(next[j]) != on {
             guard var r = next[j].object else { continue }
-            r["failure"] = r["failure"] == .bool(true) ? nil : .bool(true)
+            let turningOn = r["failure"] != .bool(true)
+            r["failure"] = turningOn ? .bool(true) : nil
+            if turningOn {
+                if r["stop"] != nil { r["stop"] = .string(EffortStop.limit.rawValue) }
+            } else if EffortStop.parse(r["stop"]) == .limit {
+                r["stop"] = nil
+            }
+            next[j] = .object(r)
+        }
+        return next
+    }
+
+    /// Applies an observable `EffortStop` tag (or clears it when `nil`) for the whole set span,
+    /// keeping `failure` consistent without touching `at` or `startedAt`.
+    public static func setStop(_ rows: [JSONValue], _ i: Int, _ stop: EffortStop?) -> [JSONValue] {
+        guard rows.indices.contains(i), !Recovery.isWarmupRow(rows[i].object) else { return rows }
+        var next = rows
+        let s = span(rows, i)
+        for j in s.start..<(s.start + s.count) {
+            guard var r = next[j].object, !Recovery.isWarmupRow(r) else { continue }
+            if var sides = r["sides"]?.object {
+                for sideKey in ["L", "R"] {
+                    if var one = sides[sideKey]?.object, one["stop"] != nil {
+                        one["stop"] = nil
+                        sides[sideKey] = .object(one)
+                    }
+                }
+                r["sides"] = .object(sides)
+            }
+            EffortStop.apply(stop, to: &r)
             next[j] = .object(r)
         }
         return next
@@ -426,7 +456,7 @@ public enum SetEdit {
     }
 
     static let notCopied = ["done", "at", "planSec", "weightOrigin", "type", "drops", "clusters", "media", "vel", "video"]
-    static let addSetStrip = Set(notCopied + ["warmup", "phase", "failure", "note", "edited", "restSec", "rir", "rpe", "hr", "restHr", "startedAt", "checked"])
+    static let addSetStrip = Set(notCopied + ["warmup", "phase", "failure", "stop", "note", "edited", "restSec", "rir", "rpe", "hr", "restHr", "startedAt", "checked"])
     static func bare(_ r: Object) -> Object { r.filter { !notCopied.contains($0.key) } }
 
     /// Appends a fresh unticked working set at the end, copying the last working set (or last warm-up

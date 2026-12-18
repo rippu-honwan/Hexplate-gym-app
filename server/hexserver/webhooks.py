@@ -129,7 +129,10 @@ def _warmup(s):
 def _set_out(s):
     sides = s.get("sides")
     if isinstance(sides, dict) and sides.get("L") and sides.get("R"):
-        return {"sides": {"left": _set_out(sides["L"]), "right": _set_out(sides["R"])}}
+        out = {"sides": {"left": _set_out(sides["L"]), "right": _set_out(sides["R"])}}
+        if not _warmup(s) and s.get("stop") in ("easy", "slowed", "limit", "pain"):
+            out["stop"] = s["stop"]
+        return out
     o = {}
     for key, name in (("w", "weight"), ("r", "reps"), ("sec", "seconds"), ("min", "minutes"), ("speed", "speedKmh"),
                       ("incline", "incline"), ("rpe", "rpe"), ("rir", "rir")):
@@ -137,6 +140,8 @@ def _set_out(s):
             o[name] = s[key]
     if _warmup(s):
         o["warmup"] = True
+    elif s.get("stop") in ("easy", "slowed", "limit", "pain"):
+        o["stop"] = s["stop"]
     return o
 
 

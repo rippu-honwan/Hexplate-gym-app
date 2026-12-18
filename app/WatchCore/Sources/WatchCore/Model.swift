@@ -156,6 +156,8 @@ struct SetRow: Codable, Equatable {
     var sides: Sides?
     /// Taken to failure (working sets only; optional for backwards-compatible decode).
     var failure: Bool? = nil
+    /// Observable effort tag ("easy", "slowed", "limit", "pain"; optional for backwards-compatible decode).
+    var stop: String? = nil
     /// Special set type ("dropset", "restpause", "myorep"; optional for backwards-compatible decode).
     var type: String? = nil
 
@@ -196,6 +198,8 @@ struct WatchSettings: Codable, Equatable {
     var hrRest: Double?
     /// Display-only experimental velocity RIR hint on the Watch RIR screen (default off).
     var velRirHint: Bool?
+    /// Exercise ID eligible for an optional weekly Limit check-in (nil when none due).
+    var weeklyLimitExId: String? = nil
     /// Phone advertises support for Watch `edit` events (nil/false on older phones).
     var edits: Bool? = nil
 }

@@ -26,7 +26,7 @@ public enum SetLabel {
             return "\(Format.plain(minutes)) min @ \(num(shown)) \(settings.speedUnit == "mph" ? "mph" : "km/h")" + incline
         }
 
-        let fail = s.failure ? " F" : ""
+        let fail = (s.failure || s.stop == EffortStop.limit.rawValue) ? " F" : ""
         if mode == "time" {
             return Format.seconds(seconds) + ((s.weight ?? 0) > 0 ? " · \(num(s.weight ?? 0))" : "") + fail
         }
@@ -67,7 +67,12 @@ public enum SetLabel {
         func effort(_ side: WorkoutSet) -> String {
             if let rir = side.rir { return " (RIR \(num(rir)))" }
             if let rpe = side.rpe { return " (RPE \(num(rpe)))" }
-            return ""
+            switch side.stop {
+            case EffortStop.easy.rawValue: return " · Easy"
+            case EffortStop.slowed.rawValue: return " · Slowed"
+            case EffortStop.pain.rawValue: return " · Pain/Form"
+            default: return ""
+            }
         }
 
         if let (l, r) = s.perSide {

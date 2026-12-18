@@ -98,7 +98,7 @@ struct ModulesPage: View {
     @Environment(AppModel.self) private var model
 
     static let info: [String: (title: LocalizedStringKey, about: LocalizedStringKey, icon: String)] = [
-        "effort": ("Effort", "Rate how hard each set feels (reps left in reserve or 1–10 RPE) and track effort in Analysis.", "gauge.with.dots.needle.67percent"),
+        "effort": ("Effort", "Tag how each set finished (Easy, Slowed, Limit) or rate RIR / 1–10 RPE and track effort in Analysis.", "gauge.with.dots.needle.67percent"),
         "plates": ("Plates and warm-ups", "The plates to load under every set, and warm-ups that build themselves.", "circle.circle"),
         "strength": ("Strength levels", "Beginner to Elite for your main lifts, measured against your body weight.", "medal"),
         "body": ("Body", "Weigh-ins, measurements, progress photos and your weight goal.", "scalemass"),

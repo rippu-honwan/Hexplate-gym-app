@@ -629,6 +629,18 @@ def _apply_log_workout(nxt: Object, params: Object) -> tuple[list[str], Object]:
                     raise MCPWriteError(400, f"entries[{ei}].sets[{si}].rir must be between 0 and 10.")
                 s_obj["rir"] = float(rir)
 
+            if "stop" in raw_s and raw_s["stop"] is not None:
+                stop_raw = raw_s["stop"]
+                if not isinstance(stop_raw, str):
+                    raise MCPWriteError(400, f"entries[{ei}].sets[{si}].stop must be one of easy, slowed, limit, pain.")
+                stop_tok = stop_raw.strip().lower()
+                if stop_tok not in ("easy", "slowed", "limit", "pain"):
+                    raise MCPWriteError(400, f"entries[{ei}].sets[{si}].stop must be one of easy, slowed, limit, pain.")
+                if not warmup:
+                    s_obj["stop"] = stop_tok
+                    if stop_tok == "limit":
+                        s_obj["failure"] = True
+
             if not has_metric:
                 raise MCPWriteError(400, f"entries[{ei}].sets[{si}] must include reps, sec, or min.")
 

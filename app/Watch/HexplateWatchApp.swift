@@ -822,6 +822,14 @@ struct ExercisePage: View {
                             .font(.system(size: 13, weight: .semibold).monospacedDigit())
                             .foregroundStyle(.red)
                             .padding(.top, 1)
+                    } else if store.usesStopTags && store.state.settings.weeklyLimitExId == entry.id && si == entry.sets.lastIndex(where: { !$0.warmup }) {
+                        Text("Weekly Limit check-in")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Theme.accent)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .padding(.top, 1)
+                            .dynamicTypeSize(...DynamicTypeSize.large)
                     } else if store.show.showLast, let last = entry.last, !last.isEmpty {
                         Text("Last time: \(last)")
                             .font(.system(size: 11))
@@ -831,6 +839,13 @@ struct ExercisePage: View {
                             .padding(.top, 1)
                             .dynamicTypeSize(...DynamicTypeSize.large)
                     }
+                    if store.usesStopTags,
+                       let tag = store.lastTagTarget,
+                       tag.exId == entry.id,
+                       store.recordingSince == nil {
+                        EffortTagStrip(target: tag)
+                            .padding(.top, 2)
+                    }
                     Spacer(minLength: 2)
                     primaryButton(entry, current: current)
                     Spacer(minLength: 3)
@@ -838,6 +853,12 @@ struct ExercisePage: View {
                 } else {
                     if let end = store.restEndsAt, end > Date() {
                         RestStrip(end: end)
+                            .padding(.bottom, 4)
+                    }
+                    if store.usesStopTags,
+                       let tag = store.lastTagTarget,
+                       tag.exId == entry.id {
+                        EffortTagStrip(target: tag)
                             .padding(.bottom, 4)
                     }
                     let left = entry.sets.contains { !$0.done }
@@ -872,7 +893,7 @@ struct ExercisePage: View {
                 if current, SessionStore.demoScreen == "edit-weight" { editing = .weight }
                 if current, SessionStore.demoScreen == "edit-reps" { editing = .reps }
                 if current, let s = SessionStore.demoScreen,
-                   ["actions", "actions-offline", "actions-oldphone", "actions-clean", "exercise-info", "picker-add", "picker-replace"].contains(s) {
+                   ["actions", "actions-stop", "actions-offline", "actions-oldphone", "actions-clean", "exercise-info", "picker-add", "picker-replace"].contains(s) {
                     showActions = true
                 }
             }
@@ -1156,9 +1177,27 @@ struct ExerciseActionsSheet: View {
                                 ) {
                                     store.sendEdit(op: "addSet", entryIdx: idx, exId: exId)
                                 }
+                                if store.usesStopTags {
+                                    // Single control for Limit/Failure in stop mode (chips on ExercisePage);
+                                    // Pain / Form targets only the last completed working set (offline FIFO outbox).
+                                    let lastDone = SessionCore.lastCompletedWorkSetIndex(in: entry)
+                                    let isPain = lastDone.map { store.currentStop(exId: exId, entryIdx: idx, setIdx: $0) == "pain" } ?? false
+                                    actionRow(
+                                        title: Text("Pain / Form"),
+                                        systemImage: "exclamationmark.triangle",
+                                        active: isPain,
+                                        busy: false,
+                                        disabled: lastDone == nil
+                                    ) {
+                                        if let lastDone {
+                                            store.tagSet(entryIdx: idx, exId: exId, setIdx: lastDone, stop: isPain ? nil : "pain")
+                                            dismiss()
+                                        }
+                                    }
+                                }
                                 if let si, entry.sets.indices.contains(si) {
                                     let row = entry.sets[si]
-                                    if SessionCore.canSetFailure(entry: entry, row: row) {
+                                    if !store.usesStopTags && SessionCore.canSetFailure(entry: entry, row: row) {
                                         let isFail = row.failure == true
                                         actionRow(
                                             title: Text("Taken to failure"),
@@ -1994,6 +2033,72 @@ struct RestStrip: View {
             .allowsHitTesting(!dimmed)
         }
         .dynamicTypeSize(...DynamicTypeSize.large)
+    }
+}
+
+/// Compact 3-chip observable effort strip (`Easy · Slowed · Limit`) shown on ExercisePage after a
+/// completed working set in `"stop"` mode. Uses `ViewThatFits` so 40 mm Watch SE never truncates or
+/// pushes Done / stepper off the first screen across EN / ZH / JA and `demoAX`.
+private struct EffortTagStrip: View {
+    @EnvironmentObject var store: SessionStore
+    let target: SessionStore.StopTagTarget
+    @Environment(\.isLuminanceReduced) private var dimmed
+
+    private var selected: String? {
+        store.currentStop(exId: target.exId, entryIdx: target.entryIdx, setIdx: target.setIdx)
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            chipRow(compact: false)
+            chipRow(compact: true)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 22)
+        .dynamicTypeSize(...DynamicTypeSize.large)
+        .opacity(dimmed ? 0 : 1)
+        .allowsHitTesting(!dimmed)
+    }
+
+    private func chipRow(compact: Bool) -> some View {
+        HStack(spacing: compact ? 3 : 4) {
+            chip(id: "easy", title: Text("Easy"), icon: "bolt.fill", compact: compact)
+            chip(id: "slowed", title: Text("Slowed"), icon: "gauge.with.dots.needle.67percent", compact: compact)
+            chip(id: "limit", title: Text("Limit"), icon: "flame.fill", compact: compact)
+        }
+    }
+
+    private func chip(id: String, title: Text, icon: String, compact: Bool) -> some View {
+        let on = selected == id
+        return Button {
+            store.tagSet(entryIdx: target.entryIdx, exId: target.exId, setIdx: target.setIdx, stop: on ? nil : id)
+        } label: {
+            Group {
+                if compact {
+                    HStack(spacing: 2) {
+                        Image(systemName: icon)
+                            .font(.system(size: 9, weight: .semibold))
+                        title
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                } else {
+                    title
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .foregroundStyle(on ? Theme.ink : .white)
+            .padding(.horizontal, compact ? 5 : 7)
+            .frame(maxWidth: .infinity)
+            .frame(height: 20)
+            .background(Capsule().fill(on ? Theme.accent : Theme.dim))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

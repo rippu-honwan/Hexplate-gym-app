@@ -121,9 +121,16 @@ func weekSummary(_ w: [String: JSONValue], _ s: [String: JSONValue]) -> String {
     return parts.isEmpty ? String(localized: "Nothing set, progression as usual") : parts.joined(separator: " · ")
 }
 
-/// The RPE as the profile logs effort: "RPE 8", or "RIR 2".
+/// The RPE as the profile logs effort: "Slowed" / "Limit", "RIR 2", or "RPE 8".
 func rpeText(_ rpe: Double, _ s: [String: JSONValue]) -> String {
-    (s["effort"] == .string("rir") || (s["effort"] == nil && s["showRir"] == .bool(true))) ? "RIR \(Format.number(max(0, 10 - rpe)))" : "RPE \(Format.number(rpe))"
+    switch EffortStop.effectiveMode(s) {
+    case "stop":
+        return String(localized: String.LocalizationValue(EffortStop.programmeTargetLabel(forRpe: rpe)))
+    case "rir":
+        return "RIR \(Format.number(max(0, 10 - rpe)))"
+    default:
+        return "RPE \(Format.number(rpe))"
+    }
 }
 
 /// One programme: its name, weeks, schedule and each week's targets.

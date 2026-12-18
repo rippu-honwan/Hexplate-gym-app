@@ -36,7 +36,8 @@ milliseconds since 1970; dates are YYYY-MM-DD.
 - workouts(id, date, start_ms, end_ms, name, routine_id, volume, body_weight, session_effort)
 - sets(workout_id, entry_idx, set_idx, exercise_id, weight, reps, done, warmup, rir, hr, at_ms,
   started_at_ms, checked, raw) - one row per set; `raw` is the set's JSON as the app stored it.
-  Working sets: done = 1 AND warmup = 0. `rir` = reps in reserve.
+  Working sets: done = 1 AND warmup = 0. `rir` = reps in reserve; observable effort tags are read
+  via json_extract(raw, '$.stop') ('easy', 'slowed', 'limit', 'pain').
 - bodyweight(date, time, weight)
 - motion_files(name, recorded_at, exercise, set_no, kind, bytes, received_at) - the watch's motion
   CSVs; set recordings have kind NULL (other kinds: hr, watchlog, synclog).
