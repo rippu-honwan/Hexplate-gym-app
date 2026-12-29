@@ -1581,7 +1581,12 @@ private struct SetRow: View {
 
     /// Sets one field of the row (or of one side); nil removes it.
     private func set(_ key: String, _ v: Double?, _ side: String?) {
+        if key == "w" {
+            model.changeSets(entry) { [index] in $0 = Session.settingWeight($0, index, v, side: side) }
+            return
+        }
         edit { o in
+            if key == "r", side == "R" { o["rOrigin"] = .string("manual") }
             if let side, var sides = o["sides"]?.object, var one = sides[side]?.object {
                 one[key] = v.map(JSONValue.number)
                 sides[side] = .object(one)

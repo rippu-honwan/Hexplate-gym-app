@@ -535,6 +535,14 @@ public enum WatchLink {
             let row = i.flatMap { i in entries[i].object?["sets"]?.arrayValue.flatMap { $0.indices.contains(ref.setIdx) ? $0[ref.setIdx] : nil } }
             let wasDone = side.flatMap { row?.object?["sides"]?.object?[$0] }.map(Session.done) ?? Session.done(row)
             let ok = patchSet(&s, wid: target, exId: ref.exId, entryIdx: ref.entryIdx, setIdx: ref.setIdx, side: side, f, ifNewer: ours ? nil : at)
+            // As a tick on the phone: a new weight carries down, and the right side starts from the left's reps.
+            if ours, ok, !wasDone, let i, let row, var a = s["active"]?.object, var es = a["entries"]?.arrayValue,
+               es.indices.contains(i), var e = es[i].object, var sets = e["sets"]?.arrayValue, sets.indices.contains(ref.setIdx) {
+                let before = side.flatMap { row.object?["sides"]?.object?[$0]?.object } ?? row.object
+                if let w = f["w"], w != before?["w"] { sets = Session.settingWeight(sets, ref.setIdx, w.numberValue, side: side) }
+                if side == "L", case .object(var o) = sets[ref.setIdx] { Session.rightFollowsLeft(&o); sets[ref.setIdx] = Session.syncSides(o) }
+                e["sets"] = .array(sets); es[i] = .object(e); a["entries"] = .array(es); s["active"] = .object(a)
+            }
             if ours, ok, !wasDone, let i, let row, !Session.isWarmup(row), side == nil || side == "R" { return .tick(entryIdx: i, at: at) }
         case "setStop":
             let target = ours ? active!["id"]?.stringValue ?? "" : wid ?? ""

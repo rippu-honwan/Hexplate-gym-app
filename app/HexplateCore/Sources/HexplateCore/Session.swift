@@ -790,7 +790,7 @@ public enum Session {
     static func finishedRow(_ s: JSONValue) -> JSONValue {
         guard case .object(var o) = s else { return s }
         let planSec = o["planSec"]
-        o["planSec"] = nil; o["weightOrigin"] = nil; o["restSec"] = nil
+        o["planSec"] = nil; o["weightOrigin"] = nil; o["rOrigin"] = nil; o["restSec"] = nil
         if isSideSet(s), var sides = o["sides"]?.object {
             for k in ["L", "R"] { if case .object(var side)? = sides[k] { side["weightOrigin"] = nil; sides[k] = .object(side) } }
             o["sides"] = .object(sides)
@@ -909,6 +909,7 @@ public enum Session {
             one["done"] = .bool(isDone)
             sides[side] = .object(one)
             o["sides"] = .object(sides)
+            if isDone, side == "L" { rightFollowsLeft(&o) }
             if isDone && (!wasSideDone || !hasAt) { o["at"] = .number(at) }
             return syncSides(o)
         }
@@ -923,6 +924,44 @@ public enum Session {
         o["done"] = .bool(isDone)
         if isDone && (!wasDone || !hasAt) { o["at"] = .number(at) }
         return .object(o)
+    }
+
+    /// Left side done: the right side, not done yet, starts from the reps the left side got, unless they were typed in.
+    public static func rightFollowsLeft(_ o: inout Object) {
+        guard o["rOrigin"] != .string("manual"), var sides = o["sides"]?.object,
+              let r = sides["L"]?.object?["r"], r.numberValue != nil,
+              var right = sides["R"]?.object, !done(.object(right)) else { return }
+        right["r"] = r
+        sides["R"] = .object(right)
+        o["sides"] = .object(sides)
+    }
+
+    /// Sets the weight of row `i` (both sides of a per-side row, unless the other side is done) and marks it typed in.
+    /// The weight then carries down to the following sets of the same kind (working or warm-up) that are not done,
+    /// stopping at a set whose weight was typed in. Clearing (nil) touches only the one row or side.
+    public static func settingWeight(_ sets: [JSONValue], _ i: Int, _ w: Double?, side: String?) -> [JSONValue] {
+        guard sets.indices.contains(i), case .object(var row) = sets[i] else { return sets }
+        func put(_ o: inout Object, _ only: String?) {
+            guard var sides = o["sides"]?.object, isSideSet(.object(o)) else { o["w"] = w.map(JSONValue.number); return }
+            for k in ["L", "R"] where k == only || (w != nil && !done(sides[k])) {
+                if var one = sides[k]?.object { one["w"] = w.map(JSONValue.number); sides[k] = .object(one) }
+            }
+            o["sides"] = .object(sides)
+            o = syncSides(o).object ?? o
+        }
+        var out = sets
+        put(&row, side)
+        row["weightOrigin"] = .string("manual")
+        out[i] = .object(row)
+        guard w != nil else { return out }
+        let warm = isWarmup(sets[i])
+        for j in out.indices.dropFirst(i + 1) {
+            guard case .object(var next) = out[j], isWarmup(out[j]) == warm, !hasCompletedWork(out[j]) else { continue }
+            if next["weightOrigin"] == .string("manual") { break }
+            put(&next, nil)
+            out[j] = .object(next)
+        }
+        return out
     }
 
     /// Adds a drop to a set: 20 % lighter on the exercise's weight steps.
