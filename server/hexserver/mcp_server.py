@@ -288,7 +288,7 @@ def routines(db, include_archived: bool = False):
         for e in r.get("ex") or []:
             if not isinstance(e, dict):
                 continue
-            plan = {k: e[k] for k in ("sets", "reps", "repsMin", "repsMax", "weight", "sec", "min", "restSec", "mode", "note") if e.get(k) not in (None, "")}
+            plan = {k: e[k] for k in ("sets", "reps", "repsMin", "repsMax", "weight", "sec", "min", "restSec", "mode", "side", "sg", "sgRest", "note") if e.get(k) not in (None, "")}
             exercises.append({"exercise": name_of(e.get("id"), state), "exercise_id": e.get("id"), **plan})
         item: dict[str, Any] = {"id": r.get("id"), "name": r.get("name"), "exercises": exercises}
         fid = r.get("folderId")
@@ -339,7 +339,9 @@ def build(
     @server.tool(annotations=ro)
     def get_routines(include_archived: bool = False) -> dict:
         """The saved routines (the plan): each exercise with its planned sets, reps (or a repsMin–repsMax
-        range), weight, hold seconds (`sec`), cardio minutes (`min`), restSec and the lifter's note."""
+        range), weight, hold seconds (`sec`), cardio minutes (`min`), restSec and the lifter's note.
+        With `side: true` each side is logged on its own: reps are the total of both sides, weight is per side.
+        Neighbours with the same `sg` are a superset."""
         return routines(_db(), include_archived=include_archived)
 
     @server.tool(annotations=ro)
@@ -401,6 +403,8 @@ def build(
             base_wid: str | None = None,
         ) -> dict:
             """Update an existing routine (name, exercises, emoji, folder_id, or archived) via the Hexplate server.
+            `exercises` replaces the whole list. `side` (true: log each side on its own, reps are the total of both)
+            and supersets stay as they were for exercises that remain, unless `side` is given.
             Pass folder_id="" to move a routine back to Unfiled. Always preview with dry_run=True first,
             then commit with dry_run=False using the returned base_rev and base_wid."""
             params: dict[str, Any] = {"routine_id": routine_id}

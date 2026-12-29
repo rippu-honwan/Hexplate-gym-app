@@ -202,6 +202,91 @@ def test_update_routine_and_running_programme_guard(tmp_path):
 
 # MARK: - log_workout Unit Conversion, Stamping & v1 Scope Guards
 
+def _write_exercises(tmp_path, old_slots: list[dict], exercises: list[dict]) -> list[dict]:
+    """Saves a routine with `old_slots`, replaces its exercises through the API, returns the stored slots."""
+    doc = _base_doc()
+    doc["routines"].append({"id": "r-slots", "name": "Slots", "ex": old_slots})
+    app, client, headers = _make_client(tmp_path, doc)
+    payload = {
+        "action": "update_routine",
+        "params": {"routine_id": "r-slots", "exercises": exercises},
+        "today": _today_utc(),
+        "timezone": "UTC",
+    }
+    preview = client.post("/api/mcp/write", headers=headers, json={**payload, "dry_run": True})
+    assert preview.status_code == 200, preview.text
+    base = {k: preview.json()[k] for k in ("base_rev", "base_wid")}
+    saved = client.post("/api/mcp/write", headers=headers, json={**payload, "dry_run": False, **base})
+    assert saved.status_code == 200, saved.text
+    _, state = app.state.store.current()
+    return next(r for r in state["routines"] if r["id"] == "r-slots")["ex"]
+
+
+def test_update_routine_keeps_per_side_and_slot_settings(tmp_path):
+    old = {"id": "1350", "sets": 3, "reps": 16, "repsMax": 20, "weight": 47.5, "side": True, "inc": 2.5}
+    [slot] = _write_exercises(tmp_path, [old], [{"exercise_id": "1350", "sets": 2, "reps": 24, "weight": 42.5}])
+    # The rep target is replaced as a whole, so the old repsMax goes; settings the caller did not mention stay.
+    assert slot == {"id": "1350", "sets": 2, "reps": 24, "weight": 42.5, "side": True, "inc": 2.5}
+
+
+def test_update_routine_sets_and_clears_per_side(tmp_path):
+    old = [{"id": "1350", "sets": 3, "reps": 16, "side": True}, {"id": "1454", "sets": 3, "reps": 10}]
+    row, press = _write_exercises(tmp_path, old, [
+        {"exercise_id": "1350", "sets": 3, "reps": 10, "side": False},
+        {"exercise_id": "1454", "sets": 3, "reps": 20, "side": True},
+    ])
+    assert "side" not in row
+    assert press["side"] is True
+
+
+def test_update_routine_matches_repeated_exercises_in_order(tmp_path):
+    old = [{"id": "1350", "sets": 3, "reps": 16, "side": True}, {"id": "1350", "sets": 2, "reps": 10}]
+    first, second = _write_exercises(tmp_path, old, [
+        {"exercise_id": "1350", "sets": 3, "reps": 16},
+        {"exercise_id": "1350", "sets": 2, "reps": 10},
+    ])
+    assert first["side"] is True
+    assert "side" not in second
+
+
+def test_update_routine_keeps_superset_only_while_partners_are_adjacent(tmp_path):
+    pair = [
+        {"id": "0165", "sets": 2, "reps": 12, "sg": "b", "sgRest": 60},
+        {"id": "0194", "sets": 2, "reps": 12, "sg": "b", "sgRest": 60},
+    ]
+    curl, triceps = ({"exercise_id": i, "sets": 3, "reps": 12} for i in ("0165", "0194"))
+    kept = _write_exercises(tmp_path / "kept", pair, [curl, triceps])
+    assert [(e["sg"], e["sgRest"]) for e in kept] == [("b", 60), ("b", 60)]
+
+    alone = _write_exercises(tmp_path / "alone", pair, [curl, {"exercise_id": "1350", "sets": 3, "reps": 10}])
+    assert all("sg" not in e and "sgRest" not in e for e in alone)
+
+
+def test_side_must_be_boolean(tmp_path):
+    _, client, headers = _make_client(tmp_path, _base_doc())
+    r = client.post("/api/mcp/write", headers=headers, json={
+        "action": "create_routine",
+        "params": {"name": "Bad side", "exercises": [{"exercise_id": "1350", "sets": 3, "reps": 20, "side": "yes"}]},
+        "today": _today_utc(),
+        "timezone": "UTC",
+        "dry_run": True,
+    })
+    assert r.status_code == 400
+    assert "side" in r.json()["error"]
+
+
+def test_get_routines_shows_per_side_and_superset(tmp_path):
+    doc = _base_doc()
+    doc["routines"] = [{"id": "r1", "name": "Pull", "ex": [
+        {"id": "1350", "sets": 3, "reps": 20, "side": True},
+        {"id": "0165", "sets": 2, "reps": 12, "sg": "b", "sgRest": 60},
+    ]}]
+    _make_client(tmp_path, doc)
+    row, curl = mcp_server.routines(mcp_server.connect(tmp_path))["routines"][0]["exercises"]
+    assert row["side"] is True
+    assert (curl["sg"], curl["sgRest"]) == ("b", 60)
+
+
 def test_log_workout_unit_conversion_stamping_and_guards(tmp_path):
     app, client, headers = _make_client(tmp_path, _base_doc())
     today = _today_utc()

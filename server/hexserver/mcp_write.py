@@ -29,6 +29,8 @@ VALID_MODES = {"reps", "time", "cardio"}
 VALID_PROGS = {"off", "linear", "double", "triple", "greyskull", "time"}
 VALID_WARMUPS = {"auto", "none"}
 VALID_UNITS = {"kg", "lb"}
+# Slot settings an exercise list may leave out: an update keeps them from the slot it replaces.
+KEPT_SLOT_KEYS = ("side", "sg", "sgName", "sgRest", "inc", "bodyweight", "assisted", "deloadFactor", "incline")
 LB_PER_KG = 0.45359237
 ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ASSISTED_RE = re.compile(r"\bassist(ed)?\b", re.IGNORECASE)
@@ -347,6 +349,11 @@ def _validate_slot(raw: Any, valid_ex: set[str], index: int) -> Object:
             raise MCPWriteError(400, f"exercises[{index}].warmup must be one of {sorted(VALID_WARMUPS)}.")
         slot["warmup"] = warmup
 
+    if "side" in raw and raw["side"] is not None:
+        if not isinstance(raw["side"], bool):
+            raise MCPWriteError(400, f"exercises[{index}].side must be a boolean.")
+        slot["side"] = raw["side"]
+
     if "note" in raw and raw["note"] is not None:
         note = raw["note"]
         if not isinstance(note, str) or len(note) > 500:
@@ -366,6 +373,23 @@ def _validate_slot(raw: Any, valid_ex: set[str], index: int) -> Object:
     return slot
 
 
+def _finish_slots(slots: list[Object], old: Any = None) -> list[Object]:
+    """Fills settings the caller left out from the old slot of the same exercise (repeats match in
+    order), then drops `side: false` and supersets whose partners are no longer adjacent."""
+    left = [e for e in old if isinstance(e, dict)] if isinstance(old, list) else []
+    for slot in slots:
+        was = next((e for e in left if e.get("id") == slot["id"]), None)
+        if was is not None:
+            left = [e for e in left if e is not was]
+            for k in KEPT_SLOT_KEYS:
+                if k in was:
+                    slot.setdefault(k, was[k])
+        if slot.get("side") is False:
+            del slot["side"]
+    coach_web._cleanup_supersets(slots)
+    return slots
+
+
 def _apply_create_routine(nxt: Object, params: Object) -> tuple[list[str], Object]:
     name = params.get("name")
     if not isinstance(name, str) or not (1 <= len(name.strip()) <= 80):
@@ -376,7 +400,7 @@ def _apply_create_routine(nxt: Object, params: Object) -> tuple[list[str], Objec
     if not isinstance(raw_ex, list) or not (1 <= len(raw_ex) <= MAX_ROUTINES_SLOTS):
         raise MCPWriteError(400, f"exercises must be a list of 1 to {MAX_ROUTINES_SLOTS} items.")
     valid_ex = _valid_exercise_ids(nxt)
-    slots = [_validate_slot(item, valid_ex, i) for i, item in enumerate(raw_ex)]
+    slots = _finish_slots([_validate_slot(item, valid_ex, i) for i, item in enumerate(raw_ex)])
 
     emoji = params.get("emoji", "figureStrength")
     if not isinstance(emoji, str) or not (1 <= len(emoji.strip()) <= 40):
@@ -451,7 +475,9 @@ def _apply_update_routine(nxt: Object, params: Object, today: str) -> tuple[list
         if not isinstance(raw_ex, list) or not (1 <= len(raw_ex) <= MAX_ROUTINES_SLOTS):
             raise MCPWriteError(400, f"exercises must be a list of 1 to {MAX_ROUTINES_SLOTS} items.")
         valid_ex = _valid_exercise_ids(nxt)
-        slots = [_validate_slot(item, valid_ex, i) for i, item in enumerate(raw_ex)]
+        slots = _finish_slots(
+            [_validate_slot(item, valid_ex, i) for i, item in enumerate(raw_ex)], target.get("ex")
+        )
         diff["old_exercise_count"] = len(target.get("ex") or [])
         diff["new_exercise_count"] = len(slots)
         target["ex"] = slots
