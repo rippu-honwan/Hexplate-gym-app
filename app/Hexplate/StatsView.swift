@@ -374,7 +374,7 @@ struct MeasurementEntry: View {
 
     private func load() {
         let values = BodyData.values(model.root, day: Day.iso(date))
-        texts = values.mapValues { Format.number($0, decimals: 2) }
+        texts = values.mapValues { Format.editable($0) }
     }
 
     private func save() {

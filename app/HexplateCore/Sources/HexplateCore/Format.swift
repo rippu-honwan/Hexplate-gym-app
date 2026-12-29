@@ -10,6 +10,11 @@ public enum Format {
         return rounded.formatted(.number.precision(.fractionLength(0...(decimals == 2 ? 2 : 1))).locale(english))
     }
 
+    /// `number` without grouping, for text fields: they read "," as a decimal separator, so "1,666" would save as 1.666.
+    public static func editable(_ n: Double, decimals: Int = 2) -> String {
+        number(n, decimals: decimals).replacingOccurrences(of: ",", with: "")
+    }
+
     private static let english = Locale(identifier: "en_US")
 
     /// A number the way JavaScript prints it in a template string: "20", "10.5".

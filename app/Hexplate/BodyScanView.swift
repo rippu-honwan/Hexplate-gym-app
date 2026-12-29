@@ -386,7 +386,7 @@ struct BodyScanSheet: View {
 
     private func applyImport(_ result: DF870QR.Result) {
         for (id, value) in result.values {
-            texts[id] = Format.number(value, decimals: 2)
+            texts[id] = Format.editable(value)
         }
         if let kg = result.weightKg {
             let shown = model.settings.unit == "lb" ? kg * 2.2046226218 : kg
@@ -429,7 +429,7 @@ struct BodyScanSheet: View {
     private func loadForDate() {
         let day = Day.iso(date)
         let values = BodyData.values(model.root, day: day)
-        texts = values.mapValues { Format.number($0, decimals: 2) }
+        texts = values.mapValues { Format.editable($0) }
         let existingWeight = BodyData.weights(model.root).last { $0.day == day }?.weight
         initialWeight = existingWeight
         weight = existingWeight.map { Format.number($0, decimals: model.settings.weightDecimals) } ?? ""

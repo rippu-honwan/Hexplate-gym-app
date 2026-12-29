@@ -169,4 +169,10 @@ final class BodyDataTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(fat.levels["abs"]), 1.0, accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(fat.sideLevels[BodyData.PartSide(slug: "quadriceps", side: .left)]), 0.30, accuracy: 0.001)
     }
+
+    func testEditableNumbersHaveNoGrouping() {
+        XCTAssertEqual(Format.number(1666, decimals: 2), "1,666")
+        XCTAssertEqual(Format.editable(1666), "1666")
+        XCTAssertEqual(Format.editable(4.18), "4.18")
+    }
 }
