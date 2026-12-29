@@ -1,3 +1,4 @@
+import HexplateCore
 import SwiftUI
 import UIKit
 
@@ -86,21 +87,19 @@ enum Theme {
     /// SwiftUI looks every Text up by it, and dates and numbers follow it.
     static let locale = Locale(identifier: ["zh": "zh_Hant_HK", "en": "en_HK", "ja": "ja_JP"][language] ?? "zh_Hant_HK")
 
-    /// The accent (Settings -> Look & Home), per phone and read at launch like the language.
+    /// The accent (Settings -> Look & Home), read at launch like the language. The synced document
+    /// holds it (`Accent`); `AppModel.load` copies the phone's pick here for the next launch.
     /// Keeps existing IDs (`teal`..`lime`) for backward compatibility with saved preferences.
     static let accentKey = "accentColor"
-    static let accents: [AccentSwatch] = [
-        AccentSwatch(id: "teal", name: "Teal", lightRGB: 0x1B6B75, darkRGB: 0x5BBAC6),
-        AccentSwatch(id: "sky", name: "Blue", lightRGB: 0x2C5E9E, darkRGB: 0x6FA6EA),
-        AccentSwatch(id: "violet", name: "Purple", lightRGB: 0x6E4B9E, darkRGB: 0xB292E0),
-        AccentSwatch(id: "pink", name: "Pink", lightRGB: 0xA83B57, darkRGB: 0xE68098),
-        AccentSwatch(id: "red", name: "Red", lightRGB: 0xAE332F, darkRGB: 0xE87670),
-        AccentSwatch(id: "orange", name: "Orange", lightRGB: 0xA84110, darkRGB: 0xF08C4B),
-        AccentSwatch(id: "gold", name: "Yellow", lightRGB: 0x775C11, darkRGB: 0xD4B65E),
-        AccentSwatch(id: "lime", name: "Green", lightRGB: 0x286E47, darkRGB: 0x6EC492),
-    ]
+    static let accents: [AccentSwatch] = Accent.swatches.map { sw in
+        let names: [String: LocalizedStringResource] = [
+            "teal": "Teal", "sky": "Blue", "violet": "Purple", "pink": "Pink",
+            "red": "Red", "orange": "Orange", "gold": "Yellow", "lime": "Green",
+        ]
+        return AccentSwatch(id: sw.id, name: names[sw.id] ?? "Orange", lightRGB: sw.light, darkRGB: sw.dark)
+    }
     /// Burnt copper, for a phone that never picked an accent; a saved pick stays.
-    static let defaultAccentId = "orange"
+    static let defaultAccentId = Accent.defaultId
     static let accentId = UserDefaults.standard.string(forKey: accentKey) ?? defaultAccentId
     static let activeSwatch: AccentSwatch = accents.first { $0.id == accentId }
         ?? accents.first { $0.id == defaultAccentId }!

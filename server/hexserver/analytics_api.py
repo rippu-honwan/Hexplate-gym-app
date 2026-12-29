@@ -1061,6 +1061,7 @@ def install(app, store) -> None:
             "pairedCount": len(store.tokens()),
             "webhookCount": len(hooks.all()),
             "serverAddresses": _server_addresses(req),
+            "accent": coach_web.accent_settings(state),
         }
         return JSONResponse(payload, headers=_NO_STORE)
 
@@ -1688,6 +1689,14 @@ def install(app, store) -> None:
                 },
                 headers=_NO_STORE,
             )
+        except AIError as e:
+            return _ai_error_response(e)
+
+    @app.post("/analytics/api/settings/accent")
+    async def api_settings_accent(req: Request):
+        try:
+            body = await read_limited_json(req)
+            return JSONResponse(coach_web.save_accent(store, backup, patch=body), headers=_NO_STORE)
         except AIError as e:
             return _ai_error_response(e)
 

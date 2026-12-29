@@ -71,9 +71,15 @@ struct DemoEnvironment: ViewModifier {
 }
 
 enum Theme {
-    /// Burnt copper, the app's default accent in its Dark shade (8.56:1 with black ink). Fixed on the
-    /// watch, whatever accent the phone uses, so a glance between sets always reads the same.
-    static let accent = Color(red: 0xF0 / 255, green: 0x8C / 255, blue: 0x4B / 255)
+    /// The accent the phone sends for the watch (`settings.accent`, the Dark shade of a swatch checked
+    /// against black ink); burnt copper, the default, until one comes. Kept here across launches.
+    static let accentKey = "accentHex"
+    static var accent: Color {
+        guard let hex = UserDefaults.standard.string(forKey: accentKey), hex.count == 7, hex.hasPrefix("#"),
+              let v = UInt32(hex.dropFirst(), radix: 16) else { return copper }
+        return Color(red: Double(v >> 16 & 0xFF) / 255, green: Double(v >> 8 & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+    }
+    static let copper = Color(red: 0xF0 / 255, green: 0x8C / 255, blue: 0x4B / 255)
     /// Ink drawn on the accent surface.
     static let ink = Color.black
     /*
@@ -224,6 +230,8 @@ struct RootView: View {
         // The app's language, as the phone sends it, not the watch's own (SwiftUI looks every
         // Text's words up by this locale).
         .environment(\.locale, store.locale)
+        // The phone's accent for the watch: a new one shows without a relaunch.
+        .tint(Theme.accent)
         // No set for 20 minutes. Never a finish in one tap: "Finish workout" goes to the Finish page.
         .alert(Text("All done?"), isPresented: $store.askDone) {
             Button("Continue workout", role: .cancel) { store.keepGoing() }

@@ -14,6 +14,7 @@ import { CoachView } from '@/views/coach-view'
 import { McpView, SyncDataView, WebhooksView } from '@/views/connect-views'
 import { FatigueResearchView } from '@/views/fatigue-research-view'
 import { SettingsAiView, SettingsBackupView, SettingsGeneralView } from '@/views/settings-views'
+import { applyAccent } from '@/lib/accent'
 import { BodyView, ExerciseDetailView, ExercisesView, PlanView, ReportView, StatsView, WorkoutDetailView } from '@/views/training-views'
 import { MotionDetailView, MotionListView, RepCounterView } from '@/views/watch-views'
 
@@ -40,6 +41,8 @@ export default function App() {
   const [dark, setDark] = useTheme()
 
   const [bootstrap, setBootstrap] = useState<BootstrapData | null>(null)
+  // The web's accent, as the synced document has it (HexplateCore `Accent`).
+  useEffect(() => applyAccent(bootstrap?.accent?.web), [bootstrap?.accent?.web])
   const [liveData, setLiveData] = useState<HexplateDataset | null>(null)
   const [serverReachable, setServerReachable] = useState(false)
   const [sampleOverride, setSampleOverride] = useState(false)
@@ -243,6 +246,8 @@ export default function App() {
             onSetSampleMode={handleSetSampleMode}
             onSelectLang={langSwitch.select}
             langBusy={langSwitch.busy}
+            accent={useSample ? null : (bootstrap?.accent ?? null)}
+            onAccent={(accent) => setBootstrap((prev) => (prev ? { ...prev, accent } : prev))}
           />
         )
       case 'settings-ai':

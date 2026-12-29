@@ -1,5 +1,7 @@
 import type { LangCode } from '@/lib/locale'
 import type {
+  AccentClient,
+  AccentSettings,
   AiConfigMasked,
   BackupStatus,
   BootstrapData,
@@ -159,6 +161,12 @@ export const api = {
     requestJson<{ ok: boolean; lang: LangCode; strings: Record<string, string> }>('/analytics/api/settings/lang', {
       method: 'POST',
       body: JSON.stringify({ lang }),
+    }),
+
+  setAccent: (patch: { split?: boolean; client?: AccentClient; id?: string }) =>
+    requestJson<{ ok: boolean; accent: AccentSettings }>('/analytics/api/settings/accent', {
+      method: 'POST',
+      body: JSON.stringify(patch),
     }),
 
   setBackup: (on: boolean) =>

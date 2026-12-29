@@ -3492,3 +3492,67 @@ def undo_coach_batch(store, backup, folder: Path, *, token_id: str, today: str, 
         "restoredWeekdays": restored_weekdays,
         "skippedWeekdays": skipped_weekdays,
     }
+
+
+# MARK: - Accent colour (HexplateCore `Accent`)
+
+ACCENT_IDS = ("teal", "sky", "violet", "pink", "red", "orange", "gold", "lime")
+ACCENT_DEFAULT = "orange"
+_ACCENT_KEYS = {"phone": "accent", "watch": "accentWatch", "web": "accentWeb"}
+
+
+def _accent_known(v: Any) -> str | None:
+    return v if isinstance(v, str) and v in ACCENT_IDS else None
+
+
+def accent_settings(state: Object | None) -> Object:
+    """What each client shows, as `Accent.id` reads the document: the default until a phone set it up."""
+    s = state if isinstance(state, dict) else {}
+    set_up = isinstance(s.get("accentSplit"), bool)
+    split = s.get("accentSplit") is True
+    shared = (_accent_known(s.get("accent")) or ACCENT_DEFAULT) if set_up else ACCENT_DEFAULT
+    picks = {c: shared for c in _ACCENT_KEYS}
+    if split:
+        picks["watch"] = _accent_known(s.get("accentWatch")) or shared
+        picks["web"] = _accent_known(s.get("accentWeb")) or shared
+    return {"setUp": set_up, "split": split, **picks}
+
+
+def save_accent(store, backup, *, patch: Any) -> Object:
+    """Sets `split` and/or one client's pick (`client` + `id`) with read-merge-stamp-put, retrying a
+    `Conflict` once (as `save_coach_profile`)."""
+    if not isinstance(patch, dict):
+        raise AIBadRequestError("Expected an object.", code="bad-request")
+    split = patch.get("split")
+    client, pick = patch.get("client"), patch.get("id")
+    if split is not None and not isinstance(split, bool):
+        raise AIBadRequestError("split must be a boolean.", code="bad-request")
+    if (client is None) != (pick is None) or (client is not None and (client not in _ACCENT_KEYS or _accent_known(pick) is None)):
+        raise AIBadRequestError("client must be phone, watch or web, with a known colour id.", code="bad-request")
+    for attempt in range(2):
+        rev, state = store.current()
+        if state is None:
+            raise AIBadRequestError("No synced training data yet.", code="no-data")
+        nxt = copy.deepcopy(state)
+        now = accent_settings(state)
+        if not now["setUp"]:
+            # Set up from the web first: what it shows now becomes the shared pick.
+            nxt["accent"] = ACCENT_DEFAULT
+            nxt["accentSplit"] = False
+        if split is not None:
+            nxt["accentSplit"] = split
+        if client is not None:
+            nxt["accent" if nxt.get("accentSplit") is not True else _ACCENT_KEYS[client]] = pick
+        if nxt == state:
+            return {"ok": True, "accent": now}
+        nxt["_ts"] = stamp_change(state, nxt, time.time() * 1000)
+        try:
+            store.put(nxt, base_rev=rev, base_wid=state.get("_wid"))
+        except Conflict as exc:
+            if attempt == 0:
+                continue
+            raise CoachConflictError("The colour changed on another device; try again.", code="conflict") from exc
+        if backup is not None:
+            backup.soon()
+        return {"ok": True, "accent": accent_settings(nxt)}
+    raise CoachConflictError("The colour changed on another device; try again.", code="conflict")

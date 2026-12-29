@@ -498,8 +498,38 @@ struct MuscleTargetsEditor: View {
 struct LookPage: View {
     @Environment(AppModel.self) private var model
     @AppStorage("appearance") private var appearance = "system"
-    @AppStorage(Theme.accentKey) private var accent = Theme.accentId
     @State private var icon = UIApplication.shared.alternateIconName
+
+    /// The swatches for one client's accent (all of them when the colour is the same everywhere).
+    @ViewBuilder private func accentSection(_ client: Accent.Client, title: LocalizedStringResource?) -> some View {
+        let picked = Accent.id(model.root, for: client)
+        Section {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 14) {
+                ForEach(Theme.accents) { a in
+                    Button { model.set(Accent.key(for: client, split: Accent.isSplit(model.root)), .string(a.id)) } label: {
+                        Circle()
+                            .fill(a.color)
+                            .frame(width: 40, height: 40)
+                            .overlay {
+                                if picked == a.id {
+                                    Image(systemName: "checkmark")
+                                        .font(.headline)
+                                        .foregroundStyle(Theme.ink)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(a.name))
+                    .accessibilityAddTraits(picked == a.id ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 6)
+        } header: {
+            if let title { Text(title) }
+        } footer: {
+            if client == .phone, picked != Theme.accentId { Text("Close Hexplate and open it again to see the new colour.") }
+        }
+    }
 
     static let icons: [(id: String?, name: LocalizedStringResource, preview: String)] = [
         (nil, "Original", "IconPreview-Original"), ("AppIcon-Light", "Light", "IconPreview-Light"), ("AppIcon-Mono", "Mono", "IconPreview-Mono"),
@@ -518,30 +548,18 @@ struct LookPage: View {
                 .pickerStyle(.segmented)
             }
             Section {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 14) {
-                    ForEach(Theme.accents) { a in
-                        Button { accent = a.id } label: {
-                            Circle()
-                                .fill(a.color)
-                                .frame(width: 40, height: 40)
-                                .overlay {
-                                    if accent == a.id {
-                                        Image(systemName: "checkmark")
-                                            .font(.headline)
-                                            .foregroundStyle(Theme.ink)
-                                    }
-                                }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text(a.name))
-                        .accessibilityAddTraits(accent == a.id ? .isSelected : [])
-                    }
-                }
-                .padding(.vertical, 6)
+                Toggle("Same colour everywhere", isOn: Binding(get: { !Accent.isSplit(model.root) }, set: { model.set("accentSplit", .bool(!$0)) }))
             } header: {
                 Text("Accent color")
             } footer: {
-                Text(accent != Theme.accentId ? "Close Hexplate and open it again to see the new colour." : "Just for this phone.")
+                Text("Off: one colour for this phone, one for Apple Watch and one for the web. You can also change them on the web.")
+            }
+            if Accent.isSplit(model.root) {
+                accentSection(.phone, title: "iPhone")
+                accentSection(.watch, title: "Apple Watch")
+                accentSection(.web, title: "Web")
+            } else {
+                accentSection(.phone, title: nil)
             }
             Section {
                 ScrollView(.horizontal, showsIndicators: false) {

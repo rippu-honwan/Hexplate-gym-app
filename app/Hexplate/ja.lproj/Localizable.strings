@@ -2006,6 +2006,12 @@
 "Watch motion files are always uploaded to your server regardless of sync write mode." = "同期書き込み設定に関わらず、Watchのモーションデータは常にサーバーへ送信されます。";
 "Wathan" = "Wathan";
 
+/* Accent colour across devices */
+"Same colour everywhere" = "すべてのデバイスで同じ色";
+"Off: one colour for this phone, one for Apple Watch and one for the web. You can also change them on the web." = "オフにすると、iPhone・Apple Watch・ウェブでそれぞれ色を選べます。ウェブからも変更できます。";
+"iPhone" = "iPhone";
+"Web" = "ウェブ";
+
 /* Stage 1a: Observable effort tags */
 "Effort tags" = "負荷タグ";
 "Tap Easy, Slowed, Limit, or Pain/Form after a set — no abstract numbers." = "セット後に余裕・減速・限界・痛み／フォームを選ぶだけ。抽象的な数値は不要です。";

@@ -31,6 +31,7 @@ final class SessionStore: NSObject, ObservableObject, WCSessionDelegate, UNUserN
             // The page changed without a swipe (Done moved on, a snapshot): a moment without taps.
             if state.entryIndex != oldValue.entryIndex { touchLock.lock(at: Date()) }
             if state.workout?.id != oldValue.workout?.id { watchIdle() }
+            if state.settings.accent != oldValue.settings.accent { UserDefaults.standard.set(state.settings.accent, forKey: Theme.accentKey) }
         }
     }
 

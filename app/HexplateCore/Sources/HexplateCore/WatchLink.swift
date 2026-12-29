@@ -228,6 +228,7 @@ public enum WatchLink {
         if let checkIn = EffortStop.weeklyLimitCheckInExerciseId(s, now: Day.noon(today), catalog: c) {
             settings["weeklyLimitExId"] = .string(checkIn)
         }
+        settings["accent"] = .string(Accent.hex(Accent.swatch(Accent.id(s, for: .watch)).dark))
         snap["settings"] = .object(settings)
         guard let a = s["active"]?.object, let entries = a["entries"]?.arrayValue else { return snap }
         let ps = ProfileSettings(s)

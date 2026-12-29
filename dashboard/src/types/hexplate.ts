@@ -650,4 +650,16 @@ export interface BootstrapData {
   pairedCount: number
   webhookCount: number
   serverAddresses: ServerAddresses
+  accent?: AccentSettings
+}
+
+export type AccentClient = 'phone' | 'watch' | 'web'
+
+/** Each client's accent (HexplateCore `Accent`); `setUp` false: no phone has set it up yet. */
+export interface AccentSettings {
+  setUp: boolean
+  split: boolean
+  phone: string
+  watch: string
+  web: string
 }

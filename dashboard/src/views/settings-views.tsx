@@ -7,7 +7,8 @@ import { Input } from '@/components/ui/input'
 import { useI18n, type LangCode } from '@/i18n'
 import { api } from '@/lib/api'
 import { fmtInt } from '@/lib/format'
-import type { AiConfigMasked, BackupStatus, SigningStatus } from '@/types/hexplate'
+import type { AccentClient, AccentSettings, AiConfigMasked, BackupStatus, SigningStatus } from '@/types/hexplate'
+import { ACCENTS, ACCENT_CLIENTS } from '@/lib/accent'
 
 function originOfUrl(raw: string | null | undefined): string | null {
   if (!raw || !raw.trim()) return null
@@ -29,6 +30,8 @@ export function SettingsGeneralView({
   onSetSampleMode,
   onSelectLang,
   langBusy,
+  accent,
+  onAccent,
 }: {
   dark: boolean
   onSetDark: (next: boolean) => void
@@ -38,6 +41,8 @@ export function SettingsGeneralView({
   onSetSampleMode: (next: boolean) => void
   onSelectLang: (code: LangCode) => void
   langBusy: boolean
+  accent: AccentSettings | null
+  onAccent: (next: AccentSettings) => void
 }) {
   const { lang, hasStrings, languages, t } = useI18n()
 
@@ -84,6 +89,8 @@ export function SettingsGeneralView({
           </Button>
         </div>
       </Panel>
+
+      {accent && <AccentPanel accent={accent} onAccent={onAccent} dark={dark} />}
 
       <Panel title={t('Data Source')}>
         <div className="flex flex-wrap items-center gap-2">
@@ -573,5 +580,63 @@ export function SettingsBackupView({
         )}
       </Panel>
     </div>
+  )
+}
+
+/** One accent everywhere, or one each for iPhone, Apple Watch and the web; saved in the synced document. */
+function AccentPanel({ accent, onAccent, dark }: { accent: AccentSettings; onAccent: (next: AccentSettings) => void; dark: boolean }) {
+  const { t } = useI18n()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const save = async (patch: { split?: boolean; client?: AccentClient; id?: string }) => {
+    setBusy(true)
+    setError(null)
+    try {
+      onAccent((await api.setAccent(patch)).accent)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const rows = accent.split ? ACCENT_CLIENTS : [{ id: 'phone' as AccentClient, label: '' }]
+  return (
+    <Panel
+      title={t('Accent Colour')}
+      description={t('One colour for iPhone, Apple Watch and the web, or one each. Also in the iPhone app: Settings → Look & Home.')}
+    >
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant={!accent.split ? 'default' : 'outline'} disabled={busy} onClick={() => save({ split: false })}>
+            {t('Same everywhere')}
+          </Button>
+          <Button size="sm" variant={accent.split ? 'default' : 'outline'} disabled={busy} onClick={() => save({ split: true })}>
+            {t('One each')}
+          </Button>
+        </div>
+        {rows.map((row) => (
+          <div key={row.id} className="flex flex-wrap items-center gap-2">
+            {row.label && <span className="w-28 text-[13px] text-muted-foreground">{t(row.label)}</span>}
+            {ACCENTS.map((a) => {
+              const on = accent[row.id] === a.id
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  disabled={busy}
+                  aria-label={t(a.name)}
+                  aria-pressed={on}
+                  title={t(a.name)}
+                  onClick={() => save({ client: row.id, id: a.id })}
+                  className={`size-7 rounded-full outline-offset-2 ${on ? 'outline-2 outline-foreground' : ''}`}
+                  style={{ background: dark ? a.dark : a.light }}
+                />
+              )
+            })}
+          </div>
+        ))}
+        {error && <p className="text-[12px] text-destructive">{error}</p>}
+      </div>
+    </Panel>
   )
 }

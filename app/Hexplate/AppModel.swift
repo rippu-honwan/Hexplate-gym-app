@@ -430,6 +430,7 @@ final class AppModel {
         ExerciseNames.style = ExerciseNames.style(language: Theme.language, profile: new?.root ?? [:])
         document = new
         documentRevision &+= 1
+        syncAccent(new?.root)
         history = new.map { History(document: $0) }
         months = []
         guard let history else { return }
@@ -450,6 +451,21 @@ final class AppModel {
                 let title = date?.formatted(.dateTime.month(.wide).year().locale(Theme.locale)) ?? key
                 months.append(Month(id: key, title: title, items: [item]))
             }
+        }
+    }
+
+    /// The document holds the accent (`Accent`): a pick made on the web shows here from the next
+    /// launch, and a document no phone has set up yet takes this phone's own pick.
+    private func syncAccent(_ root: [String: JSONValue]?) {
+        guard let root else { return }
+        if Accent.isSetUp(root) {
+            UserDefaults.standard.set(Accent.id(root, for: .phone), forKey: Theme.accentKey)
+            return
+        }
+        let pick = UserDefaults.standard.string(forKey: Theme.accentKey) ?? Accent.defaultId
+        // After this load returns: `change` loads again.
+        DispatchQueue.main.async { [weak self] in
+            self?.change { s in if let next = Accent.adopting(s, phonePick: pick) { s = next } }
         }
     }
 

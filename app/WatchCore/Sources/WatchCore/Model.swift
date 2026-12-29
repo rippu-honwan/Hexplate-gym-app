@@ -200,6 +200,8 @@ struct WatchSettings: Codable, Equatable {
     var velRirHint: Bool?
     /// Exercise ID eligible for an optional weekly Limit check-in (nil when none due).
     var weeklyLimitExId: String? = nil
+    /// The accent the phone picked for the watch, "#RRGGBB" (its Dark shade); nil: burnt copper.
+    var accent: String?
     /// Phone advertises support for Watch `edit` events (nil/false on older phones).
     var edits: Bool? = nil
 }

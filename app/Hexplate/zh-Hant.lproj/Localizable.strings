@@ -2006,6 +2006,12 @@
 "Watch motion files are always uploaded to your server regardless of sync write mode." = "不論同步寫入開關是否開啟，Watch 動作紀錄檔都會自動上傳至伺服器。";
 "Wathan" = "Wathan";
 
+/* Accent colour across devices */
+"Same colour everywhere" = "所有裝置用同一顏色";
+"Off: one colour for this phone, one for Apple Watch and one for the web. You can also change them on the web." = "關閉後，iPhone、Apple Watch 和網頁可各自選顏色。也可以在網頁上更改。";
+"iPhone" = "iPhone";
+"Web" = "網頁";
+
 /* Stage 1a: Observable effort tags */
 "Effort tags" = "費力標籤";
 "Tap Easy, Slowed, Limit, or Pain/Form after a set — no abstract numbers." = "完成一組後輕點輕鬆、變慢、極限或疼痛／姿勢——無需估抽象數字。";
