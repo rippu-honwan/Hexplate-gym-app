@@ -1122,14 +1122,15 @@
 "Log at least two scans with this metric to see a trend." = "記錄至少兩次含此指標的掃描即可查看趨勢。";
 "Body composition over time" = "身體組成變化趨勢";
 "Segmental fat (%)" = "各部位體脂率（%）";
+"Segmental fat mass (kg)" = "各部位脂肪量（kg）";
 "Segmental muscle (kg)" = "各部位肌肉量（kg）";
-"Scan DF870 QR code" = "掃描 DF870 QR 碼";
+"Scan body scanner QR code" = "掃描身體組成分析儀 QR 碼";
 "Imported from the body scanner. Review the values, then tap Save." = "已從身體組成分析儀匯入，請檢查數值後按「儲存」。";
 "Camera scanning unavailable" = "無法使用相機掃描";
 "This device cannot scan QR codes with the camera." = "此裝置無法使用相機掃描 QR 碼。";
 "Camera access needed" = "需要相機權限";
 "Allow camera access in Settings to scan the body scanner QR code." = "請在「設定」中允許相機權限，以掃描身體組成分析儀的 QR 碼。";
-"This is not a DF870 QR code." = "這不是 DF870 的 QR 碼。";
+"This QR code is not from a supported body scanner (DF870 or InBody 270S)." = "這不是支援的身體組成分析儀（DF870 或 InBody 270S）QR 碼。";
 "Point the camera at the QR code on the scanner screen." = "請將相機對準分析儀螢幕上的 QR 碼。";
 "Skeletal muscle" = "骨骼肌";
 "Body fat mass" = "體脂肪量";
@@ -1151,6 +1152,18 @@
 "Muscle left leg" = "左腿肌肉量";
 "Muscle right leg" = "右腿肌肉量";
 "Muscle trunk" = "軀幹肌肉量";
+"Fat-free mass" = "去脂體重";
+"Protein mass" = "蛋白質量";
+"Mineral mass" = "礦物質量";
+"Waist-hip ratio" = "腰臀比";
+"Waist (scanner est.)" = "腰圍（儀器估算）";
+"InBody score" = "InBody 分數";
+"Phase angle" = "相位角";
+"Fat mass left arm" = "左臂脂肪量";
+"Fat mass right arm" = "右臂脂肪量";
+"Fat mass left leg" = "左腿脂肪量";
+"Fat mass right leg" = "右腿脂肪量";
+"Fat mass trunk" = "軀幹脂肪量";
 
 /* Stage 6: Today tab Readiness, Nutrition rings & AI meal capture */
 "Allow Apple Health permissions for sleep, HRV, resting heart rate, and nutrition." = "允許 Apple「健康」權限以讀取睡眠、心率變異度、靜止心率與營養資料。";

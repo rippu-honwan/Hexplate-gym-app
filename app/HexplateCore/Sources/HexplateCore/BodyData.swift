@@ -120,8 +120,9 @@ public enum BodyData {
         ("calfLeft", "Left calf"), ("calfRight", "Right calf"), ("ankleLeft", "Left ankle"), ("ankleRight", "Right ankle"),
     ].map { Field(id: $0.0, name: $0.1, unit: "cm") }
 
-    /// What a body composition scale reads (the fields of a Yamato DF870 style scale). Body fat %
-    /// is the built-in `bodyFat`; the rest are custom measurements.
+    /// What a body composition scale reads (Yamato DF870 and InBody 270S). Body fat % is the
+    /// built-in `bodyFat`; the rest are custom measurements. `scale-waist` is the scanner's estimate
+    /// and never touches the tape's `waist`.
     public static let compositionFields: [Field] = [
         Field(id: "bodyFat", name: "Body fat", unit: "%"),
         Field(id: "scale-fatMass", name: "Body fat mass", unit: "kg"),
@@ -133,11 +134,23 @@ public enum BodyData {
         Field(id: "scale-smi", name: "SMI (kg/m2)", unit: ""),
         Field(id: "scale-bmi", name: "BMI", unit: ""),
         Field(id: "scale-bmr", name: "BMR (kcal)", unit: ""),
+        Field(id: "scale-fatFree", name: "Fat-free mass", unit: "kg"),
+        Field(id: "scale-protein", name: "Protein mass", unit: "kg"),
+        Field(id: "scale-mineral", name: "Mineral mass", unit: "kg"),
+        Field(id: "scale-whr", name: "Waist-hip ratio", unit: ""),
+        Field(id: "scale-waist", name: "Waist (scanner est.)", unit: "cm"),
+        Field(id: "scale-score", name: "InBody score", unit: ""),
+        Field(id: "scale-phaseAngle", name: "Phase angle", unit: "°"),
         Field(id: "scale-fatArmL", name: "Body fat left arm", unit: "%"),
         Field(id: "scale-fatArmR", name: "Body fat right arm", unit: "%"),
         Field(id: "scale-fatLegL", name: "Body fat left leg", unit: "%"),
         Field(id: "scale-fatLegR", name: "Body fat right leg", unit: "%"),
         Field(id: "scale-fatTrunk", name: "Body fat trunk", unit: "%"),
+        Field(id: "scale-fatMassArmL", name: "Fat mass left arm", unit: "kg"),
+        Field(id: "scale-fatMassArmR", name: "Fat mass right arm", unit: "kg"),
+        Field(id: "scale-fatMassLegL", name: "Fat mass left leg", unit: "kg"),
+        Field(id: "scale-fatMassLegR", name: "Fat mass right leg", unit: "kg"),
+        Field(id: "scale-fatMassTrunk", name: "Fat mass trunk", unit: "kg"),
         Field(id: "scale-muscleArmL", name: "Muscle left arm", unit: "kg"),
         Field(id: "scale-muscleArmR", name: "Muscle right arm", unit: "kg"),
         Field(id: "scale-muscleLegL", name: "Muscle left leg", unit: "kg"),
@@ -224,6 +237,18 @@ public enum BodyData {
         public let muscleTrunk: Double?
         public let muscleLegL: Double?
         public let muscleLegR: Double?
+        public var fatFreeMass: Double? = nil
+        public var proteinMass: Double? = nil
+        public var mineralMass: Double? = nil
+        public var waistHipRatio: Double? = nil
+        public var estimatedWaist: Double? = nil
+        public var inBodyScore: Double? = nil
+        public var phaseAngle: Double? = nil
+        public var fatMassArmL: Double? = nil
+        public var fatMassArmR: Double? = nil
+        public var fatMassTrunk: Double? = nil
+        public var fatMassLegL: Double? = nil
+        public var fatMassLegR: Double? = nil
 
         public var id: String { day }
 
@@ -231,8 +256,15 @@ public enum BodyData {
             muscleArmL != nil || muscleArmR != nil || muscleTrunk != nil || muscleLegL != nil || muscleLegR != nil
         }
 
-        public var hasSegmentalFat: Bool {
+        public var hasSegmentalFat: Bool { hasSegmentalFatPercent || hasSegmentalFatMass }
+
+        /// Scanners report segmental fat either as % (DF870) or as kg (InBody).
+        public var hasSegmentalFatPercent: Bool {
             fatArmL != nil || fatArmR != nil || fatTrunk != nil || fatLegL != nil || fatLegR != nil
+        }
+
+        public var hasSegmentalFatMass: Bool {
+            fatMassArmL != nil || fatMassArmR != nil || fatMassTrunk != nil || fatMassLegL != nil || fatMassLegR != nil
         }
     }
 
@@ -275,7 +307,19 @@ public enum BodyData {
                 muscleArmR: vals["scale-muscleArmR"],
                 muscleTrunk: vals["scale-muscleTrunk"],
                 muscleLegL: vals["scale-muscleLegL"],
-                muscleLegR: vals["scale-muscleLegR"]
+                muscleLegR: vals["scale-muscleLegR"],
+                fatFreeMass: vals["scale-fatFree"],
+                proteinMass: vals["scale-protein"],
+                mineralMass: vals["scale-mineral"],
+                waistHipRatio: vals["scale-whr"],
+                estimatedWaist: vals["scale-waist"],
+                inBodyScore: vals["scale-score"],
+                phaseAngle: vals["scale-phaseAngle"],
+                fatMassArmL: vals["scale-fatMassArmL"],
+                fatMassArmR: vals["scale-fatMassArmR"],
+                fatMassTrunk: vals["scale-fatMassTrunk"],
+                fatMassLegL: vals["scale-fatMassLegL"],
+                fatMassLegR: vals["scale-fatMassLegR"]
             ))
         }
         return scans.sorted { $0.day < $1.day }
@@ -328,9 +372,9 @@ public enum BodyData {
     public static let legSlugs = ["quadriceps", "hamstring", "adductors", "gluteal", "calves", "tibialis", "hip-flexors"]
     public static let trunkSlugs = ["chest", "abs", "obliques", "serratus", "upper-back", "lower-back", "trapezius"]
 
-    /// Computes normalized body-map shading for a scan's segmental muscle (kg) or body fat (%).
-    /// Muscle is normalized within each L/R pair (arms L vs R, legs L vs R) so limb asymmetry stays
-    /// visible alongside trunk mass; fat shares `%` units across all five regions.
+    /// Computes normalized body-map shading for a scan's segmental muscle (kg) or body fat (% or kg).
+    /// Masses are normalized within each L/R pair (arms L vs R, legs L vs R) so limb asymmetry stays
+    /// visible alongside trunk mass; fat in `%` shares one scale across all five regions.
     public static func segmentShading(for scan: Scan, metric: SegmentMetric) -> SegmentShading {
         var levels: [String: Double] = [:]
         var sideLevels: [PartSide: Double] = [:]
@@ -342,8 +386,7 @@ public enum BodyData {
             }
         }
 
-        switch metric {
-        case .muscle:
+        func applyMasses(armL: Double?, armR: Double?, trunk: Double?, legL: Double?, legR: Double?, total: Double?) {
             func pairNormalized(_ l: Double?, _ r: Double?) -> (Double?, Double?) {
                 let lv = l.flatMap { $0 > 0 ? $0 : nil }
                 let rv = r.flatMap { $0 > 0 ? $0 : nil }
@@ -357,21 +400,31 @@ public enum BodyData {
                 return (scale(lv), scale(rv))
             }
 
-            let arms = pairNormalized(scan.muscleArmL, scan.muscleArmR)
+            let arms = pairNormalized(armL, armR)
             applyLimbs(armSlugs, left: arms.0, right: arms.1)
 
-            let legs = pairNormalized(scan.muscleLegL, scan.muscleLegR)
+            let legs = pairNormalized(legL, legR)
             applyLimbs(legSlugs, left: legs.0, right: legs.1)
 
-            if let trunk = scan.muscleTrunk, trunk > 0 {
+            if let trunk, trunk > 0 {
                 let trunkLevel: Double
-                if let total = scan.muscleMass, total > 0 {
+                if let total, total > 0 {
                     trunkLevel = min(0.90, max(0.35, (trunk / total) * 1.4))
                 } else {
                     trunkLevel = 0.75
                 }
                 for slug in trunkSlugs { levels[slug] = trunkLevel }
             }
+        }
+
+        switch metric {
+        case .muscle:
+            applyMasses(armL: scan.muscleArmL, armR: scan.muscleArmR, trunk: scan.muscleTrunk,
+                        legL: scan.muscleLegL, legR: scan.muscleLegR, total: scan.muscleMass)
+
+        case .fat where !scan.hasSegmentalFatPercent:
+            applyMasses(armL: scan.fatMassArmL, armR: scan.fatMassArmR, trunk: scan.fatMassTrunk,
+                        legL: scan.fatMassLegL, legR: scan.fatMassLegR, total: scan.fatMass)
 
         case .fat:
             let all = [scan.fatArmL, scan.fatArmR, scan.fatTrunk, scan.fatLegL, scan.fatLegR].compactMap { $0 }.filter { $0 > 0 }

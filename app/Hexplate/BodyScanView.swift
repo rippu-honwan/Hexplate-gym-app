@@ -14,12 +14,14 @@ struct SegmentalBodyCard: View {
         .init(value: .fat, title: "Body fat"),
     ]
 
-    private var unit: String { metric == .muscle ? "kg" : "%" }
+    private var unit: String { metric == .fat && scan.hasSegmentalFatPercent ? "%" : "kg" }
 
     private var values: (armL: Double?, armR: Double?, trunk: Double?, legL: Double?, legR: Double?) {
         switch metric {
         case .muscle:
             (scan.muscleArmL, scan.muscleArmR, scan.muscleTrunk, scan.muscleLegL, scan.muscleLegR)
+        case .fat where !scan.hasSegmentalFatPercent:
+            (scan.fatMassArmL, scan.fatMassArmR, scan.fatMassTrunk, scan.fatMassLegL, scan.fatMassLegR)
         case .fat:
             (scan.fatArmL, scan.fatArmR, scan.fatTrunk, scan.fatLegL, scan.fatLegR)
         }
@@ -286,6 +288,27 @@ struct BodyScanView: View {
         if let bmr = scan.bmr {
             LabeledContent("BMR (kcal)", value: Format.number(bmr, decimals: 0)).monospacedDigit()
         }
+        if let ffm = scan.fatFreeMass {
+            LabeledContent("Fat-free mass", value: "\(Format.number(ffm)) kg").monospacedDigit()
+        }
+        if let protein = scan.proteinMass {
+            LabeledContent("Protein mass", value: "\(Format.number(protein)) kg").monospacedDigit()
+        }
+        if let mineral = scan.mineralMass {
+            LabeledContent("Mineral mass", value: "\(Format.number(mineral, decimals: 2)) kg").monospacedDigit()
+        }
+        if let whr = scan.waistHipRatio {
+            LabeledContent("Waist-hip ratio", value: Format.number(whr, decimals: 2)).monospacedDigit()
+        }
+        if let waist = scan.estimatedWaist {
+            LabeledContent("Waist (scanner est.)", value: "\(Format.number(waist)) cm").monospacedDigit()
+        }
+        if let score = scan.inBodyScore {
+            LabeledContent("InBody score", value: Format.number(score, decimals: 0)).monospacedDigit()
+        }
+        if let angle = scan.phaseAngle {
+            LabeledContent("Phase angle", value: "\(Format.number(angle))°").monospacedDigit()
+        }
     }
 }
 
@@ -302,15 +325,19 @@ struct BodyScanSheet: View {
     @State private var texts: [String: String] = [:]
     @State private var initialized = false
     @State private var showScanner = false
-    @State private var pendingImport: DF870QR.Result?
+    @State private var pendingImport: BodyScanReading?
     @State private var imported = false
 
     private static let overviewIds = [
         "bodyFat", "scale-fatMass", "scale-visceral", "scale-muscleMass", "scale-muscle",
         "scale-bone", "scale-water", "scale-smi", "scale-bmi", "scale-bmr",
+        "scale-fatFree", "scale-protein", "scale-mineral", "scale-whr", "scale-waist", "scale-score", "scale-phaseAngle",
     ]
     private static let segmentalFatIds = [
         "scale-fatArmL", "scale-fatArmR", "scale-fatTrunk", "scale-fatLegL", "scale-fatLegR",
+    ]
+    private static let segmentalFatMassIds = [
+        "scale-fatMassArmL", "scale-fatMassArmR", "scale-fatMassTrunk", "scale-fatMassLegL", "scale-fatMassLegR",
     ]
     private static let segmentalMuscleIds = [
         "scale-muscleArmL", "scale-muscleArmR", "scale-muscleTrunk", "scale-muscleLegL", "scale-muscleLegR",
@@ -325,7 +352,7 @@ struct BodyScanSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Button("Scan DF870 QR code", systemImage: "qrcode.viewfinder") { showScanner = true }
+                    Button("Scan body scanner QR code", systemImage: "qrcode.viewfinder") { showScanner = true }
                 } footer: {
                     if imported {
                         Text("Imported from the body scanner. Review the values, then tap Save.")
@@ -339,6 +366,7 @@ struct BodyScanSheet: View {
 
                 fieldSection("Overview", ids: Self.overviewIds, lookup: lookup)
                 fieldSection("Segmental fat (%)", ids: Self.segmentalFatIds, lookup: lookup)
+                fieldSection("Segmental fat mass (kg)", ids: Self.segmentalFatMassIds, lookup: lookup)
                 fieldSection("Segmental muscle (kg)", ids: Self.segmentalMuscleIds, lookup: lookup)
             }
             .keyboardDismissal()
@@ -369,13 +397,13 @@ struct BodyScanSheet: View {
                 }
             }
             .fullScreenCover(isPresented: $showScanner) {
-                DF870ScannerSheet { importScan($0) }
+                BodyScannerSheet { importScan($0) }
             }
         }
     }
 
     /// Moves the form to the scan's day (loading that day's saved values first), then overlays the QR readings.
-    private func importScan(_ result: DF870QR.Result) {
+    private func importScan(_ result: BodyScanReading) {
         if let day = result.day, let scanDate = Day.date(day), day != Day.iso(date) {
             pendingImport = result
             date = scanDate
@@ -384,7 +412,7 @@ struct BodyScanSheet: View {
         }
     }
 
-    private func applyImport(_ result: DF870QR.Result) {
+    private func applyImport(_ result: BodyScanReading) {
         for (id, value) in result.values {
             texts[id] = Format.editable(value)
         }

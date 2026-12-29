@@ -1122,14 +1122,15 @@
 "Log at least two scans with this metric to see a trend." = "推移を見るには、この指標のスキャンを 2 回以上記録してください。";
 "Body composition over time" = "体組成の推移";
 "Segmental fat (%)" = "部位別体脂肪率（%）";
+"Segmental fat mass (kg)" = "部位別体脂肪量（kg）";
 "Segmental muscle (kg)" = "部位別筋肉量（kg）";
-"Scan DF870 QR code" = "DF870 の QR コードを読み取る";
+"Scan body scanner QR code" = "体組成計の QR コードを読み取る";
 "Imported from the body scanner. Review the values, then tap Save." = "体組成計から読み込みました。値を確認して「保存」をタップしてください。";
 "Camera scanning unavailable" = "カメラで読み取れません";
 "This device cannot scan QR codes with the camera." = "このデバイスはカメラで QR コードを読み取れません。";
 "Camera access needed" = "カメラへのアクセスが必要です";
 "Allow camera access in Settings to scan the body scanner QR code." = "体組成計の QR コードを読み取るには、「設定」でカメラへのアクセスを許可してください。";
-"This is not a DF870 QR code." = "これは DF870 の QR コードではありません。";
+"This QR code is not from a supported body scanner (DF870 or InBody 270S)." = "対応する体組成計（DF870 または InBody 270S）の QR コードではありません。";
 "Point the camera at the QR code on the scanner screen." = "体組成計の画面にある QR コードにカメラを向けてください。";
 "Skeletal muscle" = "骨格筋";
 "Body fat mass" = "体脂肪量";
@@ -1151,6 +1152,18 @@
 "Muscle left leg" = "左脚の筋肉量";
 "Muscle right leg" = "右脚の筋肉量";
 "Muscle trunk" = "体幹の筋肉量";
+"Fat-free mass" = "除脂肪量";
+"Protein mass" = "タンパク質量";
+"Mineral mass" = "ミネラル量";
+"Waist-hip ratio" = "ウエストヒップ比";
+"Waist (scanner est.)" = "ウエスト（測定器の推定値）";
+"InBody score" = "InBody 点数";
+"Phase angle" = "位相角";
+"Fat mass left arm" = "左腕の体脂肪量";
+"Fat mass right arm" = "右腕の体脂肪量";
+"Fat mass left leg" = "左脚の体脂肪量";
+"Fat mass right leg" = "右脚の体脂肪量";
+"Fat mass trunk" = "体幹の体脂肪量";
 
 /* Stage 6: Today tab Readiness, Nutrition rings & AI meal capture */
 "Allow Apple Health permissions for sleep, HRV, resting heart rate, and nutrition." = "睡眠、心拍変動、安静時心拍数、栄養について、Apple ヘルスケアへのアクセスを許可してください。";

@@ -4,15 +4,6 @@ import Foundation
 /// Payload: `DF870&WT=69.40&BI=24.0&...&SY=2026&SM=11&SD=18&...&` (plain `key=value` pairs).
 /// Key meanings were inferred from a sample and confirmed against the device printout.
 public enum DF870QR {
-    public struct Result: Equatable, Sendable {
-        /// Scan day as `YYYY-MM-DD`, nil when the date keys are missing or invalid.
-        public let day: String?
-        /// Body weight in kg.
-        public let weightKg: Double?
-        /// Values keyed by `BodyData.compositionFields` ids.
-        public let values: [String: Double]
-    }
-
     /// QR key -> (composition field id, divisor applied to the raw value).
     static let fieldMap: [String: (id: String, divisor: Double)] = [
         "BP": ("bodyFat", 1),
@@ -35,7 +26,7 @@ public enum DF870QR {
     ]
 
     /// Returns nil when the text is not a DF870 payload or carries no usable reading.
-    public static func parse(_ text: String) -> Result? {
+    public static func parse(_ text: String) -> BodyScanReading? {
         let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "&", omittingEmptySubsequences: true)
         guard parts.first.map(String.init) == "DF870" else { return nil }
 
@@ -58,6 +49,6 @@ public enum DF870QR {
             let candidate = String(format: "%04d-%02d-%02d", Int(y), Int(m), Int(d))
             day = Report.valid(candidate) != nil ? candidate : nil
         }
-        return Result(day: day, weightKg: weight, values: values)
+        return BodyScanReading(day: day, weightKg: weight, values: values)
     }
 }

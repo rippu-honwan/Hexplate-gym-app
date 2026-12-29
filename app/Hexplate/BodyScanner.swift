@@ -3,9 +3,9 @@ import HexplateCore
 import SwiftUI
 import VisionKit
 
-/// Full-screen live camera sheet that reads a Yamato DF870 result QR code and returns the parsed scan.
-struct DF870ScannerSheet: View {
-    let onResult: (DF870QR.Result) -> Void
+/// Full-screen live camera sheet that reads a Yamato DF870 or InBody 270S result QR code and returns the parsed scan.
+struct BodyScannerSheet: View {
+    let onResult: (BodyScanReading) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -15,7 +15,7 @@ struct DF870ScannerSheet: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle("Scan DF870 QR code")
+                .navigationTitle("Scan body scanner QR code")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -47,8 +47,8 @@ struct DF870ScannerSheet: View {
                 }
             }
         } else if access == .authorized {
-            DF870ScannerView { text in
-                if let result = DF870QR.parse(text) {
+            BodyScannerView { text in
+                if let result = BodyScanReading.parse(text) {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     onResult(result)
                     dismiss()
@@ -58,7 +58,7 @@ struct DF870ScannerSheet: View {
             }
             .ignoresSafeArea(edges: .bottom)
             .overlay(alignment: .bottom) {
-                Text(rejectedOther ? "This is not a DF870 QR code." : "Point the camera at the QR code on the scanner screen.")
+                Text(rejectedOther ? "This QR code is not from a supported body scanner (DF870 or InBody 270S)." : "Point the camera at the QR code on the scanner screen.")
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 16)
@@ -73,7 +73,7 @@ struct DF870ScannerSheet: View {
 }
 
 /// `DataScannerViewController` wrapper limited to QR codes; reports every newly recognized payload.
-private struct DF870ScannerView: UIViewControllerRepresentable {
+private struct BodyScannerView: UIViewControllerRepresentable {
     let onPayload: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onPayload: onPayload) }

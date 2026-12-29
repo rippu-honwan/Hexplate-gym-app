@@ -170,6 +170,38 @@ final class BodyDataTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(fat.sideLevels[BodyData.PartSide(slug: "quadriceps", side: .left)]), 0.30, accuracy: 0.001)
     }
 
+    func testScannerWaistNeverTouchesTheTapeWaist() throws {
+        var s: BodyData.Object = [:]
+        BodyData.saveMeasurements(&s, day: "2026-11-20", at: 1, ["waist": 78.0], fields: BodyData.tapeFields)
+        BodyData.saveMeasurements(&s, day: "2026-11-20", at: 2, ["scale-waist": 84.5], fields: BodyData.compositionFields)
+
+        let vals = BodyData.values(s, day: "2026-11-20")
+        XCTAssertEqual(vals["waist"], 78.0)
+        XCTAssertEqual(vals["scale-waist"], 84.5)
+        XCTAssertEqual(try XCTUnwrap(BodyData.scanHistory(s).last).estimatedWaist, 84.5)
+        // The web dashboard groups readings by name, so the two waists need different names.
+        let names = (BodyData.tapeFields + BodyData.compositionFields).map(\.name)
+        XCTAssertEqual(Set(names).count, names.count)
+    }
+
+    func testSegmentShadingFallsBackToFatMass() throws {
+        var s: BodyData.Object = [:]
+        BodyData.saveMeasurements(&s, day: "2026-11-20", at: 1, [
+            "scale-fatMass": 15.0, "scale-fatMassArmL": 1.0, "scale-fatMassArmR": 0.9, "scale-fatMassTrunk": 7.8,
+        ], fields: BodyData.compositionFields)
+        let scan = try XCTUnwrap(BodyData.scanHistory(s).last)
+        XCTAssertTrue(scan.hasSegmentalFat)
+        XCTAssertFalse(scan.hasSegmentalFatPercent)
+
+        let fat = BodyData.segmentShading(for: scan, metric: .fat)
+        let armL = try XCTUnwrap(fat.sideLevels[BodyData.PartSide(slug: "biceps", side: .left)])
+        let armR = try XCTUnwrap(fat.sideLevels[BodyData.PartSide(slug: "biceps", side: .right)])
+        XCTAssertEqual(armL, 1.0, accuracy: 0.001)
+        XCTAssertLessThan(armR, armL)
+        XCTAssertNotNil(fat.levels["abs"])
+        XCTAssertNil(fat.sideLevels[BodyData.PartSide(slug: "quadriceps", side: .left)])
+    }
+
     func testEditableNumbersHaveNoGrouping() {
         XCTAssertEqual(Format.number(1666, decimals: 2), "1,666")
         XCTAssertEqual(Format.editable(1666), "1666")
