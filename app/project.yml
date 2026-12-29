@@ -40,7 +40,10 @@ targets:
           # Also clears what an earlier build left behind, so unset really means no pictures.
           rm -rf "$dest/still" "$dest/clip"
           root="${HEXPLATE_MEDIA_ROOT:-}"
-          [ -n "$root" ] || exit 0
+          if [ -z "$root" ] && [ -d "$SRCROOT/../catalogue/media/still" ] && [ -d "$SRCROOT/../catalogue/media/clip" ]; then
+            root="$SRCROOT/../catalogue/media"
+          fi
+          [ -n "$root" ] && [ "$root" != "none" ] || exit 0
           for kind in still clip; do
             if [ ! -d "$root/$kind" ]; then
               echo "error: HEXPLATE_MEDIA_ROOT has no $kind/ folder: $root"
