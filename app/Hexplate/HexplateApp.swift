@@ -141,6 +141,9 @@ private struct WorkoutAccessory: ViewModifier {
                         }
                     }
                     .padding(.horizontal)
+                    // A plain button only takes taps on what it draws: make the whole bar the target.
+                    .frame(maxHeight: .infinity)
+                    .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Resume workout")
