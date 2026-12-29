@@ -36,6 +36,16 @@ final class ExerciseNamesTests: XCTestCase {
         XCTAssertEqual(ex.displayName, zh)
     }
 
+    func testTutorialSearchIsTheEnglishNameWhateverTheStyle() throws {
+        ExerciseNames.style = .localized(lang: "zh", brackets: true)
+        XCTAssertEqual(ExerciseCatalog.builtIn[bench]!.tutorialURL.absoluteString,
+                       "https://www.youtube.com/results?search_query=Barbell%20Bench%20Press%20Tutorial")
+        // A custom name may hold characters that mean something else in a query.
+        let custom = try JSONDecoder().decode(Exercise.self, from: Data(#"{"id":"c1","n":"press + fly & hold"}"#.utf8))
+        XCTAssertEqual(custom.tutorialURL.absoluteString,
+                       "https://www.youtube.com/results?search_query=Press%20%2B%20Fly%20%26%20Hold%20Tutorial")
+    }
+
     func testSearchFindsEveryLanguageWhateverTheStyle() {
         // The second word ("bench press") has no long-vowel mark, which the reverse transform
         // would spell out as a vowel no IME types.

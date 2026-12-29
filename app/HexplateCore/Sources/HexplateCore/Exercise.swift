@@ -70,6 +70,14 @@ public struct Exercise: Decodable, Equatable, Sendable {
     }
     /// The catalogue's English name, capitalised.
     public var englishName: String { Format.capWords(name) }
+    /// A YouTube search for "<English name> Tutorial"; iOS opens it in the YouTube app when installed.
+    public var tutorialURL: URL {
+        var url = URLComponents(string: "https://www.youtube.com/results")!
+        url.queryItems = [URLQueryItem(name: "search_query", value: "\(englishName) Tutorial")]
+        // URLComponents leaves "+" alone, which a query reads as a space.
+        url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return url.url!
+    }
     /// The name in the app's language, nil in English, for a custom exercise or one without it.
     public var translatedName: String? {
         guard !isCustom, case .localized(let lang, _) = ExerciseNames.style else { return nil }

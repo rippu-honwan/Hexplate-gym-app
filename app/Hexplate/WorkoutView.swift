@@ -819,6 +819,10 @@ struct EntrySection: View {
                     .listRowInsets(EdgeInsets())
                     .id(id)
             }
+            if card, let exercise = model.catalog[id] {
+                Link(destination: exercise.tutorialURL) { Label("YouTube tutorial", systemImage: "play.rectangle") }
+                    .font(.subheadline)
+            }
             // The plan's instruction, the standing note, last time's pin, then today's note
             // (four notes with four lifetimes, each on its own line).
             if let plan = target["note"]?.stringValue, !plan.isEmpty {
