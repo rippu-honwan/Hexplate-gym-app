@@ -2,9 +2,11 @@
 PUT/GET byte-for-byte preservation of dailyHealth, and coach_web isolation."""
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 
@@ -110,9 +112,11 @@ def test_server_put_get_preserves_daily_health_byte_for_byte(tmp_path):
 
 
 def test_coach_web_never_leaks_daily_health_and_own_merge_excludes_it():
+    # The coach only accepts the server's own date (`check_today`), so a fixed one goes stale.
+    today = dt.datetime.now(ZoneInfo("Asia/Tokyo")).date()
     state = json.loads(FIXTURE.read_text())
     state["dailyHealth"] = {
-        "2026-12-17": {
+        (today - dt.timedelta(days=1)).isoformat(): {
             "sleepH": 7.77,
             "hrvMs": 63.4,
             "rhr": 49.2,
@@ -121,7 +125,7 @@ def test_coach_web_never_leaks_daily_health_and_own_merge_excludes_it():
         }
     }
 
-    ctx = coach_web.build_web_coach_context(state, today="2026-12-18", timezone="Asia/Tokyo", lang="en")
+    ctx = coach_web.build_web_coach_context(state, today=today.isoformat(), timezone="Asia/Tokyo", lang="en")
     serialized = json.dumps(ctx, sort_keys=True)
     assert "dailyHealth" not in serialized
     assert "secret-dev-sentinel" not in serialized
